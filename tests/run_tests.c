@@ -20,6 +20,7 @@
 #include "t_jason.h"
 #include "t_save.h"
 #include "t_props.h"
+#include "t_world.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -462,6 +463,65 @@ static void test_props(void)
     CHECK(set.prop_count == 0);
 }
 
+// --- Геометрия мира: намотка граней и видимость стен -------------------------
+//  Это тест на конкретный баг: если грань намотана "наизнанку",
+//  движок её не рисует, и сквозь стены видны соседние залы.
+//  Проверяем не картинку, а данные меша — надёжно и без GPU.
+static void test_world_geometry(void)
+{
+    fprintf(stderr, "\n[геометрия мира]\n");
+
+    // Комнатка с одним факелом
+    const char *map =
+        "##########\n"
+        "#........#\n"
+        "#..T.....#\n"
+        "#........#\n"
+        "##########\n";
+
+    TLevel lvl;
+    char err[256];
+    CHECK(tlevel_parse(&lvl, map, -1, -1, err, sizeof(err)));
+
+    TRenderState rs = { 0 };
+    TTextureBank bank = { 0 };
+    TWorld world;
+
+    StubResetWinding();          // считать только меши этого уровня
+    CHECK(tworld_build(&world, &lvl, &bank, &rs));
+    CHECK(world.mesh_count >= 2);       // пол+потолок и стены
+
+    // Много света в тесте не нужно, но факел должен найтись
+    CHECK(world.torch_count == 1);
+
+    // Заглушка raylib не сохраняет вершины (она их освобождает при UploadMesh),
+    // поэтому проверяем намотку ДО загрузки: строим меши ещё раз в память.
+    // Для этого в заглушке есть StubUploadMeshKeepData.
+    int bad = StubCheckWinding();
+    fprintf(stderr, "  граней с неверной намоткой: %d (проверено мешей: %d)\n",
+            bad, StubLoadedMeshCount());
+    CHECK(bad == 0);
+
+    // Факелы не должны висеть в воздухе: они прижаты к стене
+    for (int i = 0; i < world.torch_count; i++)
+    {
+        Vector3 p = world.torches[i].position;
+        CHECK(p.x > 0.0f && p.x < (float)lvl.width*T_TILE_SIZE);
+        CHECK(p.y > 1.0f && p.y < T_WALL_HEIGHT);
+
+        // Свет факела включён и он в пределах радиуса от самой модели
+        CHECK(world.torches[i].light.enabled);
+        CHECK(Vector3Distance(p, world.torches[i].light.position) < 0.5f);
+        CHECK(world.torches[i].light.radius > 0.0f);
+    }
+
+    // Габариты уровня соответствуют карте
+    CHECK_NEAR(world.bounds.max.x, (float)lvl.width*T_TILE_SIZE, 1e-3f);
+    CHECK_NEAR(world.bounds.max.z, (float)lvl.height*T_TILE_SIZE, 1e-3f);
+
+    tworld_shutdown(&world);
+}
+
 // --- Интеграция: весь игровой цикл через заглушку raylib ----------------------
 //  main() из обычного движка линкуется сюда, только с переименованием
 //  (см. Makefile: -Dmain=tengine_main для основного бинаря не нужно,
@@ -488,6 +548,7 @@ int main(void)
     test_player();
     test_save();
     test_props();
+    test_world_geometry();
     test_engine_boot();
 
     fprintf(stderr, "\n=== итог: %d успешно, %d провалов ===\n", g_pass, g_fail);

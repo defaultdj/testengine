@@ -14,6 +14,12 @@
 #include <string.h>
 #include <math.h>
 
+// Проверки в рантайме (намотка граней, размеры буферов).
+// Включается сборкой: make DEBUG=1
+#if defined(TENGINE_DEBUG)
+    #include <assert.h>
+#endif
+
 // raymath в проекте используем как "static inline": тогда математика
 // живёт внутри каждого .o и не конфликтует ни с системной raylib, ни с вендорной.
 #define RAYMATH_STATIC_INLINE

@@ -33,16 +33,36 @@ static bool load_fonts(THud *hud)
 
     if (found)
     {
+        // ВАЖНО: LoadFontEx с codepoints = NULL грузит ТОЛЬКО латиницу
+        // (коды 32..126), поэтому весь русский текст превращался в "?????".
+        // Поэтому собираем явный список кодов: ASCII + кириллица + знаки,
+        // которые реально использует интерфейс.
+        static int codepoints[512];
+        int cp_count = 0;
+
+        for (int c = 32; c <= 126; c++) codepoints[cp_count++] = c;      // латиница, цифры, пунктуация
+        for (int c = 0x0410; c <= 0x044F; c++) codepoints[cp_count++] = c; // А-я
+        codepoints[cp_count++] = 0x0401;   // Ё
+        codepoints[cp_count++] = 0x0451;   // ё
+        codepoints[cp_count++] = 0x00B0;   // градус °
+        codepoints[cp_count++] = 0x2014;   // тире —
+        codepoints[cp_count++] = 0x2013;   // – 
+        codepoints[cp_count++] = 0x00AB;   // «
+        codepoints[cp_count++] = 0x00BB;   // »
+        codepoints[cp_count++] = 0x2026;   // …
+        codepoints[cp_count++] = 0x2192;   // →
+        codepoints[cp_count++] = 0x00D7;   // ×
+
         // Шрифт грузим в двух размерах: мелкий для статистики, крупный для консоли
-        hud->font_small = LoadFontEx(found, 18, NULL, 0);
-        hud->font_big   = LoadFontEx(found, 26, NULL, 0);
+        hud->font_small = LoadFontEx(found, 18, codepoints, cp_count);
+        hud->font_big   = LoadFontEx(found, 26, codepoints, cp_count);
 
         if (hud->font_small.texture.id > 0 && hud->font_big.texture.id > 0)
         {
-            // Трилинейная фильтрация убирает "зубцы" на TTF при масштабировании
+            // Билинейная фильтрация убирает "зубцы" на TTF при масштабировании
             SetTextureFilter(hud->font_small.texture, TEXTURE_FILTER_BILINEAR);
             SetTextureFilter(hud->font_big.texture, TEXTURE_FILTER_BILINEAR);
-            TLOG_INFO("шрифт: %s", found);
+            TLOG_INFO("шрифт: %s (%d символов, включая кириллицу)", found, cp_count);
             return true;
         }
     }

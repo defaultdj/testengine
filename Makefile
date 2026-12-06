@@ -19,6 +19,14 @@ WARN    := -Wall -Wextra -Wno-unused-parameter
 OPT     ?= -O2
 CFLAGS  += $(CSTD) $(WARN) $(OPT) -Isrc -Ithird_party/raylib/include
 
+# make DEBUG=1 — добавляет внутренние проверки (намотка граней и т.п.)
+ifeq ($(DEBUG),1)
+    OPT     := -O0 -g
+    CFLAGS  += -DTENGINE_DEBUG
+    LDFLAGS += -fsanitize=address,undefined
+    CFLAGS  += -fsanitize=address,undefined
+endif
+
 # libm нужна всегда: llround/floorf/sinf живут там, а pkg-config для raylib
 # на Arch отдаёт только "-lraylib" — без неё линковка падает.
 LDFLAGS += -lm

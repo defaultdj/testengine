@@ -54,6 +54,7 @@ make run        # собрать и запустить
 
 ```bash
 make            # только собрать -> build/testengine
+make DEBUG=1    # отладочная сборка: проверки геометрии + ASan/UBSan
 make check      # автотесты (без окна, быстро)
 make clean      # удалить build/
 ```

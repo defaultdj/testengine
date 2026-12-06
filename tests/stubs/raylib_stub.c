@@ -119,6 +119,8 @@ Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing
 void DrawRectangle(int x, int y, int w, int h, Color color) { (void)x;(void)y;(void)w;(void)h;(void)color; }
 void DrawRectangleLines(int x, int y, int w, int h, Color color) { (void)x;(void)y;(void)w;(void)h;(void)color; }
 void DrawLine3D(Vector3 a, Vector3 b, Color c) { (void)a;(void)b;(void)c; }
+void rlDisableBackfaceCulling(void) { bump("rlDisableBackfaceCulling"); }
+void rlEnableBackfaceCulling(void) { bump("rlEnableBackfaceCulling"); }
 
 // --- Шейдеры -----------------------------------------------------------------
 // id != 0 и locs != NULL -> IsShaderValid() вернёт true
@@ -315,11 +317,94 @@ Mesh GenMeshPlane(float width, float length, int resX, int resZ)
     return m;
 }
 
+// --- Сохранение последнего меша для проверки намотки -------------------------
+// Храним ВСЕ загруженные меши: иначе проверка смотрит только последний
+// (а баг может быть в любом — например, только в стенах).
+#define STUB_MAX_MESHES 16
+typedef struct { float *verts; float *normals; unsigned short *indices; int vcount; int icount; } KeepMesh;
+static KeepMesh g_keep[STUB_MAX_MESHES];
+static int g_keep_count = 0;
+
+static void keep_free_all(void)
+{
+    for (int i = 0; i < g_keep_count; i++)
+    {
+        free(g_keep[i].verts);
+        free(g_keep[i].normals);
+        free(g_keep[i].indices);
+        g_keep[i].verts = NULL;
+        g_keep[i].normals = NULL;
+        g_keep[i].indices = NULL;
+    }
+    g_keep_count = 0;
+}
+
+void StubResetWinding(void)
+{
+    keep_free_all();
+}
+
+int StubLoadedMeshCount(void)
+{
+    int n = 0;
+    for (int i = 0; i < g_keep_count; i++) if (g_keep[i].verts) n++;
+    return n;
+}
+
+int StubCheckWinding(void)
+{
+    int bad = 0;
+
+    for (int m = 0; m < g_keep_count; m++)
+    {
+        const KeepMesh *k = &g_keep[m];
+        if (!k->verts || !k->normals || !k->indices) continue;
+
+        for (int i = 0; i + 2 < k->icount; i += 3)
+        {
+            int i0 = k->indices[i], i1 = k->indices[i+1], i2 = k->indices[i+2];
+
+            Vector3 a = { k->verts[i0*3], k->verts[i0*3+1], k->verts[i0*3+2] };
+            Vector3 b = { k->verts[i1*3], k->verts[i1*3+1], k->verts[i1*3+2] };
+            Vector3 c = { k->verts[i2*3], k->verts[i2*3+1], k->verts[i2*3+2] };
+
+            Vector3 n = Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a));
+            Vector3 declared = { k->normals[i0*3], k->normals[i0*3+1], k->normals[i0*3+2] };
+
+            if (Vector3DotProduct(n, declared) <= 0.0f) bad++;
+        }
+    }
+    return bad;
+}
+
 void UploadMesh(Mesh *mesh, bool dynamic)
 {
     bump("UploadMesh");
     (void)dynamic;
-    if (mesh) mesh->vaoId = g_next_texture_id++;
+    if (!mesh) return;
+
+    mesh->vaoId = g_next_texture_id++;
+
+    // Сохраняем копию вершин/индексов: настоящий raylib их освобождает,
+    // а тесту нужно проверить геометрию после сборки.
+    if (!mesh->vertices || !mesh->indices || !mesh->normals) return;
+    if (g_keep_count >= STUB_MAX_MESHES) return;
+
+    KeepMesh *k = &g_keep[g_keep_count];
+    k->vcount = mesh->vertexCount;
+    k->icount = mesh->triangleCount*3;
+
+    k->verts   = (float *)malloc(sizeof(float)*(size_t)k->vcount*3);
+    k->normals = (float *)malloc(sizeof(float)*(size_t)k->vcount*3);
+    k->indices = (unsigned short *)malloc(sizeof(unsigned short)*(size_t)k->icount);
+
+    if (k->verts && k->normals && k->indices)
+    {
+        memcpy(k->verts,   mesh->vertices, sizeof(float)*(size_t)k->vcount*3);
+        memcpy(k->normals, mesh->normals,  sizeof(float)*(size_t)k->vcount*3);
+        memcpy(k->indices, mesh->indices,  sizeof(unsigned short)*(size_t)k->icount);
+        g_keep_count++;
+    }
 }
 
 void UnloadMesh(Mesh mesh)

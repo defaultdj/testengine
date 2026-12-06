@@ -5,6 +5,9 @@
 #include "t_math.h"
 #include "t_log.h"
 
+// Отсечение задних граней: нужно, чтобы включать/выключать его вручную
+#include "rlgl.h"
+
 // Сколько метров занимает один повтор текстуры. 1.0 — как в 2000-х,
 // 2.0 — текстура крупнее (меньше "ряби" на больших стенах).
 static float g_tex_tile = 1.0f;
@@ -112,6 +115,36 @@ static void mb_quad(MeshBuilder *mb,
     mb->indices[mb->index_count++] = base + 3;
 }
 
+// Проверка геометрии: нормаль каждой грани должна смотреть в ту же сторону,
+// куда "смотрит" намотка треугольника. Если это не так — грань невидима.
+// В отладочной сборке (make DEBUG=1) это ловит ошибки в консоли сразу.
+#ifdef TENGINE_DEBUG
+static void check_winding(const MeshBuilder *mb, const char *what)
+{
+    int bad = 0;
+
+    for (int i = 0; i + 3 < mb->index_count; i += 3)
+    {
+        unsigned short i0 = mb->indices[i], i1 = mb->indices[i + 1], i2 = mb->indices[i + 2];
+
+        Vector3 a = { mb->vertices[i0*3], mb->vertices[i0*3+1], mb->vertices[i0*3+2] };
+        Vector3 b = { mb->vertices[i1*3], mb->vertices[i1*3+1], mb->vertices[i1*3+2] };
+        Vector3 c = { mb->vertices[i2*3], mb->vertices[i2*3+1], mb->vertices[i2*3+2] };
+
+        Vector3 n = Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a));
+        Vector3 declared = { mb->normals[i0*3], mb->normals[i0*3+1], mb->normals[i0*3+2] };
+
+        if (Vector3DotProduct(n, declared) <= 0.0f) bad++;
+    }
+
+    if (bad > 0)
+    {
+        TLOG_ERROR("%s: %d граней намотаны наизнанку (нормаль против обхода) — "
+                   "они будут невидимы!", what, bad);
+    }
+}
+#endif
+
 // Собрать меш raylib из билдера и сразу отдать на GPU
 static Mesh mb_finish(MeshBuilder *mb, bool *ok)
 {
@@ -130,6 +163,10 @@ static Mesh mb_finish(MeshBuilder *mb, bool *ok)
     m.texcoords = mb->texcoords;
     m.normals   = mb->normals;
     m.indices   = mb->indices;
+
+#ifdef TENGINE_DEBUG
+    check_winding(mb, "геометрия");
+#endif
 
     UploadMesh(&m, false);
 
@@ -161,9 +198,11 @@ static void add_floor_cell(MeshBuilder *mb, int cx, int cy, float y, bool up)
     Vector2 uv0 = uv_scale(x0, z0, g_tex_tile);
     Vector2 uv1 = uv_scale(x1, z1, g_tex_tile);
 
+    // Пол и потолок рисуются БЕЗ отсечения задних граней (см. tworld_draw):
+    // их видно всегда, и это заодно спасает от ошибок в намотке.
     if (up)
     {
-        // Пол: нормаль вверх, обход по часовой при виде сверху
+        // Пол: нормаль вверх
         mb_quad(mb,
                 (Vector3){ x0, y, z0 }, (Vector3){ x0, y, z1 },
                 (Vector3){ x1, y, z1 }, (Vector3){ x1, y, z0 },
@@ -173,7 +212,7 @@ static void add_floor_cell(MeshBuilder *mb, int cx, int cy, float y, bool up)
     }
     else
     {
-        // Потолок: нормаль вниз, обход наоборот
+        // Потолок: нормаль вниз
         mb_quad(mb,
                 (Vector3){ x0, y, z0 }, (Vector3){ x1, y, z0 },
                 (Vector3){ x1, y, z1 }, (Vector3){ x0, y, z1 },
@@ -183,7 +222,11 @@ static void add_floor_cell(MeshBuilder *mb, int cx, int cy, float y, bool up)
     }
 }
 
-// Стена между проходимой клеткой и стеной. dir: 0=север(-Z),1=юг(+Z),2=запад(-X),3=восток(+X)
+// Стена между проходимой клеткой и стеной.
+// dir: 0=север(-Z), 1=юг(+Z), 2=запад(-X), 3=восток(+X)
+//
+// Тонкость, на которой легко обжечься: у каждой грани свой "внешний" вид.
+// Смотрим на стену изнутри комнаты — обход должен идти против часовой.
 static void add_wall(MeshBuilder *mb, int cx, int cy, int dir, float y0, float y1)
 {
     float x0 = (float)cx*T_TILE_SIZE;
@@ -199,40 +242,40 @@ static void add_wall(MeshBuilder *mb, int cx, int cy, int dir, float y0, float y
 
     switch (dir)
     {
-        case 0: // северная грань (z = z0), нормаль в -Z
+        case 0: // северная грань (z = z0), смотрим на неё со стороны +Z
             mb_quad(mb,
-                    (Vector3){ x0, y0, z0 }, (Vector3){ x1, y0, z0 },
-                    (Vector3){ x1, y1, z0 }, (Vector3){ x0, y1, z0 },
+                    (Vector3){ x1, y0, z0 }, (Vector3){ x0, y0, z0 },
+                    (Vector3){ x0, y1, z0 }, (Vector3){ x1, y1, z0 },
                     (Vector3){ 0, 0, -1 },
-                    (Vector2){ u0, v0 }, (Vector2){ u1, v0 },
-                    (Vector2){ u1, v1 }, (Vector2){ u0, v1 });
+                    (Vector2){ u1, v0 }, (Vector2){ u0, v0 },
+                    (Vector2){ u0, v1 }, (Vector2){ u1, v1 });
             break;
 
-        case 1: // южная грань (z = z1), нормаль в +Z
+        case 1: // южная грань (z = z1), смотрим со стороны -Z
             mb_quad(mb,
-                    (Vector3){ x1, y0, z1 }, (Vector3){ x0, y0, z1 },
-                    (Vector3){ x0, y1, z1 }, (Vector3){ x1, y1, z1 },
+                    (Vector3){ x0, y0, z1 }, (Vector3){ x1, y0, z1 },
+                    (Vector3){ x1, y1, z1 }, (Vector3){ x0, y1, z1 },
                     (Vector3){ 0, 0, 1 },
                     (Vector2){ u0, v0 }, (Vector2){ u1, v0 },
                     (Vector2){ u1, v1 }, (Vector2){ u0, v1 });
             break;
 
-        case 2: // западная грань (x = x0), нормаль в -X
+        case 2: // западная грань (x = x0), смотрим со стороны +X
             mb_quad(mb,
-                    (Vector3){ x0, y0, z1 }, (Vector3){ x0, y0, z0 },
-                    (Vector3){ x0, y1, z0 }, (Vector3){ x0, y1, z1 },
+                    (Vector3){ x0, y0, z0 }, (Vector3){ x0, y0, z1 },
+                    (Vector3){ x0, y1, z1 }, (Vector3){ x0, y1, z0 },
                     (Vector3){ -1, 0, 0 },
                     (Vector2){ u0, v0 }, (Vector2){ u1, v0 },
                     (Vector2){ u1, v1 }, (Vector2){ u0, v1 });
             break;
 
-        case 3: // восточная грань (x = x1), нормаль в +X
+        case 3: // восточная грань (x = x1), смотрим со стороны -X
             mb_quad(mb,
-                    (Vector3){ x1, y0, z0 }, (Vector3){ x1, y0, z1 },
-                    (Vector3){ x1, y1, z1 }, (Vector3){ x1, y1, z0 },
+                    (Vector3){ x1, y0, z1 }, (Vector3){ x1, y0, z0 },
+                    (Vector3){ x1, y1, z0 }, (Vector3){ x1, y1, z1 },
                     (Vector3){ 1, 0, 0 },
-                    (Vector2){ u0, v0 }, (Vector2){ u1, v0 },
-                    (Vector2){ u1, v1 }, (Vector2){ u0, v1 });
+                    (Vector2){ u1, v0 }, (Vector2){ u0, v0 },
+                    (Vector2){ u0, v1 }, (Vector2){ u1, v1 });
             break;
 
         default: break;
@@ -446,13 +489,27 @@ int tworld_collect_lights(const TWorld *world, Camera3D cam, TRLight *out, int m
     return n;
 }
 
+// Порядок мешей при сборке: 0 — пол+потолок, 1 — стены, 2 — ковёр.
+#define MESH_FLOOR_CEILING 0
+#define MESH_WALLS         1
+
 void tworld_draw(const TWorld *world)
 {
     Matrix identity = MatrixIdentity();
+
+    // Отсечение задних граней — главный источник "дырявых" уровней:
+    // одна ошибка в порядке вершин, и стена просто исчезает.
+    // Для закрытых помещений мы и так внутри, поэтому честнее и надёжнее
+    // отключить отсечение: цена — те же треугольники, что и раньше
+    // (стены всё равно строятся только у проходимых клеток).
+    rlDisableBackfaceCulling();
+
     for (int i = 0; i < world->mesh_count; i++)
     {
         DrawMesh(world->meshes[i], world->materials[i], identity);
     }
+
+    rlEnableBackfaceCulling();
 }
 
 void tworld_draw_torches(const TWorld *world, Camera3D cam, const TTextureBank *bank)

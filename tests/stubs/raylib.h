@@ -185,6 +185,10 @@ void DrawRectangle(int x, int y, int w, int h, Color color);
 void DrawRectangleLines(int x, int y, int w, int h, Color color);
 void DrawLine3D(Vector3 a, Vector3 b, Color c);
 
+// rlgl: отсечение задних граней (используется в t_world.c)
+void rlDisableBackfaceCulling(void);
+void rlEnableBackfaceCulling(void);
+
 // --- Шейдеры и материалы ---
 Shader LoadShaderFromMemory(const char *vsCode, const char *fsCode);
 bool IsShaderValid(Shader shader);
@@ -254,6 +258,12 @@ void TakeScreenshot(const char *fileName);
 int GetRandomValue(int min, int max);
 void SetRandomSeed(unsigned int seed);
 const char *GetWorkingDirectory(void);
+
+// Для тестов геометрии: заглушка сохраняет последний загруженный меш,
+// чтобы можно было проверить намотку граней (нормаль против обхода).
+int  StubCheckWinding(void);
+void StubResetWinding(void);
+int  StubLoadedMeshCount(void);
 
 // Для теста: счётчик кадров, чтобы main() сам завершился
 int  StubFrameLimit(void);
