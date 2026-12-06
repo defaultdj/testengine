@@ -46,6 +46,7 @@ typedef struct TEngine {
 
     bool        paused;
     bool        freelook;
+    int         ignore_mouse_frames;   // сколько кадров не читать мышь (после захвата)
     Camera3D    freecam;
     float       play_time;
 
@@ -433,12 +434,37 @@ static void engine_shutdown(TEngine *e)
 
 // --- Обработка ввода ---------------------------------------------------------
 
+// Курсор нужно отпускать/захватывать ровно один раз — когда меняется режим.
+// Раньше это делалось каждый кадр, и в raylib каждый вызов DisableCursor()
+// сбрасывал накопленное смещение мыши. Из-за этого пропадал обзор мышью:
+// смещение обнулялось раньше, чем его успевали прочитать. Теперь запоминаем
+// последнее состояние и трогаем курсор только при реальной смене.
+static void update_cursor_mode(TEngine *e)
+{
+    bool want_free = e->paused || e->dialog.open;   // курсор виден
+    static bool have_state = false;
+    static bool was_free = false;
+
+    if (have_state && was_free == want_free) return;
+
+    if (want_free) EnableCursor();
+    else           DisableCursor();
+
+    have_state = true;
+    was_free = want_free;
+
+    // При захвате курсора система может отдать большой «скачок» смещения.
+    // Пропускаем один кадр обзора, иначе камера резко дёргается.
+    e->ignore_mouse_frames = 2;
+}
+
 static void handle_input(TEngine *e)
 {
     if (IsKeyPressed(KEY_ESCAPE))
     {
         e->paused = !e->paused;
-        if (e->paused) EnableCursor(); else DisableCursor();
+        // Курсором здесь не управляем: это делает update_cursor_mode(),
+        // иначе он отпускался бы дважды за кадр.
     }
 
     if (IsKeyPressed(KEY_F1)) e->hud.show_help = !e->hud.show_help;
@@ -447,7 +473,7 @@ static void handle_input(TEngine *e)
         e->freelook = !e->freelook;
         thud_message(&e->hud, e->freelook ? "свободная камера" : "от первого лица");
     }
-    if (IsKeyPressed(KEY_F3)) { e->paused = false; DisableCursor(); }
+    if (IsKeyPressed(KEY_F3)) e->paused = false;
     if (IsKeyPressed(KEY_F4)) e->hud.show_stats = !e->hud.show_stats;
     // ---- Разговор -----------------------------------------------------------
     //  Пока идёт беседа, игра «на паузе» для передвижения: цифры 1..4
@@ -532,7 +558,16 @@ static void handle_input(TEngine *e)
 
 static void update_freecam(TEngine *e, float dt)
 {
+    // Первые кадры после захвата курсора смещение может быть мусорным —
+    // тогда читаем его, но не применяем.
     Vector2 md = GetMouseDelta();
+    if (e->ignore_mouse_frames > 0)
+    {
+        e->ignore_mouse_frames--;
+        md.x = 0.0f;
+        md.y = 0.0f;
+    }
+
     float sens = e->cfg.mouse_sensitivity;
 
     // Изменяем target относительно position — так проще, чем хранить углы
@@ -591,16 +626,13 @@ static void engine_frame(TEngine *e)
     float dt = GetFrameTime();
     if (dt > 0.1f) dt = 0.1f;    // защита от "скачка" при перетаскивании окна
 
+    update_cursor_mode(e);
     handle_input(e);
     thud_update(&e->hud, dt);
 
     // Сверяем сумку с заданиями: как только травы хватает, задание само
     // становится «готово к сдаче». Это дешёвая операция, можно каждый кадр.
     if (!e->paused) tquests_refresh(&e->quests, &e->interact);
-
-    // Мышь в разговоре не должна крутить камеру — отпускаем курсор.
-    if (e->dialog.open) EnableCursor();
-    else if (!e->paused) DisableCursor();
 
     // Строка задания на экране
     {
@@ -628,8 +660,12 @@ static void engine_frame(TEngine *e)
         }
         else
         {
-            Vector2 md = GetMouseDelta();
-            tplayer_look(&e->player, md.x, md.y, e->cfg.mouse_sensitivity, false);
+            if (e->ignore_mouse_frames > 0) e->ignore_mouse_frames--;
+            else
+            {
+                Vector2 md = GetMouseDelta();
+                tplayer_look(&e->player, md.x, md.y, e->cfg.mouse_sensitivity, false);
+            }
         }
 
         Vector2 move = { 0 };
