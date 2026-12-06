@@ -16,6 +16,7 @@
 #include "t_level.h"
 #include "t_render.h"
 #include "t_textures.h"
+#include "t_mesh.h"
 
 #define TWORLD_MAX_MESHES 256
 
@@ -27,7 +28,7 @@ typedef struct TTorch {
 } TTorch;
 
 typedef struct TWorld {
-    Mesh     meshes[TWORLD_MAX_MESHES];
+    TMesh    meshes[TWORLD_MAX_MESHES];
     Material materials[TWORLD_MAX_MESHES];
     int      mesh_count;
 

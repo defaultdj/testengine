@@ -15,6 +15,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+// Настоящий raymath. Важно задать RAYMATH_STATIC_INLINE ДО включения:
+// иначе функции объявятся как external, и заглушка не слинкуется.
+#define RAYMATH_STATIC_INLINE
 #include "raymath.h"    // настоящий raymath: Vector2/3/4, Matrix
 
 typedef struct Color { unsigned char r, g, b, a; } Color;
@@ -189,6 +192,81 @@ void DrawLine3D(Vector3 a, Vector3 b, Color c);
 void rlDisableBackfaceCulling(void);
 void rlEnableBackfaceCulling(void);
 
+// rlgl: загрузка мешей (используется в t_mesh.c).
+// ЗАЧЕМ СВОЙ СПИСОК: подключать настоящую rlgl.h в заглушку нельзя — она
+// тянет GL/gl.h (нет в песочнице) и объявляет bool иначе, из-за чего
+// разваливается весь заголовок. Поэтому прототипы переписаны вручную,
+// строка в строку по rlgl.h 6.2.
+// Настоящие enum-ы и константы берём из raylib.h (см. ниже).
+// Значения локаций/типов шейдера — порядок как в raylib.h 6.2 (важно: значения
+// совпадают, иначе тесты будут смотреть не в те слоты).
+typedef enum {
+    SHADER_LOC_VERTEX_POSITION = 0,
+    SHADER_LOC_VERTEX_TEXCOORD01,
+    SHADER_LOC_VERTEX_TEXCOORD02,
+    SHADER_LOC_VERTEX_NORMAL,
+    SHADER_LOC_VERTEX_TANGENT,
+    SHADER_LOC_VERTEX_COLOR,
+    SHADER_LOC_MATRIX_MVP,
+    SHADER_LOC_MATRIX_VIEW,
+    SHADER_LOC_MATRIX_PROJECTION,
+    SHADER_LOC_MATRIX_MODEL,
+    SHADER_LOC_MATRIX_NORMAL,
+    SHADER_LOC_VECTOR_VIEW,
+    SHADER_LOC_COLOR_DIFFUSE,
+    SHADER_LOC_COLOR_SPECULAR,
+    SHADER_LOC_COLOR_AMBIENT,
+    SHADER_LOC_MAP_ALBEDO,
+    SHADER_LOC_MAP_METALNESS,
+    SHADER_LOC_MAP_NORMAL,
+    SHADER_LOC_MAP_ROUGHNESS,
+    SHADER_LOC_MAP_OCCLUSION,
+    SHADER_LOC_MAP_EMISSION,
+    SHADER_LOC_MAP_HEIGHT,
+    SHADER_LOC_MAP_CUBEMAP,
+    SHADER_LOC_MAP_IRRADIANCE,
+    SHADER_LOC_MAP_PREFILTER,
+    SHADER_LOC_MAP_BRDF,
+    SHADER_LOC_MAP_DIFFUSE = SHADER_LOC_MAP_ALBEDO,
+    SHADER_LOC_MAP_SPECULAR = SHADER_LOC_MAP_METALNESS,
+    SHADER_LOC_COLOR_ALBEDO = SHADER_LOC_COLOR_DIFFUSE,
+    SHADER_LOC_MAP_COLOR = SHADER_LOC_MAP_ALBEDO,
+    SHADER_LOC_MAP_IRRADIANCE_HDR = SHADER_LOC_MAP_IRRADIANCE
+} ShaderLocationIndex;
+
+typedef enum ShaderAttributeDataType {
+    SHADER_ATTRIB_FLOAT = 0,
+    SHADER_ATTRIB_VEC2,
+    SHADER_ATTRIB_VEC3,
+    SHADER_ATTRIB_VEC4
+} ShaderAttributeDataType;
+
+unsigned int rlLoadVertexArray(void);
+bool         rlEnableVertexArray(unsigned int vaoId);
+void         rlDisableVertexArray(void);
+void         rlUnloadVertexArray(unsigned int vaoId);
+unsigned int rlLoadVertexBuffer(const void *buffer, int size, bool dynamic);
+unsigned int rlLoadVertexBufferElement(const void *buffer, int size, bool dynamic);
+void         rlEnableVertexBufferElement(unsigned int id);
+void         rlDisableVertexBufferElement(void);
+void         rlUnloadVertexBuffer(unsigned int vboId);
+void         rlSetVertexAttribute(unsigned int index, int compSize, int type, bool normalized, int stride, int offset);
+void         rlEnableVertexAttribute(unsigned int index);
+void         rlDisableVertexAttribute(unsigned int index);
+void         rlSetVertexAttributeDefault(int locIndex, const void *value, int attribType, int count);
+void         rlDrawVertexArray(int offset, int count);
+void         rlDrawVertexArrayElements(int offset, int count, const void *buffer);
+void         rlEnableShader(unsigned int id);
+void         rlDisableShader(void);
+void         rlSetUniform(int locIndex, const void *value, int uniformType, int count);
+void         rlSetUniformMatrix(int locIndex, Matrix mat);
+Matrix       rlGetMatrixTransform(void);
+Matrix       rlGetMatrixModelview(void);
+Matrix       rlGetMatrixProjection(void);
+void         rlActiveTextureSlot(int slot);
+void         rlEnableTexture(unsigned int id);
+void         rlDisableTexture(void);
+
 // --- Шейдеры и материалы ---
 Shader LoadShaderFromMemory(const char *vsCode, const char *fsCode);
 bool IsShaderValid(Shader shader);
@@ -264,6 +342,20 @@ const char *GetWorkingDirectory(void);
 int  StubCheckWinding(void);
 void StubResetWinding(void);
 int  StubLoadedMeshCount(void);
+
+// Сколько раз мир рисовался БЕЗ индексов (rlDrawVertexArray).
+// Это и есть баг "растянутые треугольники": индексы выбросили, и raylib
+// рисует вершины подряд. Норма — 0.
+int  StubNonIndexedDraws(void);
+void StubResetDrawCounters(void);
+
+// Диагностика геометрии: максимальное ребро треугольника в меше (в метрах).
+// Если треугольник "растянут" между разными стенами, ребро будет огромным.
+double StubTriangleMaxEdge(int mesh_index);
+int    StubMeshVertCount(int mesh_index);
+int    StubMeshTriCount(int mesh_index);
+const float *StubMeshVerts(int mesh_index);
+const unsigned short *StubMeshIndices(int mesh_index);
 
 // Для теста: счётчик кадров, чтобы main() сам завершился
 int  StubFrameLimit(void);

@@ -502,6 +502,37 @@ static void test_world_geometry(void)
             bad, StubLoadedMeshCount());
     CHECK(bad == 0);
 
+    // Все индексы обязаны указывать на существующие вершины: иначе на GPU
+    // треугольники "уезжают" в случайные точки — длинные растянутые полосы.
+    int out_of_range = 0;
+    double worst_edge = 0.0;
+    for (int m = 0; m < StubLoadedMeshCount(); m++)
+    {
+        const unsigned short *idx = StubMeshIndices(m);
+        int vcount = StubMeshVertCount(m);
+        int tri = StubMeshTriCount(m);
+        for (int i = 0; i < tri*3; i++)
+            if (idx[i] >= vcount) out_of_range++;
+
+        double e = StubTriangleMaxEdge(m);
+        if (e > worst_edge) worst_edge = e;
+    }
+    fprintf(stderr, "  индексов вне диапазона: %d, самое длинное ребро: %.2f м\n",
+            out_of_range, worst_edge);
+    CHECK(out_of_range == 0);
+
+    // Самое длинное ребро треугольника: клетка 2 м, стена 3.2 м, значит
+    // диагональ стены не длиннее sqrt(2^2+3.2^2) = 3.77 м. Если ребро
+    // заметно больше — треугольник растянут между разными стенами.
+    CHECK(worst_edge > 0.0 && worst_edge < 4.5);
+
+    // Рисовать мир нужно ПО ИНДЕКСАМ. Отдельная проверка, потому что именно
+    // "тихая" потеря индексов и давала растянутые треугольники на экране.
+    StubResetDrawCounters();
+    tworld_draw(&world);
+    fprintf(stderr, "  отрисовок без индексов: %d\n", StubNonIndexedDraws());
+    CHECK(StubNonIndexedDraws() == 0);
+
     // Факелы не должны висеть в воздухе: они прижаты к стене
     for (int i = 0; i < world.torch_count; i++)
     {

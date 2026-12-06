@@ -145,38 +145,29 @@ static void check_winding(const MeshBuilder *mb, const char *what)
 }
 #endif
 
-// Собрать меш raylib из билдера и сразу отдать на GPU
-static Mesh mb_finish(MeshBuilder *mb, bool *ok)
+// Собрать меш и сразу отдать на GPU своим загрузчиком (см. t_mesh.h).
+// CPU-данные после этого освобождаются здесь же — и больше никто на них
+// не смотрит, поэтому двойного освобождения быть не может.
+static TMesh mb_finish(MeshBuilder *mb, bool *ok)
 {
-    Mesh m = { 0 };
+    TMesh m = { 0 };
 
-    m.vertexCount = mb->vertex_count;
-    m.triangleCount = mb->index_count/3;
-
-    if (m.vertexCount == 0 || m.triangleCount == 0)
+    if (mb->vertex_count == 0 || mb->index_count == 0)
     {
         *ok = false;
         return m;
     }
 
-    m.vertices  = mb->vertices;
-    m.texcoords = mb->texcoords;
-    m.normals   = mb->normals;
-    m.indices   = mb->indices;
-
 #ifdef TENGINE_DEBUG
     check_winding(mb, "геометрия");
 #endif
 
-    UploadMesh(&m, false);
+    m = tmesh_upload(mb->vertices, mb->texcoords, mb->normals,
+                     mb->vertex_count, mb->indices, mb->index_count);
 
-    // Данные уже на GPU — освобождаем CPU-копии
-    free(m.vertices);   m.vertices = NULL;
-    free(m.texcoords);  m.texcoords = NULL;
-    free(m.normals);    m.normals = NULL;
-    free(m.indices);    m.indices = NULL;
+    *ok = (m.vao != 0);
 
-    *ok = true;
+    mb_free(mb);
     return m;
 }
 
@@ -284,7 +275,7 @@ static void add_wall(MeshBuilder *mb, int cx, int cy, int dir, float y0, float y
 
 // --- Сборка мира -------------------------------------------------------------
 
-static bool add_mesh(TWorld *world, Mesh mesh, Material material)
+static bool add_mesh(TWorld *world, TMesh mesh, Material material)
 {
     if (world->mesh_count >= TWORLD_MAX_MESHES) return false;
     world->meshes[world->mesh_count] = mesh;
@@ -312,8 +303,7 @@ bool tworld_build(TWorld *world, const TLevel *lvl, const TTextureBank *bank, TR
         }
 
         bool ok = false;
-        Mesh m = mb_finish(&mb, &ok);
-        if (!ok) mb_free(&mb);
+        TMesh m = mb_finish(&mb, &ok);
 
         if (ok)
         {
@@ -340,8 +330,7 @@ bool tworld_build(TWorld *world, const TLevel *lvl, const TTextureBank *bank, TR
         }
 
         bool ok = false;
-        Mesh m = mb_finish(&mb, &ok);
-        if (!ok) mb_free(&mb);
+        TMesh m = mb_finish(&mb, &ok);
 
         if (ok)
         {
@@ -367,8 +356,7 @@ bool tworld_build(TWorld *world, const TLevel *lvl, const TTextureBank *bank, TR
         if (mb.vertex_count > 0)
         {
             bool ok = false;
-            Mesh m = mb_finish(&mb, &ok);
-            if (!ok) mb_free(&mb);
+            TMesh m = mb_finish(&mb, &ok);
 
             if (ok)
             {
@@ -497,16 +485,13 @@ void tworld_draw(const TWorld *world)
 {
     Matrix identity = MatrixIdentity();
 
-    // Отсечение задних граней — главный источник "дырявых" уровней:
-    // одна ошибка в порядке вершин, и стена просто исчезает.
-    // Для закрытых помещений мы и так внутри, поэтому честнее и надёжнее
-    // отключить отсечение: цена — те же треугольники, что и раньше
-    // (стены всё равно строятся только у проходимых клеток).
+    // Отсечение задних граней отключаем: мы всегда внутри помещений,
+    // и это гарантирует, что ни одна стена не исчезнет из-за намотки.
     rlDisableBackfaceCulling();
 
     for (int i = 0; i < world->mesh_count; i++)
     {
-        DrawMesh(world->meshes[i], world->materials[i], identity);
+        tmesh_draw(&world->meshes[i], world->materials[i], identity);
     }
 
     rlEnableBackfaceCulling();
@@ -545,7 +530,7 @@ void tworld_shutdown(TWorld *world)
 {
     for (int i = 0; i < world->mesh_count; i++)
     {
-        UnloadMesh(world->meshes[i]);
+        tmesh_unload(&world->meshes[i]);
         trend_release_material(&world->materials[i]);
     }
     memset(world, 0, sizeof(*world));

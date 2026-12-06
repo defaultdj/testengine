@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <math.h>
 
 const Color WHITE = { 255, 255, 255, 255 };
 const Color BLACK = { 0, 0, 0, 255 };
@@ -121,6 +122,139 @@ void DrawRectangleLines(int x, int y, int w, int h, Color color) { (void)x;(void
 void DrawLine3D(Vector3 a, Vector3 b, Color c) { (void)a;(void)b;(void)c; }
 void rlDisableBackfaceCulling(void) { bump("rlDisableBackfaceCulling"); }
 void rlEnableBackfaceCulling(void) { bump("rlEnableBackfaceCulling"); }
+
+// --- rlgl: меши -------------------------------------------------------------
+// Настоящий OpenGL просто запоминает байты в видеопамяти. Заглушка делает то же
+// самое, но в обычной памяти — чтобы тест мог потом проверить геометрию
+// (намотку, длины рёбер). t_mesh.c зовёт функции в таком порядке:
+//     rlLoadVertexArray
+//     rlLoadVertexBuffer(позиции)  -> rlSetVertexAttribute(0, ...)
+//     rlLoadVertexBuffer(uv)       -> rlSetVertexAttribute(1, ...)
+//     rlLoadVertexBuffer(нормали)  -> rlSetVertexAttribute(2, ...)
+//     rlLoadVertexBufferElement(индексы)
+//     rlDisableVertexArray          <- здесь меш "готов", сохраняем его
+// Значит "последний загруженный буфер" — это ровно тот атрибут, которому
+// сейчас назначают параметры.
+static unsigned int g_next_gl_id = 100;
+
+static void *g_last_buf = NULL;
+static int   g_last_buf_bytes = 0;
+
+static void *g_pending_pos = NULL;
+static void *g_pending_nrm = NULL;
+static void *g_pending_uv  = NULL;
+static int   g_pending_pos_bytes = 0;
+static int   g_pending_nrm_bytes = 0;
+static int   g_pending_uv_bytes  = 0;
+static unsigned short *g_pending_idx = NULL;
+static int   g_pending_idx_count = 0;
+
+// Определена ниже, после списка сохранённых мешей.
+static void stub_commit_pending(void);
+
+static void pending_clear(void)
+{
+    free(g_last_buf);    g_last_buf = NULL;    g_last_buf_bytes = 0;
+    free(g_pending_pos); g_pending_pos = NULL; g_pending_pos_bytes = 0;
+    free(g_pending_nrm); g_pending_nrm = NULL; g_pending_nrm_bytes = 0;
+    free(g_pending_uv);  g_pending_uv = NULL;  g_pending_uv_bytes = 0;
+    free(g_pending_idx); g_pending_idx = NULL; g_pending_idx_count = 0;
+}
+
+unsigned int rlLoadVertexArray(void) { pending_clear(); return g_next_gl_id++; }
+bool rlEnableVertexArray(unsigned int vaoId) { (void)vaoId; return true; }
+void rlUnloadVertexArray(unsigned int vaoId) { (void)vaoId; }
+
+unsigned int rlLoadVertexBuffer(const void *buffer, int size, bool dynamic)
+{
+    (void)dynamic;
+    free(g_last_buf);
+    g_last_buf = NULL; g_last_buf_bytes = 0;
+    if (buffer && size > 0)
+    {
+        g_last_buf = malloc((size_t)size);
+        if (g_last_buf) { memcpy(g_last_buf, buffer, (size_t)size); g_last_buf_bytes = size; }
+    }
+    return g_next_gl_id++;
+}
+
+unsigned int rlLoadVertexBufferElement(const void *buffer, int size, bool dynamic)
+{
+    (void)dynamic;
+    free(g_pending_idx);
+    g_pending_idx = NULL; g_pending_idx_count = 0;
+    if (buffer && size > 0)
+    {
+        g_pending_idx = (unsigned short *)malloc((size_t)size);
+        if (g_pending_idx)
+        {
+            memcpy(g_pending_idx, buffer, (size_t)size);
+            g_pending_idx_count = size/(int)sizeof(unsigned short);
+        }
+    }
+    return g_next_gl_id++;
+}
+
+void rlEnableVertexBufferElement(unsigned int id) { (void)id; }
+void rlDisableVertexBufferElement(void) { }
+void rlUnloadVertexBuffer(unsigned int vboId) { (void)vboId; }
+
+// Здесь заглушка узнаёт, какому атрибуту принадлежит последний загруженный буфер.
+void rlSetVertexAttribute(unsigned int index, int compSize, int type, bool normalized, int stride, int offset)
+{
+    (void)type; (void)normalized; (void)stride; (void)offset;
+    if (!g_last_buf) return;
+
+    void **dst = NULL;
+    int  *dst_bytes = NULL;
+    if (index == 0 && compSize == 3)      { dst = &g_pending_pos; dst_bytes = &g_pending_pos_bytes; }
+    else if (index == 1 && compSize == 2) { dst = &g_pending_uv;  dst_bytes = &g_pending_uv_bytes;  }
+    else if (index == 2 && compSize == 3) { dst = &g_pending_nrm; dst_bytes = &g_pending_nrm_bytes; }
+    if (!dst) return;
+
+    free(*dst);
+    *dst = g_last_buf;
+    *dst_bytes = g_last_buf_bytes;
+
+    g_last_buf = NULL;    // владение передано — второй раз не освобождаем
+    g_last_buf_bytes = 0;
+}
+
+// Конец описания меша: сохраняем его, как раньше делал UploadMesh.
+void rlDisableVertexArray(void) { stub_commit_pending(); }
+
+void rlEnableVertexAttribute(unsigned int index) { (void)index; }
+void rlDisableVertexAttribute(unsigned int index) { (void)index; }
+void rlSetVertexAttributeDefault(int locIndex, const void *value, int attribType, int count)
+{ (void)locIndex; (void)value; (void)attribType; (void)count; }
+static int g_non_indexed_draws = 0;
+
+void StubResetDrawCounters(void) { g_non_indexed_draws = 0; }
+int  StubNonIndexedDraws(void) { return g_non_indexed_draws; }
+
+void rlDrawVertexArray(int offset, int count)
+{
+    bump("rlDrawVertexArray");
+    g_non_indexed_draws++;
+    (void)offset; (void)count;
+}
+
+void rlDrawVertexArrayElements(int offset, int count, const void *buffer)
+{
+    bump("rlDrawVertexArrayElements");
+    (void)offset; (void)count; (void)buffer;
+}
+void rlEnableShader(unsigned int id) { (void)id; }
+void rlDisableShader(void) { }
+void rlSetUniform(int locIndex, const void *value, int uniformType, int count)
+{ (void)locIndex; (void)value; (void)uniformType; (void)count; }
+void rlSetUniformMatrix(int locIndex, Matrix mat) { (void)locIndex; (void)mat; }
+Matrix rlGetMatrixTransform(void) { return MatrixIdentity(); }
+Matrix rlGetMatrixModelview(void) { return MatrixIdentity(); }
+Matrix rlGetMatrixProjection(void) { return MatrixIdentity(); }
+void rlActiveTextureSlot(int slot) { (void)slot; }
+void rlEnableTexture(unsigned int id) { (void)id; }
+void rlDisableTexture(void) { }
 
 // --- Шейдеры -----------------------------------------------------------------
 // id != 0 и locs != NULL -> IsShaderValid() вернёт true
@@ -325,6 +459,34 @@ typedef struct { float *verts; float *normals; unsigned short *indices; int vcou
 static KeepMesh g_keep[STUB_MAX_MESHES];
 static int g_keep_count = 0;
 
+// Сохранить собранный t_mesh.c меш (позиции + нормали + индексы).
+static void stub_commit_pending(void)
+{
+    if (!g_pending_pos || !g_pending_idx || g_keep_count >= STUB_MAX_MESHES)
+    {
+        pending_clear();
+        return;
+    }
+
+    int vcount = g_pending_pos_bytes/(int)(3*sizeof(float));
+    KeepMesh *k = &g_keep[g_keep_count];
+    k->vcount = vcount;
+    k->icount = g_pending_idx_count;
+    k->verts   = (float *)malloc((size_t)g_pending_pos_bytes);
+    k->normals = (float *)calloc((size_t)vcount*3, sizeof(float));
+    k->indices = (unsigned short *)malloc((size_t)g_pending_idx_count*sizeof(unsigned short));
+
+    if (k->verts && k->normals && k->indices)
+    {
+        memcpy(k->verts, g_pending_pos, (size_t)g_pending_pos_bytes);
+        if (g_pending_nrm && g_pending_nrm_bytes >= vcount*3*(int)sizeof(float))
+            memcpy(k->normals, g_pending_nrm, (size_t)vcount*3*sizeof(float));
+        memcpy(k->indices, g_pending_idx, (size_t)g_pending_idx_count*sizeof(unsigned short));
+        g_keep_count++;
+    }
+    pending_clear();
+}
+
 static void keep_free_all(void)
 {
     for (int i = 0; i < g_keep_count; i++)
@@ -342,6 +504,53 @@ static void keep_free_all(void)
 void StubResetWinding(void)
 {
     keep_free_all();
+}
+
+double StubTriangleMaxEdge(int mesh_index)
+{
+    if (mesh_index < 0 || mesh_index >= g_keep_count) return -1.0;
+    const KeepMesh *k = &g_keep[mesh_index];
+    if (!k->verts || !k->indices) return -1.0;
+
+    double worst = 0.0;
+    for (int i = 0; i + 2 < k->icount; i += 3)
+    {
+        int idx[3] = { k->indices[i], k->indices[i+1], k->indices[i+2] };
+        for (int e = 0; e < 3; e++)
+        {
+            int a = idx[e], b = idx[(e+1)%3];
+            double dx = k->verts[a*3]   - k->verts[b*3];
+            double dy = k->verts[a*3+1] - k->verts[b*3+1];
+            double dz = k->verts[a*3+2] - k->verts[b*3+2];
+            double len = sqrt(dx*dx + dy*dy + dz*dz);
+            if (len > worst) worst = len;
+        }
+    }
+    return worst;
+}
+
+const float *StubMeshVerts(int mesh_index)
+{
+    if (mesh_index < 0 || mesh_index >= g_keep_count) return NULL;
+    return g_keep[mesh_index].verts;
+}
+
+const unsigned short *StubMeshIndices(int mesh_index)
+{
+    if (mesh_index < 0 || mesh_index >= g_keep_count) return NULL;
+    return g_keep[mesh_index].indices;
+}
+
+int StubMeshVertCount(int mesh_index)
+{
+    if (mesh_index < 0 || mesh_index >= g_keep_count) return 0;
+    return g_keep[mesh_index].vcount;
+}
+
+int StubMeshTriCount(int mesh_index)
+{
+    if (mesh_index < 0 || mesh_index >= g_keep_count) return 0;
+    return g_keep[mesh_index].icount/3;
 }
 
 int StubLoadedMeshCount(void)
