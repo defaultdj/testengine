@@ -25,6 +25,7 @@
 #include "t_quest.h"
 #include "t_dialog.h"
 #include "t_inventory.h"
+#include "t_health.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -799,12 +800,13 @@ static void test_interact(void)
     // 2. Открываем: монеты попадают в сумку
     char msg[192];
     CHECK(tinter_use(&in, msg, sizeof(msg)));
-    CHECK(tinter_count(&in, "монеты") == 12);
-    fprintf(stderr, "  сообщение: '%s', монет: %d\n", msg, tinter_count(&in, "монеты"));
+    CHECK(tinter_count(&in, "монеты") == 0);   // деньги идут в отдельный счётчик
+    CHECK(in.bag.money == 12);
+    fprintf(stderr, "  сообщение: '%s', монет в кошельке: %d\n", msg, in.bag.money);
 
     // 3. Второй раз сундук пуст — деньги НЕ дублируются
     CHECK(tinter_use(&in, msg, sizeof(msg)));
-    CHECK(tinter_count(&in, "монеты") == 12);
+    CHECK(tinter_count(&in, "монеты") == 0);   // деньги идут в отдельный счётчик
     CHECK(strstr(msg, "пуст") != NULL);
 
     // 4. Объект за спиной не должен попадать в прицел
@@ -942,11 +944,11 @@ static void test_quests(void)
     CHECK(tquests_turn_in(&q, "травница", &bag));
     CHECK(quest->state == TQUEST_DONE);
     CHECK(tinter_count(&bag, "трава") == 0);
-    CHECK(tinter_count(&bag, "монеты") == 15);
+    CHECK(bag.bag.money == 15);      // награда деньгами идёт в кошелёк
 
     // Повторно сдать нельзя, награда не дублируется
     CHECK(!tquests_turn_in(&q, "травница", &bag));
-    CHECK(tinter_count(&bag, "монеты") == 15);
+    CHECK(bag.bag.money == 15);      // награда деньгами идёт в кошелёк
 
     // Сданное задание больше не висит на экране
     CHECK(tquests_tracked(&q) == NULL);
@@ -1035,7 +1037,7 @@ static void test_dialogs(void)
     tdialog_choose(st, 1, q, bag, msg, sizeof(msg));
     CHECK(tquests_find(q, "травница")->state == TQUEST_DONE);
     CHECK(tinter_count(bag, "трава") == 0);
-    CHECK(tinter_count(bag, "монеты") == 15);
+    CHECK(bag->bag.money == 15);
     CHECK(!strcmp(msg, "получено: монеты ×15"));
     CHECK(!strcmp(bank->pages[st->page].speaker, "награда"));
 
@@ -1140,33 +1142,13 @@ static void test_inventory(void)
     CHECK(!strcmp(inv->slots[0].name, "монеты"));
     CHECK(!strcmp(inv->slots[1].name, "бинт"));
 
-    // Использование: бинт лечит и тратится
+    // Открытие/закрытие
     tinv_init(inv);
     tinv_add(inv, "бинт", 1);
     tinv_open(inv);
     CHECK(inv->open);
-
-    int hp = 50;
-    const int hp_max = 100;
-    inv->cursor = 0;
-
-    // Подсовываем нажатие E: логика ввода смотрит на IsKeyPressed, а заглушка
-    // raylib всегда возвращает false — поэтому проверяем эффект напрямую,
-    // тем же путём, что и обработчик.
-    const TItemDef *def = tinv_def(inv->slots[0].name);
-    CHECK(def && def->usable);
-    hp += def->heal;
-    if (hp > hp_max) hp = hp_max;
-    tinv_consume(inv, "бинт", 1);
-    tinv_compact(inv);
-    CHECK(hp == 75);
-    CHECK(inv->used == 0);
-
-    // Лечение не выше максимума
-    hp = 95;
-    hp += def->heal;
-    if (hp > hp_max) hp = hp_max;
-    CHECK(hp == hp_max);
+    CHECK(inv->holding == -1);
+    CHECK(inv->menu_mode == TINV_MENU_NONE);
 
     // Закрытие
     tinv_close(inv);
@@ -1178,6 +1160,191 @@ static void test_inventory(void)
     tinter_add_item(&inter, "трава", 4);
     CHECK(tinter_count(&inter, "трава") == 4);
     CHECK(inter.bag.used == 1);
+
+    free(inv);
+}
+
+
+// --- Здоровье, раны, гной ------------------------------------------------------
+static void test_health(void)
+{
+    fprintf(stderr, "\n[здоровье и раны]\n");
+
+    THealth *h = malloc(sizeof(THealth));
+    thealth_init(h, 100.0f);
+
+    CHECK(h->hp == 100.0f);
+    CHECK(h->wounds == 0);
+    CHECK(!thealth_has_wounds(h));
+    CHECK(!thealth_needs_bandage(h));
+    CHECK(!strcmp(thealth_state_text(h), ""));
+
+    // Урон + рана
+    thealth_damage(h, 30.0f, 2);
+    CHECK(h->hp == 70.0f);
+    CHECK(h->wounds == 2);
+    CHECK(thealth_has_wounds(h));
+    CHECK(thealth_needs_bandage(h));
+    fprintf(stderr, "  после урона: hp %.0f, ран %d, гной %.2f\n",
+            h->hp, h->wounds, thealth_dirt_total(h));
+
+    // Гной растёт, пока рана не перевязана, и съедает здоровье
+    float hp_before = h->hp;
+    for (int i = 0; i < 60; i++) thealth_update(h, 0.5f);   // 30 секунд
+    CHECK(h->dirt[0] > 0.1f);
+    CHECK(h->hp < hp_before);
+    fprintf(stderr, "  через 30 с без бинта: hp %.1f, гной %.2f\n",
+            h->hp, thealth_dirt_total(h));
+
+    // Бинт НЕ лечит: здоровье не растёт, но гной перестаёт расти
+    float hp_at_bandage = h->hp;
+    int bandaged = thealth_bandage(h);
+    CHECK(bandaged >= 0);
+    CHECK(h->hp == hp_at_bandage);            // здоровье не изменилось
+    CHECK(h->bandaged[bandaged]);
+
+    float dirt_at_bandage = h->dirt[bandaged];
+    for (int i = 0; i < 20; i++) thealth_update(h, 0.5f);
+    CHECK(h->dirt[bandaged] < dirt_at_bandage);   // гной уменьшается
+
+    // Второй бинт на уже перевязанную рану
+    int second = thealth_bandage(h);
+    CHECK(second >= 0);
+    CHECK(second != bandaged);
+    CHECK(!thealth_needs_bandage(h));             // обе перевязаны
+    CHECK(thealth_bandage(h) == -1);
+
+    // Восстановление здоровья со временем: давно не били, ран с гноем нет
+    THealth *h2 = malloc(sizeof(THealth));
+    thealth_init(h2, 100.0f);
+    thealth_damage(h2, 40.0f, 1);
+    thealth_bandage(h2);
+
+    float hp2 = h2->hp;
+    for (int i = 0; i < 120; i++) thealth_update(h2, 0.5f);   // 60 секунд
+    CHECK(h2->hp > hp2);
+    fprintf(stderr, "  после перевязки и 60 с: hp %.1f\n", h2->hp);
+
+    // Зелье лечит сразу и снимает гной
+    THealth *h3 = malloc(sizeof(THealth));
+    thealth_init(h3, 100.0f);
+    thealth_damage(h3, 50.0f, 1);
+    CHECK(h3->dirt[0] > 0.0f);
+    float before = h3->dirt[0];
+    thealth_heal(h3, 30.0f);
+    CHECK(h3->hp == 80.0f);
+    h3->dirt[0] *= 0.35f;      // так делает настойка
+    CHECK(h3->dirt[0] < before);
+
+    // Здоровье не уходит выше максимума и ниже нуля
+    thealth_heal(h3, 999.0f);
+    CHECK(h3->hp == 100.0f);
+    thealth_damage(h3, 999.0f, 0);
+    CHECK(h3->hp == 0.0f);
+    CHECK(!strcmp(thealth_state_text(h3), "мёртв"));
+
+    // Раны не бесконечны
+    THealth *h4 = malloc(sizeof(THealth));
+    thealth_init(h4, 100.0f);
+    thealth_damage(h4, 10.0f, 99);
+    CHECK(h4->wounds == THEALTH_MAX_WOUNDS);
+
+    free(h);
+    free(h2);
+    free(h3);
+    free(h4);
+}
+
+// --- Крафт --------------------------------------------------------------------
+static void test_craft(void)
+{
+    fprintf(stderr, "\n[крафт]\n");
+
+    tinv_init_defs();
+
+    CHECK(tinv_recipe_count() >= 5);
+    CHECK(tinv_recipe(0) != NULL);
+    CHECK(tinv_recipe(999) == NULL);
+
+    // Рецепт находится в обе стороны
+    const TRecipe *r = tinv_find_recipe("ткань", "спирт");
+    CHECK(r != NULL);
+    CHECK(!strcmp(r->result, "бинт"));
+    CHECK(tinv_find_recipe("спирт", "ткань") == r);
+    CHECK(tinv_find_recipe("трава", "ключ") == NULL);
+
+    TInventory *inv = malloc(sizeof(TInventory));
+    tinv_init(inv);
+
+    // Без ингредиентов — не выйдет
+    char res[64];
+    CHECK(!tinv_craft(inv, "ткань", "спирт", res, sizeof(res)));
+    CHECK(inv->message[0] != '\0');
+
+    // С ингредиентами — выйдет, оба тратятся
+    tinv_add(inv, "ткань", 2);
+    tinv_add(inv, "спирт", 2);
+    CHECK(tinv_craft(inv, "ткань", "спирт", res, sizeof(res)));
+    CHECK(!strcmp(res, "бинт"));
+    CHECK(tinv_count(inv, "ткань") == 1);
+    CHECK(tinv_count(inv, "спирт") == 1);
+    CHECK(tinv_count(inv, "бинт") == 2);   // рецепт даёт сразу пару бинтов
+    fprintf(stderr, "  ткань + спирт = %s (бинтов %d)\n", res, tinv_count(inv, "бинт"));
+
+    // Цепочка для настойки: сосуд + спирт -> основа, основа + полынь -> настойка
+    tinv_init(inv);
+    tinv_add(inv, "сосуд", 1);
+    tinv_add(inv, "спирт", 1);
+    tinv_add(inv, "полынь", 1);
+
+    CHECK(tinv_craft(inv, "сосуд", "спирт", res, sizeof(res)));
+    CHECK(!strcmp(res, "основа"));
+    CHECK(tinv_count(inv, "основа") == 1);
+
+    CHECK(tinv_craft(inv, "основа", "полынь", res, sizeof(res)));
+    CHECK(!strcmp(res, "настойка"));
+    CHECK(tinv_count(inv, "настойка") == 1);
+    CHECK(tinv_count(inv, "основа") == 0);
+    fprintf(stderr, "  сосуд + спирт -> основа, основа + полынь -> %s\n", res);
+
+    // Мухомор даёт яд, а не настойку
+    tinv_init(inv);
+    tinv_add(inv, "основа", 1);
+    tinv_add(inv, "мухомор", 1);
+    CHECK(tinv_craft(inv, "основа", "мухомор", res, sizeof(res)));
+    CHECK(!strcmp(res, "яд"));
+
+    // Несовместимое
+    tinv_init(inv);
+    tinv_add(inv, "трава", 1);
+    tinv_add(inv, "ключ", 1);
+    CHECK(!tinv_craft(inv, "трава", "ключ", res, sizeof(res)));
+
+    // --- Травы разные: одна лечит, другая калечит ---------------------------
+    const TItemDef *good = tinv_def("полынь");
+    const TItemDef *bad  = tinv_def("белладонна");
+    CHECK(good && good->cure == 1);
+    CHECK(bad && bad->heal < 0.0f);
+    fprintf(stderr, "  полынь лечит гной, белладонна: %.0f hp\n", bad->heal);
+
+    // --- Деньги отдельно от слотов -----------------------------------------
+    tinv_init(inv);
+    CHECK(inv->money == 0);
+    tinv_add_money(inv, 15);
+    CHECK(inv->money == 15);
+    CHECK(inv->used == 0);            // слоты не заняты
+    tinv_add_money(inv, -100);
+    CHECK(inv->money == 0);
+
+    // --- Стопка 25, а не 99 ------------------------------------------------
+    CHECK(TINV_STACK == 25);
+    tinv_init(inv);
+    tinv_add(inv, "трава", 30);
+    CHECK(tinv_count(inv, "трава") == 30);
+    CHECK(inv->used == 2);            // 25 + 5
+
+    // --- Слотов 12 ---------------------------------------------------------
+    CHECK(TINV_SLOTS == 12);
 
     free(inv);
 }
@@ -1209,6 +1376,8 @@ int main(void)
     test_quests();
     test_dialogs();
     test_inventory();
+    test_health();
+    test_craft();
     test_engine_boot();
 
     fprintf(stderr, "\n=== итог: %d успешно, %d провалов ===\n", g_pass, g_fail);

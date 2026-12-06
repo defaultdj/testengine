@@ -261,7 +261,10 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
 
             if (o->item[0] && o->item_count > 0)
             {
-                tinter_add_item(in, o->item, o->item_count);
+                // Деньги не занимают слот — они лежат отдельным счётчиком.
+                if (same_word(o->item, "монеты")) tinv_add_money(&in->bag, o->item_count);
+                else tinter_add_item(in, o->item, o->item_count);
+
                 if (out_message) snprintf(out_message, cap, "взял: %s ×%d", o->item, o->item_count);
             }
             else
@@ -287,7 +290,10 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
 
             if (o->item[0] && o->item_count > 0)
             {
-                tinter_add_item(in, o->item, o->item_count);
+                // Деньги не занимают слот — они лежат отдельным счётчиком.
+                if (same_word(o->item, "монеты")) tinv_add_money(&in->bag, o->item_count);
+                else tinter_add_item(in, o->item, o->item_count);
+
                 if (out_message) snprintf(out_message, cap, "взял: %s ×%d", o->item, o->item_count);
             }
             else if (out_message) snprintf(out_message, cap, "пусто");
@@ -472,30 +478,17 @@ void tinter_draw_hud(const TInteract *in)
     // --- Сумка: короткая сводка ------------------------------------------------
     //  Полный экран открывается на I. Здесь только строчка «сумка: 3 травы,
     //  15 монет», чтобы не заслонять игру.
-    if (in->bag.used > 0)
     {
-        char line[128];
-        line[0] = '\0';
-        int shown = 0;
+        char full[128];
 
-        for (int i = 0; i < TINV_SLOTS && shown < 3; i++)
-        {
-            if (in->bag.slots[i].count <= 0) continue;
+        if (in->bag.money > 0)
+            snprintf(full, sizeof(full), "монеты %d   [I] сумка", in->bag.money);
+        else
+            snprintf(full, sizeof(full), "[I] сумка");
 
-            char part[48];
-            snprintf(part, sizeof(part), "%s%s ×%d",
-                     shown ? ", " : "", in->bag.slots[i].name, in->bag.slots[i].count);
-
-            strncat(line, part, sizeof(line) - strlen(line) - 1);
-            shown++;
-        }
-
-        char full[160];
-        snprintf(full, sizeof(full), "%s  [I] сумка", line);
-
-        Vector2 m = MeasureTextEx(thud_font(), full, 18.0f, 1.0f);
-        thud_draw_text(full, (Vector2){ (float)GetScreenWidth() - m.x - 22.0f, 20.0f },
-                       18.0f, (Color){ 206, 190, 152, 235 });
+        Vector2 m = MeasureTextEx(thud_font(), full, 17.0f, 1.0f);
+        thud_draw_text(full, (Vector2){ (float)GetScreenWidth() - m.x - 22.0f, 18.0f },
+                       17.0f, (Color){ 206, 190, 152, 220 });
     }
 
     // --- Подсказка действия ---------------------------------------------------

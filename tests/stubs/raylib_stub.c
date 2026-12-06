@@ -712,6 +712,26 @@ bool IsKeyDown(int key) { (void)key; return false; }
 bool IsKeyPressed(int key) { (void)key; return false; }
 bool IsKeyReleased(int key) { (void)key; return false; }
 bool IsMouseButtonDown(int button) { (void)button; return false; }
+bool IsMouseButtonPressed(int button) { (void)button; return false; }
+
+void DrawRectangleRec(Rectangle rec, Color color)
+{
+    DrawRectangle((int)rec.x, (int)rec.y, (int)rec.width, (int)rec.height, color);
+}
+
+void DrawRectangleLinesEx(Rectangle rec, float thick, Color color)
+{
+    (void)thick;
+    DrawRectangleLines((int)rec.x, (int)rec.y, (int)rec.width, (int)rec.height, color);
+}
+
+bool CheckCollisionPointRec(Vector2 point, Rectangle rec)
+{
+    return point.x >= rec.x && point.y >= rec.y
+        && point.x < rec.x + rec.width && point.y < rec.y + rec.height;
+}
+bool IsMouseButtonReleased(int button) { (void)button; return false; }
+
 Vector2 GetMousePosition(void) { return (Vector2){ 640.0f, 360.0f }; }
 Vector2 GetMouseDelta(void) { return (Vector2){ 0.0f, 0.0f }; }
 void SetMousePosition(int x, int y) { (void)x; (void)y; }

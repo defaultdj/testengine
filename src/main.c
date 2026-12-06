@@ -24,6 +24,7 @@
 #include "t_interact.h"
 #include "t_dialog.h"
 #include "t_inventory.h"
+#include "t_health.h"
 
 #include <unistd.h>
 
@@ -48,10 +49,9 @@ typedef struct TEngine {
     bool        paused;
     bool        freelook;
 
-    // Здоровье. Пока не отнимается ничем (боя нет), но бинт и трава уже
-    // лечат — иначе эти предметы бессмысленны.
-    int         hp;
-    int         hp_max;
+    // Здоровье, раны и гной. Боя пока нет, поэтому урон берётся только
+    // из предметов (мухомор, белладонна) — механику уже можно проверить.
+    THealth     health;
     int         ignore_mouse_frames;   // сколько кадров не читать мышь (после захвата)
     Camera3D    freecam;
     float       play_time;
@@ -384,8 +384,7 @@ static bool engine_init(TEngine *e)
     //  Сами реплики лежат в assets/dialogs/npc.txt и правятся без сборки.
     //  Задание задаётся здесь одной строкой: id, название, что принести,
     //  сколько, что дать в награду.
-    e->hp_max = 100;
-    e->hp = e->hp_max;
+    thealth_init(&e->health, 100.0f);
 
     tinv_init_defs();
     tquests_init(&e->quests);
@@ -490,7 +489,7 @@ static void handle_input(TEngine *e)
     //  крутится, а стрелки/WASD листают клетки.
     if (e->interact.bag.open)
     {
-        if (!tinv_input(&e->interact.bag, &e->hp, e->hp_max))
+        if (!tinv_input(&e->interact.bag, &e->health))
             e->interact.bag.message[0] = '\0';
         return;
     }
@@ -657,6 +656,9 @@ static void engine_frame(TEngine *e)
     // становится «готово к сдаче». Это дешёвая операция, можно каждый кадр.
     if (!e->paused) tquests_refresh(&e->quests, &e->interact);
 
+    // Раны: гной растёт, здоровье утекает или восстанавливается.
+    if (!e->paused) thealth_update(&e->health, dt);
+
     // Строка задания на экране
     {
         const TQuest *tracked = tquests_tracked(&e->quests);
@@ -774,7 +776,11 @@ static void engine_frame(TEngine *e)
 
     // Сумка рисуется последней: она затемняет игру и лежит поверх всего.
     if (e->interact.bag.open)
-        tinv_draw(&e->interact.bag, e->hp, e->hp_max);
+        tinv_draw(&e->interact.bag);
+
+    // Полоска здоровья: показывается как событие — при уроне, лечении,
+    // начале гноя или заживления, потом тает.
+    thealth_draw_bar(&e->health);
 
     // --- HUD ------------------------------------------------------------------
     static char stats[1024];
@@ -786,14 +792,15 @@ static void engine_frame(TEngine *e)
              "клетка %d,%d   позиция %.2f, %.2f\n"
              "yaw %.0f°  pitch %.0f°\n"
              "меши мира: %d   факелов: %d   света: %d\n"
-             "здоровье %d / %d\n"
+             "здоровье %.0f / %.0f  ран %d  гной %.2f\n"
              "время %.0f с",
              GetFPS(), GetFrameTime()*1000.0f,
              e->freelook ? "  [СВОБОДНАЯ КАМЕРА — F2 чтобы вернуться]" : "",
              cx, cy, e->player.position.x, e->player.position.z,
              e->player.yaw*RAD2DEG, e->player.pitch*RAD2DEG,
              e->world.mesh_count, e->world.torch_count, light_count,
-             e->hp, e->hp_max,
+             e->health.hp, e->health.hp_max, e->health.wounds,
+             thealth_dirt_total(&e->health),
              e->play_time);
 
     thud_draw(&e->hud, e->cfg.show_stats ? stats : NULL, e->paused);

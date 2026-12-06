@@ -255,32 +255,56 @@
 {
 "classname" "plant_herb"
 "origin" "160 0 310"
-"item" "трава"
+"item" "полынь"
 "count" "1"
 }
 {
 "classname" "plant_herb"
 "origin" "200 0 340"
-"item" "трава"
+"item" "крапива"
 "count" "1"
 }
 {
 "classname" "plant_herb"
 "origin" "240 0 310"
-"item" "трава"
+"item" "полынь"
 "count" "1"
 }
 {
 "classname" "plant_herb"
 "origin" "180 0 370"
-"item" "трава"
+"item" "белладонна"
 "count" "1"
 }
 {
 "classname" "plant_herb"
 "origin" "220 0 370"
-"item" "трава"
+"item" "мухомор"
 "count" "1"
+}
+{
+"classname" "prop_cabinet"
+"origin" "530 0 430"
+"item" "ткань"
+"count" "4"
+}
+{
+"classname" "prop_cabinet"
+"origin" "530 0 470"
+"item" "спирт"
+"count" "3"
+}
+{
+"classname" "item_chest"
+"origin" "470 0 430"
+"item" "сосуд"
+"count" "2"
+}
+{
+"classname" "item_chest"
+"origin" "470 0 470"
+"item" "монеты"
+"count" "20"
 }
 {
 "classname" "item_chest"
@@ -291,7 +315,7 @@
 {
 "classname" "plant_herb"
 "origin" "450 0 800"
-"item" "трава"
+"item" "полынь"
 "count" "1"
 }
 {

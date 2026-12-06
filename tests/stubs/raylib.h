@@ -135,6 +135,12 @@ typedef enum { CAMERA_PERSPECTIVE = 0, CAMERA_ORTHOGRAPHIC } CameraProjection;
 #define KEY_NINE 57
 #define KEY_E 69
 #define KEY_I 73
+#define KEY_COMMA 44
+#define KEY_PERIOD 46
+
+#define MOUSE_BUTTON_LEFT   0
+#define MOUSE_BUTTON_RIGHT  1
+#define MOUSE_BUTTON_MIDDLE 2
 #define KEY_W 87
 #define KEY_A 65
 #define KEY_S 83
@@ -199,6 +205,8 @@ void DrawTextEx(Font font, const char *text, Vector2 position, float fontSize,
 Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing);
 void DrawRectangle(int x, int y, int w, int h, Color color);
 void DrawRectangleLines(int x, int y, int w, int h, Color color);
+void DrawRectangleRec(Rectangle rec, Color color);
+void DrawRectangleLinesEx(Rectangle rec, float thick, Color color);
 void DrawLine3D(Vector3 a, Vector3 b, Color c);
 void DrawCube(Vector3 position, float width, float height, float depth, Color color);
 void DrawCubeWires(Vector3 position, float width, float height, float depth, Color color);
@@ -333,6 +341,10 @@ bool IsKeyPressed(int key);
 bool IsKeyReleased(int key);
 bool IsMouseButtonDown(int button);
 Vector2 GetMousePosition(void);
+bool IsMouseButtonPressed(int button);
+bool CheckCollisionPointRec(Vector2 point, Rectangle rec);
+bool IsMouseButtonDown(int button);
+bool IsMouseButtonReleased(int button);
 Vector2 GetMouseDelta(void);
 void SetMousePosition(int x, int y);
 void DisableCursor(void);

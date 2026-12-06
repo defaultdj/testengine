@@ -1,51 +1,63 @@
 // =============================================================================
-//  t_inventory.h — сумка: сетка предметов, описание, использование
+//  t_inventory.h — сумка: слоты справа, мышь, меню по правой кнопке, крафт
 // =============================================================================
-//  Почему отдельный модуль, а не «панелька в t_interact»:
-//  t_interact отвечает за «что лежит в мире», а сумка — это вещи ИГРОКА.
-//  Их удобно держать отдельно: дальше сюда придёт крафт, и он будет
-//  спрашивать «сколько у меня травы», не зная ничего про сундуки.
+//  Дизайн взят из скриншотов заказчика и намеренно «примитивно-неудобный»:
+//  вертикальные колонки слотов по краю экрана, без сетки, без перетаскивания.
 //
-//  Предметы описываются таблицей (см. t_inventory.c). Таблица нужна, чтобы
-//  вещь имела категорию («трава»), описание и эффект при использовании.
-//  Неизвестная вещь всё равно берётся в сумку — просто без описания.
+//  Экран:
+//     ┌───────────────────────────────────────────────┬────────┐
+//     │                                               │ [.] [.] │  ← слоты
+//     │              игра не закрывается              │ [.] [.] │
+//     │                                               │ [.] [.] │
+//     │                                               │ ┌──────┐│
+//     │                                               │ │монеты││  ← отдельный
+//     │                                               │ │  15  ││    слот денег
+//     └───────────────────────────────────────────────┴────────┘
 //
-//  Клетки:
-//    TINV_COLS x TINV_ROWS — сетка на экране, как во всех нормальных RPG.
-//    Один предмет занимает одну клетку, количество пишется числом в углу.
-//    Пока без «больших» предметов на 2 клетки — это следующий шаг.
+//  Управление:
+//    I / Tab — открыть-закрыть
+//    мышь по слоту — выбрать
+//    ПКМ по предмету — меню: использовать / совместить / выкинуть
+//    «совместить» — предмет становится «в руке», потом клик по второму
+//                   предмету = попытка крафта (сосуд + травы + спирт и т.п.)
+//
+//  Настойки и бинт делаются именно так: в руке сосуд, кликаешь траву —
+//  если есть рецепт и хватает ингредиентов, получается настойка.
 // =============================================================================
 #ifndef T_INVENTORY_H
 #define T_INVENTORY_H
 
 #include "t_common.h"
 
-#define TINV_COLS        5
-#define TINV_ROWS        4
-#define TINV_SLOTS       (TINV_COLS*TINV_ROWS)
+#define TINV_SLOTS       12          // сколько слотов под вещи
 #define TINV_NAME_MAX    32
-#define TINV_STACK       99
+#define TINV_STACK       25          // стопка: 25, как просил заказчик
 
-// Категории: нужны, чтобы травы не смешивались с железом в крафте.
+#define TINV_RECIPES     16
+#define TINV_INGREDIENTS 3
+
+// Категории: нужны для цвета значка и для крафта.
 typedef enum {
-    TINV_CAT_MISC = 0,    // прочее
-    TINV_CAT_HERB,        // травы, растения
-    TINV_CAT_FOOD,        // еда
-    TINV_CAT_MED,         // лекарства, бинты
-    TINV_CAT_TOOL,        // инструменты, ключи
-    TINV_CAT_CURRENCY,    // деньги
-    TINV_CAT_WEAPON,      // оружие
-    TINV_CAT_MATERIAL,    // материал для крафта
+    TINV_CAT_MISC = 0,
+    TINV_CAT_HERB,
+    TINV_CAT_FOOD,
+    TINV_CAT_MED,
+    TINV_CAT_TOOL,
+    TINV_CAT_CURRENCY,
+    TINV_CAT_WEAPON,
+    TINV_CAT_MATERIAL,
+    TINV_CAT_POTION,
     TINV_CAT_COUNT
 } TInvCategory;
 
 typedef struct TItemDef {
     char         name[TINV_NAME_MAX];
     TInvCategory cat;
-    char         desc[160];      // пояснение в инвентаре
-    char         use_text[96];   // что написать при использовании
-    int          heal;           // сколько лечит (0 — не лечит)
-    bool         usable;         // можно ли «использовать» из инвентаря
+    char         desc[160];
+    char         use_text[96];
+    float        heal;          // сколько лечит сразу (0 — не лечит)
+    int          cure;          // снимает гной во всех ранах (1 — да)
+    bool         usable;
 } TItemDef;
 
 typedef struct TInvSlot {
@@ -53,25 +65,50 @@ typedef struct TInvSlot {
     int  count;
 } TInvSlot;
 
+// Рецепт: что + что = что. Порядок не важен, поэтому проверяем в обе стороны.
+typedef struct TRecipe {
+    char a[TINV_NAME_MAX];
+    char b[TINV_NAME_MAX];
+    char result[TINV_NAME_MAX];
+    int  result_count;
+} TRecipe;
+
+// Что открыто по правой кнопке.
+typedef enum {
+    TINV_MENU_NONE = 0,
+    TINV_MENU_ITEM
+} TInvMenuMode;
+
 typedef struct TInventory {
     TInvSlot slots[TINV_SLOTS];
-    int      used;               // сколько клеток занято
+    int      money;              // отдельный счётчик, не занимает слот
+    int      used;
 
-    // Состояние экрана
-    bool open;
-    int  cursor;                 // подсвеченная клетка
-    char message[128];           // что показать про выбранную вещь
+    bool     open;
+    int      selected;           // выбранный слот (-1 — ничего)
+    int      hovered;            // под мышью
+
+    // «В руке» — предмет, выбранный для совмещения
+    int      holding;            // индекс слота или -1
+
+    TInvMenuMode menu_mode;
+    int      menu_slot;
+    int      menu_choice;        // 0..2
+
+    char     message[128];
+    float    message_timer;
 } TInventory;
 
-// ---- Таблица предметов ------------------------------------------------------
-// Вызывается один раз при запуске. Без неё предметы работают, но без
-// описаний («серые» вещи).
+// ---- Таблица предметов и рецептов -------------------------------------------
 void tinv_init_defs(void);
-
 const TItemDef *tinv_def(const char *name);
-
-// Описание категории словом — для экрана («травы», «деньги»).
 const char *tinv_cat_name(TInvCategory cat);
+
+int  tinv_recipe_count(void);
+const TRecipe *tinv_recipe(int index);
+
+// Что получится из пары. NULL — рецепта нет.
+const TRecipe *tinv_find_recipe(const char *a, const char *b);
 
 // ---- Сумка ------------------------------------------------------------------
 void tinv_init(TInventory *inv);
@@ -79,24 +116,27 @@ void tinv_init(TInventory *inv);
 int  tinv_count(const TInventory *inv, const char *name);
 bool tinv_add(TInventory *inv, const char *name, int delta);
 
-// Взять целиком клетку (например «использовать бинт»).
+// Деньги живут отдельно: их не надо искать в слотах.
+bool tinv_add_money(TInventory *inv, int delta);
+
 bool tinv_consume(TInventory *inv, const char *name, int count);
-
-// Убрать пустые клетки, чтобы вещи шли подряд.
 void tinv_compact(TInventory *inv);
-
-// Свободные клетки.
 int  tinv_free_slots(const TInventory *inv);
+
+// Крафт: попытаться совместить два предмета. При успехе оба тратятся,
+// результат добавляется в сумку. Возвращает true и пишет название в out.
+bool tinv_craft(TInventory *inv, const char *a, const char *b,
+                char *out_result, int out_cap);
 
 // ---- Экран ------------------------------------------------------------------
 void tinv_open(TInventory *inv);
 void tinv_close(TInventory *inv);
 
-// Клавиши: стрелки/WASD двигают курсор, E/Enter — использовать, 1..9 — сразу
-// выбрать клетку, Esc/I — закрыть. Возвращает false, если сумка закрылась.
-bool tinv_input(TInventory *inv, int *hp, int hp_max);
+// Ввод в открытой сумке. Нужно здоровье, чтобы бинт/настойка работали.
+// Возвращает false, если сумка закрылась.
+struct THealth;
+bool tinv_input(TInventory *inv, struct THealth *health);
 
-// Отрисовать. hp/hp_max нужны, чтобы показать здоровье рядом с сумкой.
-void tinv_draw(const TInventory *inv, int hp, int hp_max);
+void tinv_draw(TInventory *inv);
 
 #endif // T_INVENTORY_H

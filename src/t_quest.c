@@ -121,7 +121,11 @@ bool tquests_turn_in(TQuests *q, const char *id, TInteract *bag)
     tinter_add_item(bag, quest->item, -quest->need);
 
     if (quest->reward[0] && quest->reward_count > 0)
-        tinter_add_item(bag, quest->reward, quest->reward_count);
+    {
+        // Деньги — в кошелёк, всё остальное — в слоты.
+        if (!strcmp(quest->reward, "монеты")) tinv_add_money(&bag->bag, quest->reward_count);
+        else tinter_add_item(bag, quest->reward, quest->reward_count);
+    }
 
     quest->state = TQUEST_DONE;
 
