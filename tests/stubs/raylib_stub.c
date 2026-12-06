@@ -143,9 +143,11 @@ static int   g_last_buf_bytes = 0;
 static void *g_pending_pos = NULL;
 static void *g_pending_nrm = NULL;
 static void *g_pending_uv  = NULL;
+static void *g_pending_col = NULL;
 static int   g_pending_pos_bytes = 0;
 static int   g_pending_nrm_bytes = 0;
 static int   g_pending_uv_bytes  = 0;
+static int   g_pending_col_bytes = 0;
 static unsigned short *g_pending_idx = NULL;
 static int   g_pending_idx_count = 0;
 
@@ -159,6 +161,7 @@ static void pending_clear(void)
     free(g_pending_nrm); g_pending_nrm = NULL; g_pending_nrm_bytes = 0;
     free(g_pending_uv);  g_pending_uv = NULL;  g_pending_uv_bytes = 0;
     free(g_pending_idx); g_pending_idx = NULL; g_pending_idx_count = 0;
+    free(g_pending_col); g_pending_col = NULL; g_pending_col_bytes = 0;
 }
 
 unsigned int rlLoadVertexArray(void) { pending_clear(); return g_next_gl_id++; }
@@ -197,6 +200,8 @@ unsigned int rlLoadVertexBufferElement(const void *buffer, int size, bool dynami
 
 void rlEnableVertexBufferElement(unsigned int id) { (void)id; }
 void rlDisableVertexBufferElement(void) { }
+void rlUpdateVertexBuffer(unsigned int bufferId, const void *data, int dataSize, int offset)
+{ (void)bufferId; (void)data; (void)dataSize; (void)offset; }
 void rlUnloadVertexBuffer(unsigned int vboId) { (void)vboId; }
 
 // Здесь заглушка узнаёт, какому атрибуту принадлежит последний загруженный буфер.
@@ -210,6 +215,7 @@ void rlSetVertexAttribute(unsigned int index, int compSize, int type, bool norma
     if (index == 0 && compSize == 3)      { dst = &g_pending_pos; dst_bytes = &g_pending_pos_bytes; }
     else if (index == 1 && compSize == 2) { dst = &g_pending_uv;  dst_bytes = &g_pending_uv_bytes;  }
     else if (index == 2 && compSize == 3) { dst = &g_pending_nrm; dst_bytes = &g_pending_nrm_bytes; }
+    else if (index == 3 && compSize == 4) { dst = &g_pending_col; dst_bytes = &g_pending_col_bytes; }
     if (!dst) return;
 
     free(*dst);

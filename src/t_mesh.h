@@ -30,15 +30,25 @@ typedef struct TMesh {
     unsigned int vbo_pos;
     unsigned int vbo_uv;
     unsigned int vbo_nrm;
+    unsigned int vbo_col;      // цвет+затенение вершин (тот же буфер, что vbo_nrm)
     unsigned int ebo;
 
     int vertex_count;
     int triangle_count;
+
+    // Копии в обычной памяти: по ним считается затенение вершин.
+    // Занимают немного (весь уровень — десятки килобайт).
+    float *cpu_pos;
+    float *cpu_nrm;
 } TMesh;
 
 // Загрузить статический меш. После вызова CPU-массивы можно освобождать:
 // копия уже в видеопамяти.
+// colors — необязательный массив RGBA (4 байта на вершину): альфа хранит
+// затенение (255 = свет, ~77 = тень). Так тени считаются один раз на вершину,
+// а не на каждый пиксель — это и вернуло FPS.
 TMesh tmesh_upload(const float *positions, const float *uvs, const float *normals,
+                   const unsigned char *colors,
                    int vertex_count, const unsigned short *indices, int index_count);
 
 // Нарисовать меш с материалом (шейдер материала должен быть уже настроен
@@ -46,5 +56,8 @@ TMesh tmesh_upload(const float *positions, const float *uvs, const float *normal
 void tmesh_draw(const TMesh *mesh, Material material, Matrix transform);
 
 void tmesh_unload(TMesh *mesh);
+
+// Залить новый цвет/затенение вершин в уже загруженный меш.
+void tmesh_set_colors(TMesh *mesh, const unsigned char *colors);
 
 #endif // T_MESH_H

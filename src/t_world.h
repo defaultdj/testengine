@@ -98,6 +98,16 @@ void tworld_draw_torches(const TWorld *world, Camera3D cam, const TTextureBank *
 // Пол и потолок в список не попадают — они не должны затенять комнату.
 int tworld_collect_occluders(const TWorld *world, BoundingBox *out, int max);
 
+// --- Затенение вершин --------------------------------------------------------
+//  Тени считаются один раз на вершину (а не на пиксель) и записываются
+//  в альфу цвета вершины. Подробности — в t_world.c.
+void tworld_shadow_reset(void);
+void tworld_shadow_free(void);
+
+// Пересчитать затенение у всех мешей мира. Вызывать после загрузки мира
+// и когда меняется набор огней (например, зажгли новый факел).
+void tworld_update_shadows(TWorld *world, const TRLight *lights, int light_count);
+
 // Свободна ли точка для игрока (круг радиуса radius в плоскости XZ).
 // Для карт из .map проверяет по брашам; если их нет — всё считается свободным.
 bool tworld_point_free(const TWorld *world, Vector3 pos, float radius);

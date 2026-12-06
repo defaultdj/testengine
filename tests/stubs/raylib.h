@@ -235,6 +235,8 @@ typedef enum {
     SHADER_LOC_MAP_IRRADIANCE_HDR = SHADER_LOC_MAP_IRRADIANCE
 } ShaderLocationIndex;
 
+#define RL_UNSIGNED_BYTE 0x1401
+
 typedef enum ShaderAttributeDataType {
     SHADER_ATTRIB_FLOAT = 0,
     SHADER_ATTRIB_VEC2,
@@ -250,6 +252,7 @@ unsigned int rlLoadVertexBuffer(const void *buffer, int size, bool dynamic);
 unsigned int rlLoadVertexBufferElement(const void *buffer, int size, bool dynamic);
 void         rlEnableVertexBufferElement(unsigned int id);
 void         rlDisableVertexBufferElement(void);
+void         rlUpdateVertexBuffer(unsigned int bufferId, const void *data, int dataSize, int offset);
 void         rlUnloadVertexBuffer(unsigned int vboId);
 void         rlSetVertexAttribute(unsigned int index, int compSize, int type, bool normalized, int stride, int offset);
 void         rlEnableVertexAttribute(unsigned int index);

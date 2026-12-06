@@ -19,6 +19,7 @@
 #define ATTR_COLOR    3
 
 TMesh tmesh_upload(const float *positions, const float *uvs, const float *normals,
+                   const unsigned char *colors,
                    int vertex_count, const unsigned short *indices, int index_count)
 {
     TMesh m = { 0 };
@@ -31,6 +32,12 @@ TMesh tmesh_upload(const float *positions, const float *uvs, const float *normal
 
     m.vertex_count = vertex_count;
     m.triangle_count = index_count/3;
+
+    // Копии для расчёта теней
+    m.cpu_pos = (float *)malloc((size_t)vertex_count*3*sizeof(float));
+    m.cpu_nrm = (float *)malloc((size_t)vertex_count*3*sizeof(float));
+    if (m.cpu_pos) memcpy(m.cpu_pos, positions, (size_t)vertex_count*3*sizeof(float));
+    if (m.cpu_nrm) memcpy(m.cpu_nrm, normals ? normals : positions, (size_t)vertex_count*3*sizeof(float));
 
     // VAO запоминает, какие атрибуты включены и в какие VBO они смотрят.
     m.vao = rlLoadVertexArray();
@@ -67,6 +74,21 @@ TMesh tmesh_upload(const float *positions, const float *uvs, const float *normal
         float up[3] = { 0.0f, 1.0f, 0.0f };
         rlSetVertexAttributeDefault(ATTR_NORMAL, up, SHADER_ATTRIB_VEC3, 3);
         rlDisableVertexAttribute(ATTR_NORMAL);
+    }
+
+    // --- Цвет/затенение вершин ----------------------------------------------
+    if (colors)
+    {
+        m.vbo_col = rlLoadVertexBuffer(colors, vertex_count*4*(int)sizeof(unsigned char), false);
+        rlSetVertexAttribute(ATTR_COLOR, 4, RL_UNSIGNED_BYTE, 1, 0, 0);
+        rlEnableVertexAttribute(ATTR_COLOR);
+    }
+    else
+    {
+        // Белый = «затенения нет»: 255 в альфе означает «полностью освещено»
+        float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        rlSetVertexAttributeDefault(ATTR_COLOR, white, SHADER_ATTRIB_VEC4, 4);
+        rlDisableVertexAttribute(ATTR_COLOR);
     }
 
     // --- Индексы -------------------------------------------------------------
@@ -131,13 +153,6 @@ void tmesh_draw(const TMesh *mesh, Material material, Matrix transform)
     }
 
     rlEnableVertexArray(mesh->vao);
-
-    // Цвет вершины шейдер тоже читает (in vec4 vertexColor), но буфера цвета
-    // у нас нет — подставляем белый, иначе цвет не определён.
-    float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-    rlSetVertexAttributeDefault(ATTR_COLOR, white, SHADER_ATTRIB_VEC4, 4);
-    rlDisableVertexAttribute(ATTR_COLOR);
-
     rlEnableVertexBufferElement(mesh->ebo);
 
     // Вот главное отличие от старого кода: рисуем ИМЕННО по индексам.
@@ -156,6 +171,27 @@ void tmesh_draw(const TMesh *mesh, Material material, Matrix transform)
     rlDisableShader();
 }
 
+void tmesh_set_colors(TMesh *mesh, const unsigned char *colors)
+{
+    if (!mesh || !colors || mesh->vertex_count <= 0) return;
+
+    int bytes = mesh->vertex_count*4;
+
+    // Первый раз буфера цвета может не быть — создаём
+    if (mesh->vbo_col == 0)
+    {
+        rlEnableVertexArray(mesh->vao);
+        mesh->vbo_col = rlLoadVertexBuffer(colors, bytes, true);
+        rlSetVertexAttribute(ATTR_COLOR, 4, RL_UNSIGNED_BYTE, 1, 0, 0);
+        rlEnableVertexAttribute(ATTR_COLOR);
+        rlDisableVertexArray();
+    }
+    else
+    {
+        rlUpdateVertexBuffer(mesh->vbo_col, colors, bytes, 0);
+    }
+}
+
 void tmesh_unload(TMesh *mesh)
 {
     if (!mesh) return;
@@ -164,7 +200,11 @@ void tmesh_unload(TMesh *mesh)
     if (mesh->vbo_pos) rlUnloadVertexBuffer(mesh->vbo_pos);
     if (mesh->vbo_uv) rlUnloadVertexBuffer(mesh->vbo_uv);
     if (mesh->vbo_nrm) rlUnloadVertexBuffer(mesh->vbo_nrm);
+    if (mesh->vbo_col) rlUnloadVertexBuffer(mesh->vbo_col);
     if (mesh->ebo) rlUnloadVertexBuffer(mesh->ebo);
+
+    free(mesh->cpu_pos);
+    free(mesh->cpu_nrm);
 
     memset(mesh, 0, sizeof(*mesh));
 }

@@ -39,5 +39,6 @@
 #define T_TILE_SIZE      2.0f    // сторона клетки карты, м
 #define T_WALL_HEIGHT    3.2f    // высота потолка, м
 #define T_PLAYER_HEIGHT  1.8f    // рост игрока, м (для столкновений)
+#define T_MAX_OCCLUDERS  64      // сколько стен учитывать при расчёте теней
 
 #endif // T_COMMON_H

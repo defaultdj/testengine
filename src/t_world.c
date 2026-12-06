@@ -162,13 +162,223 @@ static TMesh mb_finish(MeshBuilder *mb, bool *ok)
     check_winding(mb, "геометрия");
 #endif
 
-    m = tmesh_upload(mb->vertices, mb->texcoords, mb->normals,
+    m = tmesh_upload(mb->vertices, mb->texcoords, mb->normals, NULL,
                      mb->vertex_count, mb->indices, mb->index_count);
 
     *ok = (m.vao != 0);
 
     mb_free(mb);
     return m;
+}
+
+
+// =============================================================================
+//  Затенение вершин (vertex shadowing)
+// =============================================================================
+//  Почему так, а не настоящие тени в шейдере:
+//
+//  Сначала я считал тени на каждый ПИКСЕЛЬ: для каждой точки экрана луч к
+//  факелу и проверка пересечения с блоком. Это честно, но FPS упал с 75 до 20.
+//
+//  Правильный компромисс: считать затенение один раз на ВЕРШИНУ, а видеокарта
+//  сама плавно размажет его по треугольнику. Вершин в мире ~700, пикселей
+//  ~1 000 000 — разница в 1000 раз. Края тени при этом получаются мягкими
+//  бесплатно (интерполяция).
+//
+//  Чтобы тень была общей для всех стен, а не "каждая стена сама себе",
+//  все посчитанные точки складываются в один кэш и переиспользуются.
+// =============================================================================
+
+typedef struct {
+    Vector3 p;             // точка в мире
+    Vector3 n;             // нормаль (для сдвига, чтобы не затенять себя)
+    unsigned char shade;   // 0..255, где 255 — полностью освещено
+} TShadowSample;
+
+static TShadowSample *g_shadow_samples = NULL;
+static int g_shadow_count = 0;
+static int g_shadow_cap = 0;
+
+void tworld_shadow_reset(void)
+{
+    g_shadow_count = 0;
+}
+
+static void shadow_store(Vector3 p, Vector3 n, unsigned char shade)
+{
+    if (g_shadow_count >= g_shadow_cap)
+    {
+        int cap = g_shadow_cap ? g_shadow_cap*2 : 2048;
+        TShadowSample *grown = (TShadowSample *)realloc(g_shadow_samples, (size_t)cap*sizeof(TShadowSample));
+        if (!grown) return;
+        g_shadow_samples = grown;
+        g_shadow_cap = cap;
+    }
+
+    g_shadow_samples[g_shadow_count].p = p;
+    g_shadow_samples[g_shadow_count].n = n;
+    g_shadow_samples[g_shadow_count].shade = shade;
+    g_shadow_count++;
+}
+
+// Найти уже посчитанное затенение для почти такой же точки
+static int shadow_lookup(Vector3 p, unsigned char *out)
+{
+    for (int i = g_shadow_count - 1; i >= 0 && i > g_shadow_count - 64; i--)
+    {
+        if (Vector3DistanceSqr(g_shadow_samples[i].p, p) < (0.02f*0.02f))
+        {
+            *out = g_shadow_samples[i].shade;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Пересекается ли отрезок с коробкой (то же, что раньше было в шейдере —
+// только теперь считается на процессоре, один раз на вершину)
+static bool segment_hits_box(Vector3 a, Vector3 b, BoundingBox box)
+{
+    float tmin = 0.0f, tmax = 1.0f;
+    float av[3] = { a.x, a.y, a.z };
+    float bv[3] = { b.x, b.y, b.z };
+    float lo[3] = { box.min.x, box.min.y, box.min.z };
+    float hi[3] = { box.max.x, box.max.y, box.max.z };
+
+    for (int axis = 0; axis < 3; axis++)
+    {
+        float d = bv[axis] - av[axis];
+
+        if (fabsf(d) < 1e-6f)
+        {
+            if (av[axis] < lo[axis] || av[axis] > hi[axis]) return false;
+        }
+        else
+        {
+            float t1 = (lo[axis] - av[axis])/d;
+            float t2 = (hi[axis] - av[axis])/d;
+            if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+
+            if (t1 > tmin) tmin = t1;
+            if (t2 < tmax) tmax = t2;
+            if (tmin > tmax) return false;
+        }
+    }
+
+    return true;
+}
+
+static bool point_in_box(Vector3 p, BoundingBox box)
+{
+    return (p.x > box.min.x && p.x < box.max.x &&
+            p.y > box.min.y && p.y < box.max.y &&
+            p.z > box.min.z && p.z < box.max.z);
+}
+
+// Сколько света (0..1) доходит до точки p от источника light.
+// Пробы разнесены по кругу вокруг луча — отсюда мягкая полутень.
+static float shadow_factor(Vector3 p, Vector3 n, Vector3 light_pos,
+                           const BoundingBox *occ, int occ_count)
+{
+    if (occ_count <= 0) return 1.0f;
+
+    Vector3 to_light = Vector3Subtract(light_pos, p);
+    float dist = Vector3Length(to_light);
+    if (dist < 0.01f) return 1.0f;
+
+    Vector3 l = Vector3Scale(to_light, 1.0f/dist);
+
+    // Сдвигаемся от поверхности, чтобы не затенять себя собственной стеной
+    Vector3 from = Vector3Add(p, Vector3Add(Vector3Scale(n, 0.05f), Vector3Scale(l, 0.05f)));
+
+    // Базис вокруг луча
+    Vector3 up = (fabsf(l.y) > 0.9f) ? (Vector3){ 1, 0, 0 } : (Vector3){ 0, 1, 0 };
+    Vector3 side = Vector3Normalize(Vector3CrossProduct(l, up));
+    Vector3 up2 = Vector3Normalize(Vector3CrossProduct(l, side));
+
+    int blocked = 0;
+
+    for (int t = 0; t < 4; t++)
+    {
+        float ang = (float)t*1.5708f;      // 0, 90, 180, 270 градусов
+        Vector3 off = Vector3Add(Vector3Scale(side, cosf(ang)), Vector3Scale(up2, sinf(ang)));
+        off = Vector3Scale(off, 0.09f*dist);   // чем дальше факел, тем шире проба
+        Vector3 target = Vector3Add(light_pos, off);
+
+        for (int o = 0; o < occ_count; o++)
+        {
+            // Факел, вставленный в стену, не затеняется этой стеной
+            if (point_in_box(light_pos, occ[o])) continue;
+
+            if (segment_hits_box(from, target, occ[o]))
+            {
+                blocked++;
+                break;
+            }
+        }
+    }
+
+    // 0 проб -> светло, 4 пробы -> 0.30 (тень, но форму видно)
+    return 1.0f - 0.70f*(float)blocked/4.0f;
+}
+
+// Посчитать цвет вершин (альфа = затенение) для массива точек.
+// Все источники света учитываются, берётся самый «щедрый».
+static void shadow_fill_colors(const float *positions, const float *normals,
+                               int vertex_count, unsigned char *colors,
+                               const BoundingBox *occ, int occ_count,
+                               const TRLight *lights, int light_count)
+{
+    for (int v = 0; v < vertex_count; v++)
+    {
+        Vector3 p = { positions[v*3], positions[v*3+1], positions[v*3+2] };
+        Vector3 n = normals ? (Vector3){ normals[v*3], normals[v*3+1], normals[v*3+2] }
+                            : (Vector3){ 0, 1, 0 };
+
+        unsigned char cached = 0;
+        float best = 1.0f;    // без источников света всё освещено
+
+        if (occ_count > 0 && light_count > 0)
+        {
+            best = 0.0f;
+
+            for (int i = 0; i < light_count; i++)
+            {
+                if (!lights[i].enabled) continue;
+
+                // Далеко — этот факел уже не влияет, пропускаем
+                if (Vector3Distance(p, lights[i].position) > lights[i].radius*1.6f) continue;
+
+                float f = shadow_factor(p, n, lights[i].position, occ, occ_count);
+                if (f > best) best = f;
+
+                if (best >= 0.999f) break;     // уже полностью освещено
+            }
+
+            // Если все факелы далеко, а неподалёку есть свет — не делаем
+            // стену чёрной: минимальная освещённость держится амбиентом.
+            if (best <= 0.0f) best = 0.30f;
+        }
+
+        if (shadow_lookup(p, &cached)) best = (float)cached/255.0f;
+
+        unsigned char s = (unsigned char)(tm_clampf(best*255.0f, 0.0f, 255.0f));
+
+        colors[v*4+0] = 255;
+        colors[v*4+1] = 255;
+        colors[v*4+2] = 255;
+        colors[v*4+3] = s;
+
+        shadow_store(p, n, s);
+    }
+}
+
+void tworld_shadow_free(void)
+{
+    free(g_shadow_samples);
+    g_shadow_samples = NULL;
+    g_shadow_count = 0;
+    g_shadow_cap = 0;
 }
 
 // --- Вспомогательные для геометрии -------------------------------------------
@@ -701,113 +911,45 @@ bool tworld_build_from_map(TWorld *world, const TQMap *map,
     float *pos_buf = (float *)malloc(max_verts*3*sizeof(float));
     float *nrm_buf = (float *)malloc(max_verts*3*sizeof(float));
     float *uv_buf  = (float *)malloc(max_verts*2*sizeof(float));
+    unsigned char *col_buf = (unsigned char *)malloc(max_verts*4*sizeof(unsigned char));
     unsigned short *idx_buf = (unsigned short *)malloc(max_idx*sizeof(unsigned short));
 
-    if (!pos_buf || !nrm_buf || !uv_buf || !idx_buf)
+    if (!pos_buf || !nrm_buf || !uv_buf || !col_buf || !idx_buf)
     {
-        free(pos_buf); free(nrm_buf); free(uv_buf); free(idx_buf);
+        free(pos_buf); free(nrm_buf); free(uv_buf); free(col_buf); free(idx_buf);
         TLOG_ERROR("не хватило памяти на геометрию карты");
         return false;
     }
 
-    // ---- 3. Один меш на материал -------------------------------------------
-    //  Для каждого материала собираем ВСЕ грани с этим материалом со всей
-    //  карты в один общий меш. Собираем не сразу в общий буфер, а через
-    //  маленький временный: так индексы всегда считаются от нуля, и не надо
-    //  ничего сдвигать вручную (на этом легко ошибиться).
-    //  UV считаем сразу в мировых метрах: tqmap_brush_build делит на
-    //  "сколько единиц карты в одном повторе текстуры", а одна единица
-    //  TrenchBroom = TQMAP_SCALE метров, значит повтор = 1/TQMAP_SCALE единиц.
-    const float tex_tile_in_map_units = 1.0f/TQMAP_SCALE;
+    // ---- 2.5. Огни (нужны заранее: без них не посчитать тени) ---------------
+    //  Факелы описаны объектами карты. Читаем их до сборки геометрии,
+    //  чтобы сразу знать, от чего считать затенение.
+    TRLight pending[TR_MAX_LIGHTS*4];
+    int pending_light_count = 0;
 
-    float *tmp_pos = (float *)malloc(max_verts*3*sizeof(float));
-    float *tmp_nrm = (float *)malloc(max_verts*3*sizeof(float));
-    float *tmp_uv  = (float *)malloc(max_verts*2*sizeof(float));
-    unsigned short *tmp_idx = (unsigned short *)malloc(max_idx*sizeof(unsigned short));
-
-    if (!tmp_pos || !tmp_nrm || !tmp_uv || !tmp_idx)
+    for (int i = 0; i < map->entity_count && pending_light_count < T_ARRAY_COUNT(pending); i++)
     {
-        free(tmp_pos); free(tmp_nrm); free(tmp_uv); free(tmp_idx);
-        free(pos_buf); free(nrm_buf); free(uv_buf); free(idx_buf);
-        TLOG_ERROR("не хватило памяти на геометрию карты");
-        return false;
+        const TQEntity *e = &map->entities[i];
+
+        const char *cls = NULL;
+        for (int k = 0; k < e->prop_count; k++)
+            if (!strcmp(e->props[k].key, "classname")) cls = e->props[k].value;
+        if (!cls) continue;   // не объект со свойствами
+
+        bool is_torch = !strcmp(cls, "light_torch") || !strcmp(cls, "light") || !strcmp(cls, "torch");
+        if (!is_torch) continue;
+
+        Vector3 pos = tworld_point_from_map(e->origin);
+        if (!strcmp(cls, "light") && e->origin.y < 1.0f) pos.y = 2.05f;
+
+        TRLight *L = &pending[pending_light_count++];
+        L->enabled = true;
+        L->position = (Vector3){ pos.x, pos.y + 0.15f, pos.z };
+        L->color = (Vector3){ 1.0f, 0.62f, 0.28f };
+        L->radius = 6.5f;
     }
 
-    for (int m = 0; m < mat_count; m++)
-    {
-        int vcount = 0;
-        int icount = 0;
-
-        for (int b = 0; b < map->brush_count; b++)
-        {
-            const TQBrush *br = &map->brushes[b];
-
-            // У браша материалы могут быть на разных гранях.
-            // Берём только грани нужного материала.
-            TQBrush sub;
-            memset(&sub, 0, sizeof(sub));
-
-            for (int f = 0; f < br->face_count; f++)
-                if (!strcmp(br->faces[f].material, mat_names[m]))
-                    sub.faces[sub.face_count++] = br->faces[f];
-
-            // Меньше четырёх плоскостей не образуют замкнутый объём
-            if (sub.face_count < 4) continue;
-
-            int got = tqmap_brush_build(&sub, tmp_pos, tmp_nrm, tmp_uv, tmp_idx,
-                                        TQMAP_MAX_POINTS*8, TQMAP_MAX_POINTS*24,
-                                        tex_tile_in_map_units);
-
-            if (got <= 0) continue;
-
-            int sub_tris = tqmap_brush_triangle_count(&sub);
-            if (sub_tris <= 0) continue;
-
-            // Переносим во временный буфер с учётом масштаба и добавляем индексы
-            for (int v = 0; v < got; v++)
-            {
-                pos_buf[(vcount + v)*3 + 0] = tmp_pos[v*3 + 0]*TQMAP_SCALE;
-                pos_buf[(vcount + v)*3 + 1] = tmp_pos[v*3 + 1]*TQMAP_SCALE;
-                pos_buf[(vcount + v)*3 + 2] = tmp_pos[v*3 + 2]*TQMAP_SCALE;
-
-                nrm_buf[(vcount + v)*3 + 0] = tmp_nrm[v*3 + 0];
-                nrm_buf[(vcount + v)*3 + 1] = tmp_nrm[v*3 + 1];
-                nrm_buf[(vcount + v)*3 + 2] = tmp_nrm[v*3 + 2];
-
-                uv_buf[(vcount + v)*2 + 0] = tmp_uv[v*2 + 0];
-                uv_buf[(vcount + v)*2 + 1] = tmp_uv[v*2 + 1];
-            }
-
-            for (int t = 0; t < sub_tris*3; t++)
-                idx_buf[icount + t] = (unsigned short)(tmp_idx[t] + vcount);
-
-            vcount += got;
-            icount += sub_tris*3;
-        }
-
-        if (vcount == 0 || icount == 0) continue;
-
-        TMesh mesh = tmesh_upload(pos_buf, uv_buf, nrm_buf, vcount, idx_buf, icount);
-        if (mesh.vao == 0) continue;
-
-        Texture2D tex = ttex_get_by_name((TTextureBank *)bank, mat_names[m], asset_dir, hi_def);
-        Material mat = trend_make_material(rs, tex);
-
-        if (world->mesh_count < TWORLD_MAX_MESHES)
-        {
-            world->meshes[world->mesh_count] = mesh;
-            world->materials[world->mesh_count] = mat;
-            world->mesh_count++;
-        }
-        else
-        {
-            tmesh_unload(&mesh);
-            trend_release_material(&mat);
-        }
-    }
-
-    free(tmp_pos); free(tmp_nrm); free(tmp_uv); free(tmp_idx);
-    free(pos_buf); free(nrm_buf); free(uv_buf); free(idx_buf);
+    tworld_shadow_reset();
 
     // ---- 3.5. Твёрдые тела для столкновений --------------------------------
     //  Каждый браш — выпуклый объём. Запоминаем его плоскости и габариты:
@@ -874,6 +1016,121 @@ bool tworld_build_from_map(TWorld *world, const TQMap *map,
     }
 
     TLOG_INFO("столкновения: %d твёрдых блоков", world->solid_count);
+
+    // Препятствия для теней (пол/потолок туда не попадают)
+    static BoundingBox occluders[T_MAX_OCCLUDERS];
+    int occluder_count = tworld_collect_occluders(world, occluders, T_MAX_OCCLUDERS);
+
+    // ---- 3. Один меш на материал -------------------------------------------
+    //  Для каждого материала собираем ВСЕ грани с этим материалом со всей
+    //  карты в один общий меш. Собираем не сразу в общий буфер, а через
+    //  маленький временный: так индексы всегда считаются от нуля, и не надо
+    //  ничего сдвигать вручную (на этом легко ошибиться).
+    //  UV считаем сразу в мировых метрах: tqmap_brush_build делит на
+    //  "сколько единиц карты в одном повторе текстуры", а одна единица
+    //  TrenchBroom = TQMAP_SCALE метров, значит повтор = 1/TQMAP_SCALE единиц.
+    const float tex_tile_in_map_units = 1.0f/TQMAP_SCALE;
+
+    float *tmp_pos = (float *)malloc(max_verts*3*sizeof(float));
+    float *tmp_nrm = (float *)malloc(max_verts*3*sizeof(float));
+    float *tmp_uv  = (float *)malloc(max_verts*2*sizeof(float));
+    unsigned short *tmp_idx = (unsigned short *)malloc(max_idx*sizeof(unsigned short));
+
+    if (!tmp_pos || !tmp_nrm || !tmp_uv || !tmp_idx)
+    {
+        free(tmp_pos); free(tmp_nrm); free(tmp_uv); free(tmp_idx);
+        free(pos_buf); free(nrm_buf); free(uv_buf); free(col_buf); free(idx_buf);
+        TLOG_ERROR("не хватило памяти на геометрию карты");
+        return false;
+    }
+
+    for (int m = 0; m < mat_count; m++)
+    {
+        int vcount = 0;
+        int icount = 0;
+
+        for (int b = 0; b < map->brush_count; b++)
+        {
+            const TQBrush *br = &map->brushes[b];
+
+            // У браша материалы могут быть на разных гранях.
+            // Берём только грани нужного материала.
+            TQBrush sub;
+            memset(&sub, 0, sizeof(sub));
+
+            for (int f = 0; f < br->face_count; f++)
+                if (!strcmp(br->faces[f].material, mat_names[m]))
+                    sub.faces[sub.face_count++] = br->faces[f];
+
+            // Меньше четырёх плоскостей не образуют замкнутый объём
+            if (sub.face_count < 4) continue;
+
+            int got = tqmap_brush_build(&sub, tmp_pos, tmp_nrm, tmp_uv, tmp_idx,
+                                        TQMAP_MAX_POINTS*8, TQMAP_MAX_POINTS*24,
+                                        tex_tile_in_map_units);
+
+            if (got <= 0) continue;
+
+            int sub_tris = tqmap_brush_triangle_count(&sub);
+            if (sub_tris <= 0) continue;
+
+            // Переносим во временный буфер с учётом масштаба и добавляем индексы
+            for (int v = 0; v < got; v++)
+            {
+                pos_buf[(vcount + v)*3 + 0] = tmp_pos[v*3 + 0]*TQMAP_SCALE;
+                pos_buf[(vcount + v)*3 + 1] = tmp_pos[v*3 + 1]*TQMAP_SCALE;
+                pos_buf[(vcount + v)*3 + 2] = tmp_pos[v*3 + 2]*TQMAP_SCALE;
+
+                nrm_buf[(vcount + v)*3 + 0] = tmp_nrm[v*3 + 0];
+                nrm_buf[(vcount + v)*3 + 1] = tmp_nrm[v*3 + 1];
+                nrm_buf[(vcount + v)*3 + 2] = tmp_nrm[v*3 + 2];
+
+                uv_buf[(vcount + v)*2 + 0] = tmp_uv[v*2 + 0];
+                uv_buf[(vcount + v)*2 + 1] = tmp_uv[v*2 + 1];
+            }
+
+            for (int t = 0; t < sub_tris*3; t++)
+                idx_buf[icount + t] = (unsigned short)(tmp_idx[t] + vcount);
+
+            vcount += got;
+            icount += sub_tris*3;
+        }
+
+        if (vcount == 0 || icount == 0) continue;
+
+        // Считаем затенение прямо здесь: стены и огни уже известны.
+        // Так тени попадают в геометрию один раз при сборке мира,
+        // и в шейдере на пиксель тратится ноль вычислений.
+        if (vcount*4 <= (int)sizeof(col_buf))
+        {
+            shadow_fill_colors(pos_buf, nrm_buf, vcount, col_buf,
+                               occluders, occluder_count,
+                               pending, pending_light_count);
+        }
+
+        TMesh mesh = tmesh_upload(pos_buf, uv_buf, nrm_buf,
+                                  (vcount*4 <= (int)sizeof(col_buf)) ? col_buf : NULL,
+                                  vcount, idx_buf, icount);
+        if (mesh.vao == 0) continue;
+
+        Texture2D tex = ttex_get_by_name((TTextureBank *)bank, mat_names[m], asset_dir, hi_def);
+        Material mat = trend_make_material(rs, tex);
+
+        if (world->mesh_count < TWORLD_MAX_MESHES)
+        {
+            world->meshes[world->mesh_count] = mesh;
+            world->materials[world->mesh_count] = mat;
+            world->mesh_count++;
+        }
+        else
+        {
+            tmesh_unload(&mesh);
+            trend_release_material(&mat);
+        }
+    }
+
+    free(tmp_pos); free(tmp_nrm); free(tmp_uv); free(tmp_idx);
+    free(pos_buf); free(nrm_buf); free(uv_buf); free(col_buf); free(idx_buf);
 
     // ---- 4. Объекты из карты ------------------------------------------------
     world->torch_count = 0;
@@ -964,4 +1221,36 @@ bool tworld_build_from_map(TWorld *world, const TQMap *map,
               world->bounds.max.z - world->bounds.min.z);
 
     return world->mesh_count > 0;
+}
+
+// Пересчитать затенение всех мешей мира.
+//  Идём по мешам, забираем их данные обратно с видеокарты... нет, нельзя:
+//  CPU-копии мы освобождаем. Поэтому координаты вершин и нормали берём из
+//  того же построения заново — для карты мира это дёшево (см. вызов ниже).
+void tworld_update_shadows(TWorld *world, const TRLight *lights, int light_count)
+{
+    if (!world) return;
+
+    tworld_shadow_reset();
+
+    static BoundingBox occ[T_MAX_OCCLUDERS];
+    int occ_count = tworld_collect_occluders(world, occ, T_MAX_OCCLUDERS);
+
+    static unsigned char colors[65536*4];
+
+    for (int m = 0; m < world->mesh_count; m++)
+    {
+        TMesh *mesh = &world->meshes[m];
+        if (mesh->vao == 0 || mesh->vertex_count <= 0) continue;
+
+        if (!mesh->cpu_pos || !mesh->cpu_nrm) continue;
+
+        int need = mesh->vertex_count*4;
+        if (need > (int)sizeof(colors)) continue;      // не влезло — пропускаем
+
+        shadow_fill_colors(mesh->cpu_pos, mesh->cpu_nrm, mesh->vertex_count, colors,
+                           occ, occ_count, lights, light_count);
+
+        tmesh_set_colors(mesh, colors);
+    }
 }

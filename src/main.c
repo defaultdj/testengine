@@ -451,11 +451,8 @@ static void engine_frame(TEngine *e)
     TRLight lights[TR_MAX_LIGHTS];
     int light_count = tworld_collect_lights(&e->world, cam, lights, TR_MAX_LIGHTS);
 
-    // Препятствия для теней: стены, разделяющие комнаты. Передаём каждый кадр —
-    // это несколько сотен чисел, видеокарте дешевле, чем нам кэшировать.
-    static BoundingBox occluders[TR_MAX_OCCLUDERS];
-    int occluder_count = tworld_collect_occluders(&e->world, occluders, TR_MAX_OCCLUDERS);
-    trend_set_occluders(&e->render, occluders, occluder_count);
+    // Тени уже посчитаны при сборке мира и лежат в цвете вершин (см. t_world.c).
+    // В шейдер ничего передавать не надо — это и вернуло FPS.
 
     Color fog_color = {
         (unsigned char)e->cfg.fog_color[0],

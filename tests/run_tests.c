@@ -606,7 +606,10 @@ static void test_shaders(void)
 
     // Фрагментный шейдер должен объявлять всё, что движок ему передаёт
     CHECK(strstr(TR_WORLD_FS, "uniform int   lightCount;") != NULL);
-    CHECK(strstr(TR_WORLD_FS, "uniform int   occluderCount;") != NULL);
+    // Тени считаются на процессоре, в шейдер приходит готовое затенение
+    CHECK(strstr(TR_WORLD_FS, "in float fragShade;") != NULL);
+    CHECK(strstr(TR_WORLD_VS, "out float fragShade;") != NULL);
+    CHECK(strstr(TR_WORLD_FS, "vec3 occluder") == NULL);  // трассировки в шейдере НЕТ
     CHECK(strstr(TR_WORLD_FS, "uniform float ambient;") != NULL);
 }
 
@@ -743,11 +746,11 @@ static void test_qmap(void)
 
             // Тени: препятствия должны найтись, но в них не должно быть
             // пола и потолка — иначе весь зал окажется в тени.
-            static BoundingBox occ[TR_MAX_OCCLUDERS];
-            int occ_count = tworld_collect_occluders(&world, occ, TR_MAX_OCCLUDERS);
+            static BoundingBox occ[T_MAX_OCCLUDERS];
+            int occ_count = tworld_collect_occluders(&world, occ, T_MAX_OCCLUDERS);
             fprintf(stderr, "  препятствий для теней: %d\n", occ_count);
             CHECK(occ_count > 0);
-            CHECK(occ_count <= TR_MAX_OCCLUDERS);
+            CHECK(occ_count <= T_MAX_OCCLUDERS);
 
             int flat = 0;
             for (int i = 0; i < occ_count; i++)

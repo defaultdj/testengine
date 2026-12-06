@@ -38,17 +38,6 @@ bool trend_init(TRenderState *rs)
         rs->loc_light_radius[i] = GetShaderLocation(rs->world_shader, name);
     }
 
-    // Тени: адреса массивов препятствий. Если в шейдере их нет (например,
-    // старый GLSL не дал такое), loc будет -1 и передача просто пропустится.
-    rs->loc_occluder_count = GetShaderLocation(rs->world_shader, "occluderCount");
-    for (int i = 0; i < TR_MAX_OCCLUDERS; i++)
-    {
-        snprintf(name, sizeof(name), "occluderMin[%d]", i);
-        rs->loc_occluder_min[i] = GetShaderLocation(rs->world_shader, name);
-        snprintf(name, sizeof(name), "occluderMax[%d]", i);
-        rs->loc_occluder_max[i] = GetShaderLocation(rs->world_shader, name);
-    }
-
     rs->ready = true;
     rs->default_material = LoadMaterialDefault();
     rs->default_material.shader = rs->world_shader;
@@ -83,25 +72,6 @@ Material trend_make_material(TRenderState *rs, Texture2D diffuse)
     m.maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
 
     return m;
-}
-
-void trend_set_occluders(TRenderState *rs, const BoundingBox *boxes, int count)
-{
-    if (!rs || !rs->ready || !boxes) return;
-
-    int n = (count > TR_MAX_OCCLUDERS) ? TR_MAX_OCCLUDERS : count;
-    if (n < 0) n = 0;
-
-    for (int i = 0; i < n; i++)
-    {
-        float lo[3] = { boxes[i].min.x, boxes[i].min.y, boxes[i].min.z };
-        float hi[3] = { boxes[i].max.x, boxes[i].max.y, boxes[i].max.z };
-
-        if (rs->loc_occluder_min[i] >= 0) SetShaderValue(rs->world_shader, rs->loc_occluder_min[i], lo, SHADER_UNIFORM_VEC3);
-        if (rs->loc_occluder_max[i] >= 0) SetShaderValue(rs->world_shader, rs->loc_occluder_max[i], hi, SHADER_UNIFORM_VEC3);
-    }
-
-    if (rs->loc_occluder_count >= 0) SetShaderValue(rs->world_shader, rs->loc_occluder_count, &n, SHADER_UNIFORM_INT);
 }
 
 void trend_begin_frame(TRenderState *rs, Camera3D cam,
