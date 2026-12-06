@@ -1,0 +1,266 @@
+// =============================================================================
+//  tests/stubs/raylib.h — заглушка raylib для прогона БЕЗ GPU
+// =============================================================================
+//  Зачем: в песочнице нет ни X11, ни OpenGL, поэтому настоящее окно не поднять.
+//  Но проверить логику движка (инициализация, кадры, сохранения, консоль)
+//  всё равно надо. Эта заглушка повторяет API raylib 6.2, который мы
+//  используем, и «играет роль» GPU: текстуры получают id, шейдер считается
+//  собравшимся, картинки выделяют настоящую память.
+//
+//  Математика (raymath.h) при этом НАСТОЯЩАЯ — из third_party.
+// =============================================================================
+#ifndef STUB_RAYLIB_H
+#define STUB_RAYLIB_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include "raymath.h"    // настоящий raymath: Vector2/3/4, Matrix
+
+typedef struct Color { unsigned char r, g, b, a; } Color;
+typedef struct Rectangle { float x, y, width, height; } Rectangle;
+typedef struct BoundingBox { Vector3 min, max; } BoundingBox;
+typedef struct Ray { Vector3 position, direction; } Ray;
+
+typedef struct Texture2D {
+    unsigned int id;
+    int width, height, mipmaps, format;
+} Texture2D;
+
+typedef struct Image {
+    void *data;
+    int width, height, mipmaps, format;
+} Image;
+
+typedef struct RenderTexture2D {
+    unsigned int id;
+    Texture2D texture, depth;
+} RenderTexture2D;
+
+typedef struct Shader { unsigned int id; int *locs; } Shader;
+
+typedef struct MaterialMap {
+    Texture2D texture;
+    Color color;
+    float value;
+} MaterialMap;
+
+typedef struct Material {
+    Shader shader;
+    MaterialMap *maps;
+    float params[4];
+} Material;
+
+typedef struct Mesh {
+    int vertexCount, triangleCount;
+    float *vertices, *texcoords, *texcoords2, *normals, *tangents;
+    unsigned char *colors;
+    unsigned short *indices;
+    int boneCount;
+    unsigned char *boneIndices;
+    float *boneWeights;
+    float *animVertices, *animNormals;
+    unsigned int vaoId;
+    unsigned int *vboId;
+} Mesh;
+
+typedef struct Model {
+    Matrix transform;
+    int meshCount, materialCount;
+    Mesh *meshes;
+    Material *materials;
+    int *meshMaterial;
+} Model;
+
+typedef struct Camera3D {
+    Vector3 position, target, up;
+    float fovy;
+    int projection;
+} Camera3D;
+
+typedef struct Font {
+    int baseSize, glyphCount, glyphPadding;
+    Texture2D texture;
+    Rectangle *recs;
+    void *glyphs;
+} Font;
+
+typedef enum { CAMERA_PERSPECTIVE = 0, CAMERA_ORTHOGRAPHIC } CameraProjection;
+
+// --- Константы (значения как в raylib 6.2) ---
+#define MATERIAL_MAP_ALBEDO 0
+#define MATERIAL_MAP_DIFFUSE MATERIAL_MAP_ALBEDO
+#define MATERIAL_MAP_SPECULAR 1
+#define MATERIAL_MAP_NORMAL 2
+#define MATERIAL_MAP_EMISSION 5
+
+#define TEXTURE_FILTER_POINT 0
+#define TEXTURE_FILTER_BILINEAR 1
+#define TEXTURE_FILTER_TRILINEAR 2
+#define TEXTURE_WRAP_REPEAT 0
+#define TEXTURE_WRAP_CLAMP 1
+
+#define FLAG_MSAA_4X_HINT 0x20
+#define FLAG_VSYNC_HINT 0x40
+#define FLAG_WINDOW_RESIZABLE 0x4
+
+#define BLEND_ALPHA 0
+
+#define KEY_NULL 0
+#define KEY_ESCAPE 256
+#define KEY_ENTER 257
+#define KEY_TAB 258
+#define KEY_BACKSPACE 259
+#define KEY_DELETE 261
+#define KEY_F1 290
+#define KEY_F2 291
+#define KEY_F3 292
+#define KEY_F4 293
+#define KEY_F5 294
+#define KEY_F11 300
+#define KEY_SPACE 32
+#define KEY_W 87
+#define KEY_A 65
+#define KEY_S 83
+#define KEY_D 68
+#define KEY_LEFT_SHIFT 340
+#define KEY_LEFT_CONTROL 341
+#define KEY_UP 265
+#define KEY_DOWN 264
+#define KEY_LEFT 263
+#define KEY_RIGHT 262
+
+#define SHADER_UNIFORM_FLOAT 0
+#define SHADER_UNIFORM_VEC2 1
+#define SHADER_UNIFORM_VEC3 2
+#define SHADER_UNIFORM_VEC4 3
+#define SHADER_UNIFORM_INT 4
+
+#define LOG_INFO 3
+#define LOG_WARNING 4
+#define LOG_ERROR 5
+
+// --- Палитра ---
+extern const Color WHITE;
+extern const Color BLACK;
+extern const Color BLANK;
+extern const Color RED;
+extern const Color GOLD;
+
+// --- Окно ---
+void InitWindow(int w, int h, const char *title);
+void CloseWindow(void);
+bool WindowShouldClose(void);
+void SetConfigFlags(unsigned int flags);
+void SetTargetFPS(int fps);
+float GetFrameTime(void);
+int GetFPS(void);
+int GetScreenWidth(void);
+int GetScreenHeight(void);
+int GetMonitorRefreshRate(int monitor);
+void SetWindowMinSize(int w, int h);
+void SetWindowTitle(const char *title);
+void SetExitKey(int key);
+void ToggleFullscreen(void);
+bool IsWindowResized(void);
+
+// --- Рисование ---
+void BeginDrawing(void);
+void EndDrawing(void);
+void ClearBackground(Color color);
+void BeginMode3D(Camera3D camera);
+void EndMode3D(void);
+void BeginBlendMode(int mode);
+void EndBlendMode(void);
+void DrawMesh(Mesh mesh, Material material, Matrix transform);
+void DrawModel(Model model, Vector3 position, float scale, Color tint);
+void DrawBillboardRec(Camera3D camera, Texture2D texture, Rectangle source,
+                      Vector3 position, Vector2 size, Color tint);
+void DrawGrid(int slices, float spacing);
+void DrawText(const char *text, int x, int y, int size, Color color);
+void DrawTextEx(Font font, const char *text, Vector2 position, float fontSize,
+                float spacing, Color tint);
+Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing);
+void DrawRectangle(int x, int y, int w, int h, Color color);
+void DrawRectangleLines(int x, int y, int w, int h, Color color);
+void DrawLine3D(Vector3 a, Vector3 b, Color c);
+
+// --- Шейдеры и материалы ---
+Shader LoadShaderFromMemory(const char *vsCode, const char *fsCode);
+bool IsShaderValid(Shader shader);
+void UnloadShader(Shader shader);
+int GetShaderLocation(Shader shader, const char *name);
+void SetShaderValue(Shader shader, int loc, const void *value, int type);
+int GetShaderLocationAttrib(Shader shader, const char *name);
+Material LoadMaterialDefault(void);
+void UnloadMaterial(Material material);
+void SetMaterialTexture(Material *material, int mapType, Texture2D texture);
+
+// --- Текстуры и картинки ---
+Texture2D LoadTexture(const char *fileName);
+Texture2D LoadTextureFromImage(Image image);
+void UnloadTexture(Texture2D texture);
+bool IsTextureReady(Texture2D texture);
+void GenTextureMipmaps(Texture2D *texture);
+void SetTextureFilter(Texture2D texture, int filter);
+void SetTextureWrap(Texture2D texture, int wrap);
+Image GenImageColor(int width, int height, Color color);
+void UnloadImage(Image image);
+bool IsImageValid(Image image);
+void ImageDrawPixel(Image *dst, int x, int y, Color color);
+void ImageDrawRectangle(Image *dst, int x, int y, int w, int h, Color color);
+void ImageFormat(Image *image, int newFormat);
+
+// --- Меши и модели ---
+Mesh GenMeshCube(float width, float height, float depth);
+Mesh GenMeshPlane(float width, float length, int resX, int resZ);
+void UploadMesh(Mesh *mesh, bool dynamic);
+void UnloadMesh(Mesh mesh);
+Model LoadModel(const char *fileName);
+Model LoadModelFromMesh(Mesh mesh);
+void UnloadModel(Model model);
+BoundingBox GetModelBoundingBox(Model model);
+
+// --- Шрифты ---
+Font LoadFontEx(const char *fileName, int fontSize, int *codepoints, int codepointCount);
+Font GetFontDefault(void);
+void UnloadFont(Font font);
+void SetTextLineSpacing(int spacing);
+
+// --- Ввод ---
+bool IsKeyDown(int key);
+bool IsKeyPressed(int key);
+bool IsKeyReleased(int key);
+bool IsMouseButtonDown(int button);
+Vector2 GetMousePosition(void);
+Vector2 GetMouseDelta(void);
+void SetMousePosition(int x, int y);
+void DisableCursor(void);
+void EnableCursor(void);
+bool IsCursorHidden(void);
+float GetMouseWheelMove(void);
+
+// --- Файлы и утилиты ---
+bool FileExists(const char *fileName);
+bool DirectoryExists(const char *dirPath);
+int TextCopy(char *dst, const char *src);
+int TextToInteger(const char *text);
+float TextToFloat(const char *text);
+const char *TextFormat(const char *fmt, ...);
+Color Fade(Color color, float alpha);
+void SetTraceLogLevel(int level);
+void TraceLog(int level, const char *fmt, ...);
+void TakeScreenshot(const char *fileName);
+int GetRandomValue(int min, int max);
+void SetRandomSeed(unsigned int seed);
+const char *GetWorkingDirectory(void);
+
+// Для теста: счётчик кадров, чтобы main() сам завершился
+int  StubFrameLimit(void);
+void StubSetFrameLimit(int frames);
+int  StubFrameCount(void);
+
+// Сколько раз вызывались конкретные функции — для проверок в тестах
+int  StubCallCount(const char *name);
+
+#endif // STUB_RAYLIB_H

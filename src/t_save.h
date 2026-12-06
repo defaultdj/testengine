@@ -1,0 +1,21 @@
+// =============================================================================
+//  t_save.h — сохранение позиции игрока (простой JSON)
+// =============================================================================
+#ifndef T_SAVE_H
+#define T_SAVE_H
+
+#include "t_common.h"
+#include "t_player.h"
+
+typedef struct TSaveData {
+    Vector3 position;
+    float   yaw;
+    float   pitch;
+    char    level_name[64];
+    int     play_time_sec;
+} TSaveData;
+
+bool tsave_write(const char *path, const TSaveData *data);
+bool tsave_read(const char *path, TSaveData *data);
+
+#endif // T_SAVE_H

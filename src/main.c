@@ -1,0 +1,447 @@
+// =============================================================================
+//  main.c — точка входа и игровой цикл
+// =============================================================================
+//  Порядок работы:
+//    1. найти папку с данными (config.ini, assets/)
+//    2. прочитать конфиг, открыть окно, загрузить шейдер/текстуры
+//    3. собрать уровень из assets/levels/level1.map
+//    4. крутить цикл: ввод -> обновление -> отрисовка -> HUD
+// =============================================================================
+#include "t_common.h"
+#include "t_config.h"
+#include "t_log.h"
+#include "t_math.h"
+#include "t_render.h"
+#include "t_textures.h"
+#include "t_level.h"
+#include "t_world.h"
+#include "t_player.h"
+#include "t_asset.h"
+#include "t_hud.h"
+#include "t_save.h"
+#include "t_props.h"
+
+#include <unistd.h>
+
+// Прототип, чтобы тесты могли объявить его сами, а компилятор не ругался
+int tengine_main(void);
+
+// --- Данные движка в одном месте --------------------------------------------
+typedef struct TEngine {
+    TConfig     cfg;
+    TRenderState render;
+    TTextureBank textures;
+    TLevel      level;
+    TWorld      world;
+    TPlayer     player;
+    TAssetSet   assets;
+    THud        hud;
+
+    bool        paused;
+    bool        freelook;
+    Camera3D    freecam;
+    float       play_time;
+
+    char        root_dir[1024];     // где лежат config.ini и assets/
+    char        level_path[1200];
+    char        save_path[1200];
+} TEngine;
+
+// Ищем папку с данными: рядом с бинарником (в build/), и на уровень выше
+// (в корне репозитория). Это спасает от "запустил из другой папки".
+static void find_root(TEngine *e)
+{
+    const char *candidates[] = {
+        ".",            // запуск из корня репозитория
+        "..",           // запуск из build/
+        "../..",
+    };
+
+    for (int i = 0; i < T_ARRAY_COUNT(candidates); i++)
+    {
+        char probe[512];
+        snprintf(probe, sizeof(probe), "%s/assets/levels/level1.map", candidates[i]);
+        if (FileExists(probe))
+        {
+            snprintf(e->root_dir, sizeof(e->root_dir), "%s", candidates[i]);
+            return;
+        }
+    }
+
+    snprintf(e->root_dir, sizeof(e->root_dir), ".");
+}
+
+// Читает файл целиком в malloc-строку. NULL, если не вышло.
+static char *read_text_file(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+
+    if (size < 0 || size > 4*1024*1024) { fclose(f); return NULL; }
+
+    char *buf = (char *)malloc((size_t)size + 1);
+    if (!buf) { fclose(f); return NULL; }
+
+    size_t got = fread(buf, 1, (size_t)size, f);
+    buf[got] = '\0';
+    fclose(f);
+    return buf;
+}
+
+// Если карты нет — рисуем простую комнату, чтобы движок не падал
+static void make_fallback_level(TLevel *lvl)
+{
+    static char text[4096];
+    int n = 0;
+
+    const int w = 16, h = 16;
+    for (int y = 0; y < h; y++)
+    {
+        for (int x = 0; x < w; x++)
+        {
+            bool border = (x == 0 || y == 0 || x == w - 1 || y == h - 1);
+            char c = border ? '#' : '.';
+            if (x == 8 && y == 12) c = 'S';
+            if (!border && ((x + y) % 9 == 0)) c = 'T';
+            text[n++] = c;
+        }
+        text[n++] = '\n';
+    }
+    text[n] = '\0';
+
+    char err[256];
+    tlevel_parse(lvl, text, 8, 8, err, sizeof(err));
+}
+
+// --- Инициализация -----------------------------------------------------------
+
+static bool engine_init(TEngine *e)
+{
+    memset(e, 0, sizeof(*e));
+
+    find_root(e);
+
+    // Конфиг
+    char cfg_path[1100];
+    snprintf(cfg_path, sizeof(cfg_path), "%s/config.ini", e->root_dir);
+    if (tconfig_load(&e->cfg, cfg_path))
+        TLOG_INFO("конфиг: %s (ключей из файла: %d)", cfg_path, e->cfg.keys_loaded);
+    else
+        TLOG_INFO("конфиг не найден (%s), работаю на значениях по умолчанию", cfg_path);
+
+    // Окно
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
+    InitWindow(e->cfg.window_width, e->cfg.window_height, "testengine — подземелье");
+    SetExitKey(KEY_NULL);          // Esc не должен молча закрывать игру
+    SetWindowMinSize(640, 400);
+
+    if (e->cfg.fullscreen) ToggleFullscreen();
+    if (e->cfg.vsync) SetTargetFPS(GetMonitorRefreshRate(0));
+
+    TLOG_INFO("окно %dx%d, raylib %s", GetScreenWidth(), GetScreenHeight(), "6.2");
+
+    // Шейдер мира
+    trend_init(&e->render);
+
+    // Текстуры (файлы + процедурные)
+    char assets_dir[1100];
+    snprintf(assets_dir, sizeof(assets_dir), "%s/assets", e->root_dir);
+    ttex_init(&e->textures, assets_dir, e->cfg.textures_hidef);
+
+    // Уровень
+    snprintf(e->level_path, sizeof(e->level_path), "%s/levels/level1.map", assets_dir);
+
+    char *map_text = read_text_file(e->level_path);
+    if (map_text)
+    {
+        char err[256];
+        if (!tlevel_parse(&e->level, map_text, -1, -1, err, sizeof(err)))
+        {
+            TLOG_ERROR("ошибка в карте '%s': %s — беру встроенную комнату", e->level_path, err);
+            make_fallback_level(&e->level);
+        }
+        free(map_text);
+    }
+    else
+    {
+        TLOG_WARN("карта '%s' не найдена, строю встроенную комнату", e->level_path);
+        make_fallback_level(&e->level);
+    }
+
+    // Геометрия (плотность текстуры задаём до сборки мешей)
+    tworld_set_texture_scale(e->cfg.tex_tile_meters);
+    if (!tworld_build(&e->world, &e->level, &e->textures, &e->render))
+    {
+        TLOG_ERROR("не удалось построить мир");
+        return false;
+    }
+
+    // Игрок
+    tplayer_init(&e->player, e->level.start_position, e->level.start_yaw);
+    tplayer_set_eye_height(&e->player, e->cfg.eye_height);
+    e->player.walk_speed = e->cfg.move_speed;
+    e->player.run_multiplier = e->cfg.run_multiplier;
+    e->player.radius = e->cfg.player_radius;
+    e->player.head_bob_amplitude = e->cfg.head_bob;
+
+    // Сохранение
+    snprintf(e->save_path, sizeof(e->save_path), "%s/saves/quicksave.json", e->root_dir);
+    TSaveData save;
+    if (tsave_read(e->save_path, &save) && !e->cfg.debug_camera_start)
+    {
+        // Стартуем с сохранения, но не в стене
+        if (tplayer_position_free(&e->level, save.position, e->player.radius))
+        {
+            tplayer_teleport(&e->player, save.position, save.yaw);
+            e->player.pitch = save.pitch;
+            TLOG_INFO("продолжаю с сохранённой позиции");
+        }
+    }
+
+    // Пропы (оружие, статуи) — из assets/level1.props, чтобы не лезть в код.
+    // Если файла нет или модели ещё не экспортированы, движок поставит заглушку.
+    tasset_init(&e->assets, assets_dir);
+    {
+        char props_path[1200];
+        snprintf(props_path, sizeof(props_path), "%s/level1.props", assets_dir);
+        tprops_load(props_path, &e->assets);
+
+        TLOG_INFO("пропов в сцене: %d", e->assets.prop_count);
+    }
+
+    // HUD
+    thud_init(&e->hud);
+    thud_message(&e->hud, "F1 — управление");
+    thud_log(&e->hud, "движок запущен");
+
+    // Свободная камера
+    e->freecam.position = (Vector3){ e->player.position.x, e->player.position.y + 2.2f, e->player.position.z };
+    e->freecam.target = (Vector3){ e->freecam.position.x, e->freecam.position.y, e->freecam.position.z - 1.0f };
+    e->freecam.up = (Vector3){ 0.0f, 1.0f, 0.0f };
+    e->freecam.fovy = e->cfg.fov;
+    e->freecam.projection = CAMERA_PERSPECTIVE;
+    e->freelook = e->cfg.debug_camera_start;
+
+    DisableCursor();
+    return true;
+}
+
+static void engine_shutdown(TEngine *e)
+{
+    EnableCursor();
+    tasset_shutdown(&e->assets);
+    thud_shutdown(&e->hud);
+    tworld_shutdown(&e->world);
+    ttex_shutdown(&e->textures);
+    trend_shutdown(&e->render);
+    CloseWindow();
+}
+
+// --- Обработка ввода ---------------------------------------------------------
+
+static void handle_input(TEngine *e)
+{
+    if (IsKeyPressed(KEY_ESCAPE))
+    {
+        e->paused = !e->paused;
+        if (e->paused) EnableCursor(); else DisableCursor();
+    }
+
+    if (IsKeyPressed(KEY_F1)) e->hud.show_help = !e->hud.show_help;
+    if (IsKeyPressed(KEY_F2))
+    {
+        e->freelook = !e->freelook;
+        thud_message(&e->hud, e->freelook ? "свободная камера" : "от первого лица");
+    }
+    if (IsKeyPressed(KEY_F3)) { e->paused = false; DisableCursor(); }
+    if (IsKeyPressed(KEY_F4)) e->hud.show_stats = !e->hud.show_stats;
+    if (IsKeyPressed(KEY_F5))
+    {
+        TSaveData d = { 0 };
+        d.position = e->player.position;
+        d.yaw = e->player.yaw;
+        d.pitch = e->player.pitch;
+        d.play_time_sec = (int)e->play_time;
+        snprintf(d.level_name, sizeof(d.level_name), "%s", e->level.name);
+
+        if (tsave_write(e->save_path, &d))
+        {
+            thud_message(&e->hud, "сохранено в %s", e->save_path);
+            thud_log(&e->hud, "сохранение: (%.1f, %.1f)", d.position.x, d.position.z);
+        }
+        else thud_message(&e->hud, "не удалось сохранить");
+    }
+    if (IsKeyPressed(KEY_F11)) ToggleFullscreen();
+}
+
+static void update_freecam(TEngine *e, float dt)
+{
+    Vector2 md = GetMouseDelta();
+    float sens = e->cfg.mouse_sensitivity;
+
+    // Изменяем target относительно position — так проще, чем хранить углы
+    Vector3 dir = Vector3Subtract(e->freecam.target, e->freecam.position);
+    Vector3 up = (Vector3){ 0, 1, 0 };
+
+    Matrix yaw_m = MatrixRotate(up, -md.x*sens);
+    Vector3 right_v = Vector3Normalize(Vector3CrossProduct(Vector3Normalize(dir), up));
+    Matrix pitch_m = MatrixRotate(right_v, -md.y*sens);
+
+    dir = Vector3Transform(Vector3Transform(dir, yaw_m), pitch_m);
+    e->freecam.target = Vector3Add(e->freecam.position, dir);
+
+    float speed = 8.0f*(IsKeyDown(KEY_LEFT_SHIFT) ? 3.0f : 1.0f);
+    Vector3 move = { 0 };
+
+    Vector3 forward = Vector3Normalize(dir);
+    Vector3 right = Vector3Normalize(Vector3CrossProduct(forward, up));
+
+    if (IsKeyDown(KEY_W)) move = Vector3Add(move, forward);
+    if (IsKeyDown(KEY_S)) move = Vector3Subtract(move, forward);
+    if (IsKeyDown(KEY_D)) move = Vector3Add(move, right);
+    if (IsKeyDown(KEY_A)) move = Vector3Subtract(move, right);
+    if (IsKeyDown(KEY_SPACE)) move.y += 1.0f;
+    if (IsKeyDown(KEY_LEFT_CONTROL)) move.y -= 1.0f;
+
+    if (Vector3Length(move) > 0.001f)
+    {
+        move = Vector3Scale(Vector3Normalize(move), speed*dt);
+        e->freecam.position = Vector3Add(e->freecam.position, move);
+        e->freecam.target = Vector3Add(e->freecam.target, move);
+    }
+}
+
+static void engine_frame(TEngine *e)
+{
+    float dt = GetFrameTime();
+    if (dt > 0.1f) dt = 0.1f;    // защита от "скачка" при перетаскивании окна
+
+    handle_input(e);
+    thud_update(&e->hud, dt);
+
+    if (!e->paused)
+    {
+        if (e->freelook)
+        {
+            update_freecam(e, dt);
+        }
+        else
+        {
+            Vector2 md = GetMouseDelta();
+            tplayer_look(&e->player, md.x, md.y, e->cfg.mouse_sensitivity, false);
+        }
+
+        Vector2 move = { 0 };
+        if (IsKeyDown(KEY_W)) move.y += 1.0f;
+        if (IsKeyDown(KEY_S)) move.y -= 1.0f;
+        if (IsKeyDown(KEY_D)) move.x += 1.0f;
+        if (IsKeyDown(KEY_A)) move.x -= 1.0f;
+
+        if (!e->freelook) tplayer_update(&e->player, &e->level, move, IsKeyDown(KEY_LEFT_SHIFT), dt);
+
+        tworld_update(&e->world, dt);
+        tasset_update(&e->assets, dt);
+        e->play_time += dt;
+    }
+
+    Camera3D cam = e->freelook ? e->freecam : tplayer_camera(&e->player, e->cfg.fov);
+
+    // Свет: берём ближайшие факелы
+    TRLight lights[TR_MAX_LIGHTS];
+    int light_count = tworld_collect_lights(&e->world, cam, lights, TR_MAX_LIGHTS);
+
+    Color fog_color = {
+        (unsigned char)e->cfg.fog_color[0],
+        (unsigned char)e->cfg.fog_color[1],
+        (unsigned char)e->cfg.fog_color[2],
+        255
+    };
+
+    trend_begin_frame(&e->render, cam, fog_color,
+                      e->cfg.fog_enabled ? e->cfg.fog_start : 100000.0f,
+                      e->cfg.fog_enabled ? e->cfg.fog_end   : 100001.0f,
+                      e->cfg.ambient, e->cfg.specular, e->cfg.gamma,
+                      lights, light_count);
+
+    // --- Отрисовка ------------------------------------------------------------
+    BeginDrawing();
+    ClearBackground(fog_color);
+
+    BeginMode3D(cam);
+
+    tworld_draw(&e->world);
+    tasset_draw(&e->assets);
+
+    if (e->freelook) DrawGrid(40, 1.0f);
+
+    EndMode3D();
+
+    // Билборды рисуем вне BeginMode3D: так проще с блендингом,
+    // а камера передаётся явно.
+    tworld_draw_torches(&e->world, cam, &e->textures);
+
+    // --- HUD ------------------------------------------------------------------
+    static char stats[1024];
+    int cx, cy;
+    tlevel_world_to_cell(e->player.position, &cx, &cy);
+
+    snprintf(stats, sizeof(stats),
+             "%d FPS   %.1f ms\n"
+             "клетка %d,%d   позиция %.2f, %.2f\n"
+             "yaw %.0f°  pitch %.0f°\n"
+             "меши мира: %d   факелов: %d   света: %d\n"
+             "время %.0f с",
+             GetFPS(), GetFrameTime()*1000.0f,
+             cx, cy, e->player.position.x, e->player.position.z,
+             e->player.yaw*RAD2DEG, e->player.pitch*RAD2DEG,
+             e->world.mesh_count, e->world.torch_count, light_count,
+             e->play_time);
+
+    thud_draw(&e->hud, e->cfg.show_stats ? stats : NULL, e->paused);
+
+    EndDrawing();
+}
+
+// Тело программы. Отдельная функция (а не main) нужна, чтобы автотесты
+// могли запустить весь движок в одном процессе с заглушкой raylib.
+int tengine_main(void)
+{
+    // Логи кладём в корень репозитория (там же, где config.ini и assets/)
+    char log_path[600];
+    if (FileExists("assets/levels/level1.map")) snprintf(log_path, sizeof(log_path), "logs/engine.log");
+    else snprintf(log_path, sizeof(log_path), "../logs/engine.log");
+    tlog_open_file(log_path);
+    tlog_set_level(TLOG_INFO);
+
+    TEngine e;
+    if (!engine_init(&e))
+    {
+        TLOG_ERROR("движок не смог запуститься");
+        engine_shutdown(&e);
+        tlog_close();
+        return 1;
+    }
+
+    while (!WindowShouldClose())
+    {
+        engine_frame(&e);
+    }
+
+    engine_shutdown(&e);
+    TLOG_INFO("выход, время в игре %.1f с", e.play_time);
+    tlog_close();
+    return 0;
+}
+
+// Настоящая точка входа. Тесты линкуются с -DTENGINE_NO_MAIN и вызывают
+// tengine_main() напрямую.
+#ifndef TENGINE_NO_MAIN
+int main(void)
+{
+    return tengine_main();
+}
+#endif
