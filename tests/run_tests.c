@@ -560,6 +560,56 @@ static void test_world_geometry(void)
 int tengine_main(void);
 
 
+// --- Шейдеры ------------------------------------------------------------------
+static void test_shaders(void)
+{
+    fprintf(stderr, "\n[шейдеры]\n");
+
+    extern const char *TR_WORLD_VS;
+    extern const char *TR_WORLD_FS;
+
+    const char *sources[2] = { TR_WORLD_VS, TR_WORLD_FS };
+    const char *names[2]   = { "вершинный", "фрагментный" };
+
+    for (int i = 0; i < 2; i++)
+    {
+        const char *src = sources[i];
+        CHECK(src != NULL && src[0] != '\0');
+
+        // 1. Только ASCII. Кириллица в GLSL-тексте — это либо ошибка
+        //    компиляции, либо мусор в комментариях, который её скрывает.
+        int non_ascii = 0;
+        for (const char *c = src; *c; c++)
+            if ((unsigned char)*c > 127) non_ascii++;
+
+        fprintf(stderr, "  %s шейдер: %d байт, не-ASCII: %d\n",
+                names[i], (int)strlen(src), non_ascii);
+        CHECK(non_ascii == 0);
+
+        // 2. Баланс скобок: непарная скобка = шейдер не соберётся
+        int braces = 0, parens = 0;
+        for (const char *c = src; *c; c++)
+        {
+            if (*c == '{') braces++;
+            if (*c == '}') braces--;
+            if (*c == '(') parens++;
+            if (*c == ')') parens--;
+            if (braces < 0 || parens < 0) break;
+        }
+        CHECK(braces == 0);
+        CHECK(parens == 0);
+
+        // 3. Обязательные вещи на месте
+        CHECK(strstr(src, "void main()") != NULL);
+        CHECK(strstr(src, "#version") != NULL);
+    }
+
+    // Фрагментный шейдер должен объявлять всё, что движок ему передаёт
+    CHECK(strstr(TR_WORLD_FS, "uniform int   lightCount;") != NULL);
+    CHECK(strstr(TR_WORLD_FS, "uniform int   occluderCount;") != NULL);
+    CHECK(strstr(TR_WORLD_FS, "uniform float ambient;") != NULL);
+}
+
 // --- Карты TrenchBroom (.map) -------------------------------------------------
 static void test_qmap(void)
 {
@@ -736,6 +786,7 @@ int main(void)
     test_props();
     test_world_geometry();
     test_qmap();
+    test_shaders();
     test_engine_boot();
 
     fprintf(stderr, "\n=== итог: %d успешно, %d провалов ===\n", g_pass, g_fail);
