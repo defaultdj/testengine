@@ -1349,6 +1349,87 @@ static void test_craft(void)
     free(inv);
 }
 
+
+// --- Группы предметов и квест на травы -----------------------------------------
+static void test_groups(void)
+{
+    fprintf(stderr, "\n[травы скопом: квест не ломается]\n");
+
+    tinv_init_defs();
+
+    TInventory *inv = malloc(sizeof(TInventory));
+    tinv_init(inv);
+
+    // «травы» — это категория, а не предмет
+    CHECK(tinv_category_from_name("травы") == TINV_CAT_HERB);
+    CHECK(tinv_category_from_name("травы") == TINV_CAT_HERB);
+    CHECK(tinv_category_from_name("деньги") == TINV_CAT_CURRENCY);
+    CHECK(tinv_category_from_name("такого нет") < 0);
+
+    // Пусто — ноль
+    CHECK(tinv_count_group(inv, "травы") == 0);
+
+    // Разные травы суммируются
+    tinv_add(inv, "полынь", 1);
+    tinv_add(inv, "крапива", 1);
+    tinv_add(inv, "мухомор", 1);
+    CHECK(tinv_count_group(inv, "травы") == 3);
+    fprintf(stderr, "  полынь+крапива+мухомор = %d травы\n", tinv_count_group(inv, "травы"));
+
+    // Не травы в счёт не идут
+    tinv_add(inv, "железо", 5);
+    CHECK(tinv_count_group(inv, "травы") == 3);
+
+    // Списание группы идёт от простых трав к сложным
+    CHECK(tinv_consume_group(inv, "травы", 2));
+    CHECK(tinv_count_group(inv, "травы") == 1);
+    CHECK(tinv_count(inv, "мухомор") == 1);      // мухомор остался
+    CHECK(tinv_count(inv, "железо") == 5);       // железо не тронуто
+
+    // Больше, чем есть — отказ
+    CHECK(!tinv_consume_group(inv, "травы", 5));
+    CHECK(tinv_count_group(inv, "травы") == 1);
+
+    // --- Настоящая проверка: задание «травы x3» выполняется любой травой ---
+    TQuests *q = malloc(sizeof(TQuests));
+    TInteract *bag = malloc(sizeof(TInteract));
+
+    tquests_init(q);
+    tinter_init(bag);
+    tquests_add(q, "травница", "Три пучка травы", "травы", 3, "монеты", 15);
+    tquests_start(q, "травница");
+
+    // Собираем три РАЗНЫЕ травы, как оно и бывает в игре
+    tinter_add_item(bag, "полынь", 1);
+    tinter_add_item(bag, "крапива", 1);
+    tinter_add_item(bag, "мухомор", 1);
+
+    tquests_refresh(q, bag);
+    CHECK(tquests_find(q, "травница")->state == TQUEST_READY);
+    fprintf(stderr, "  задание с тремя разными травами: %s\n",
+            tquests_state_name(tquests_find(q, "травница")->state));
+
+    CHECK(tquests_turn_in(q, "травница", bag));
+    CHECK(tquests_find(q, "травница")->state == TQUEST_DONE);
+    CHECK(tinv_count_group(&bag->bag, "травы") == 0);
+    CHECK(bag->bag.money == 15);
+
+    // Ровно то же имя предмета тоже работает (обратная совместимость)
+    tquests_init(q);
+    tinter_init(bag);
+    tquests_add(q, "кв", "Принеси траву", "трава", 3, "бинт", 1);
+    tquests_start(q, "кв");
+    tinter_add_item(bag, "трава", 3);
+    tquests_refresh(q, bag);
+    CHECK(tquests_find(q, "кв")->state == TQUEST_READY);
+    CHECK(tquests_turn_in(q, "кв", bag));
+    CHECK(tinv_count(&bag->bag, "бинт") == 1);
+
+    free(inv);
+    free(q);
+    free(bag);
+}
+
 static void test_engine_boot(void)
 {
     fprintf(stderr, "\n[движок: запуск и кадры]\n");
@@ -1378,6 +1459,7 @@ int main(void)
     test_inventory();
     test_health();
     test_craft();
+    test_groups();
     test_engine_boot();
 
     fprintf(stderr, "\n=== итог: %d успешно, %d провалов ===\n", g_pass, g_fail);

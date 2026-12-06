@@ -65,7 +65,11 @@ const char *tquests_state_name(TQuestState s)
 int tquests_have(const TQuest *quest, const TInteract *bag)
 {
     if (!quest || !bag) return 0;
-    return tinter_count(bag, quest->item);
+
+    // Считаем по группе: если в задании написано «травы», подойдёт любая
+    // трава — полынь, крапива, мухомор. Иначе задание ломается, как только
+    // в игре появляется второй вид травы.
+    return tinv_count_group(&bag->bag, quest->item);
 }
 
 bool tquests_start(TQuests *q, const char *id)
@@ -118,7 +122,7 @@ bool tquests_turn_in(TQuests *q, const char *id, TInteract *bag)
 
     // ...и выдаём награду. Порядок важен: сначала забрали, потом дали,
     // иначе награда может «попасть» в сдаваемое.
-    tinter_add_item(bag, quest->item, -quest->need);
+    tinv_consume_group(&bag->bag, quest->item, quest->need);
 
     if (quest->reward[0] && quest->reward_count > 0)
     {

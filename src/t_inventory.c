@@ -186,6 +186,78 @@ int tinv_count(const TInventory *inv, const char *name)
     return total;
 }
 
+int tinv_category_from_name(const char *name)
+{
+    if (!name) return -1;
+
+    // Сравниваем с тем, что показывает tinv_cat_name(). Так список категорий
+    // остаётся в одном месте и не разъезжается.
+    for (int c = 0; c < TINV_CAT_COUNT; c++)
+        if (!strcmp(tinv_cat_name((TInvCategory)c), name)) return c;
+
+    // Синонимы, которые естественно написать в задании
+    if (!strcmp(name, "трава") || !strcmp(name, "травы"))  return TINV_CAT_HERB;
+    if (!strcmp(name, "деньги"))                            return TINV_CAT_CURRENCY;
+    if (!strcmp(name, "лекарство") || !strcmp(name, "лекарства")) return TINV_CAT_MED;
+    if (!strcmp(name, "еда"))                               return TINV_CAT_FOOD;
+    if (!strcmp(name, "материал") || !strcmp(name, "материалы")) return TINV_CAT_MATERIAL;
+
+    return -1;
+}
+
+int tinv_count_group(const TInventory *inv, const char *name)
+{
+    if (!inv || !name) return 0;
+
+    // Точное имя важнее категории: если в сумке есть предмет «трава»,
+    // считаем именно его, а не все травы скопом.
+    if (tinv_def(name)) return tinv_count(inv, name);
+
+    int cat = tinv_category_from_name(name);
+    if (cat < 0) return tinv_count(inv, name);
+
+    int total = 0;
+    for (int i = 0; i < TINV_SLOTS; i++)
+    {
+        if (inv->slots[i].count <= 0) continue;
+
+        const TItemDef *def = tinv_def(inv->slots[i].name);
+        if (!def || (int)def->cat != cat) continue;
+
+        total += inv->slots[i].count;
+    }
+    return total;
+}
+
+bool tinv_consume_group(TInventory *inv, const char *name, int count)
+{
+    if (!inv || count <= 0) return false;
+    if (tinv_count_group(inv, name) < count) return false;
+
+    if (tinv_def(name)) return tinv_consume(inv, name, count);
+
+    int cat = tinv_category_from_name(name);
+    if (cat < 0) return tinv_consume(inv, name, count);
+
+    // Списываем по одному, чтобы не задеть «дорогие» травы первыми.
+    // Порядок в таблице предметов: обычная трава, полынь, крапива,
+    // белладонна, мухомор — то есть сначала самые простые.
+    for (int pass = 0; pass < g_def_count && count > 0; pass++)
+    {
+        const TItemDef *def = &g_defs[pass];
+        if ((int)def->cat != cat) continue;
+
+        while (count > 0 && tinv_count(inv, def->name) > 0)
+        {
+            tinv_add(inv, def->name, -1);
+            count--;
+        }
+    }
+
+    tinv_compact(inv);
+    return true;
+}
+
 bool tinv_add(TInventory *inv, const char *name, int delta)
 {
     if (!inv || !name || !name[0] || delta == 0) return false;
@@ -376,9 +448,11 @@ typedef struct TInvLayout {
     Rectangle rects[TINV_SLOTS];
     Rectangle money_rect;
     Rectangle menu_rect[3];
+    int       menu_items;      // 2 или 3 — сколько пунктов реально в меню
 } TInvLayout;
 
-static void layout_build(TInvLayout *L, int sw, int sh, bool menu_open, int menu_slot)
+static void layout_build(TInvLayout *L, int sw, int sh, bool menu_open, int menu_slot,
+                         int menu_items)
 {
     memset(L, 0, sizeof(*L));
 
@@ -418,6 +492,7 @@ static void layout_build(TInvLayout *L, int sw, int sh, bool menu_open, int menu
     {
         Rectangle s = L->rects[menu_slot];
         float mw = 150.0f, mh = 26.0f;
+        L->menu_items = menu_items;
 
         for (int i = 0; i < 3; i++)
         {
@@ -438,6 +513,17 @@ static void layout_build(TInvLayout *L, int sw, int sh, bool menu_open, int menu
 // -----------------------------------------------------------------------------
 //  Ввод
 // -----------------------------------------------------------------------------
+// Можно ли предмет «использовать» прямо сейчас.
+// Бинт — особый случай: он не «лечит», а перевязывает, но использовать можно.
+static bool item_actionable(const char *name)
+{
+    if (!name || !name[0]) return false;
+    if (!strcmp(name, "бинт")) return true;
+
+    const TItemDef *def = tinv_def(name);
+    return def && def->usable;
+}
+
 static void say(TInventory *inv, const char *text)
 {
     snprintf(inv->message, sizeof(inv->message), "%s", text);
@@ -531,8 +617,15 @@ bool tinv_input(TInventory *inv, THealth *health)
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
 
+    // Сколько пунктов в меню: у несъедобных предметов нет «использовать».
+    int menu_items = 3;
+    if (inv->menu_mode == TINV_MENU_ITEM && inv->menu_slot >= 0 &&
+        inv->menu_slot < TINV_SLOTS &&
+        !item_actionable(inv->slots[inv->menu_slot].name))
+        menu_items = 2;
+
     TInvLayout L;
-    layout_build(&L, sw, sh, inv->menu_mode != TINV_MENU_NONE, inv->menu_slot);
+    layout_build(&L, sw, sh, inv->menu_mode != TINV_MENU_NONE, inv->menu_slot, menu_items);
 
     Vector2 mouse = GetMousePosition();
 
@@ -565,7 +658,7 @@ bool tinv_input(TInventory *inv, THealth *health)
     // ---- Меню по правой кнопке ----------------------------------------------
     if (inv->menu_mode == TINV_MENU_ITEM)
     {
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < L.menu_items; i++)
         {
             if (!CheckCollisionPointRec(mouse, L.menu_rect[i])) continue;
             inv->menu_choice = i;
@@ -582,11 +675,15 @@ bool tinv_input(TInventory *inv, THealth *health)
 
             if (slot >= 0 && slot < TINV_SLOTS && inv->slots[slot].count > 0)
             {
-                if (choice == 0)
+                // Если «использовать» скрыт, нулевой пункт — уже «совместить».
+                bool can_use = item_actionable(inv->slots[slot].name);
+                int kind = can_use ? choice : choice + 1;
+
+                if (kind == 0)
                 {
                     use_item(inv, slot, health);
                 }
-                else if (choice == 1)
+                else if (kind == 1)
                 {
                     // «Совместить»: берём предмет в руку
                     inv->holding = slot;
@@ -620,7 +717,10 @@ bool tinv_input(TInventory *inv, THealth *health)
         {
             inv->menu_mode = TINV_MENU_ITEM;
             inv->menu_slot = inv->hovered;
-            inv->menu_choice = 0;
+
+            // Курсор ставим на первый реально доступный пункт, иначе
+            // подсветка окажется на скрытом «использовать».
+            inv->menu_choice = item_actionable(inv->slots[inv->hovered].name) ? 0 : 0;
         }
         return true;
     }
@@ -708,8 +808,14 @@ void tinv_draw(TInventory *inv)
 
     // Сумка НЕ затемняет всю игру: она висит справа, как на референсе.
     // Лёгкая полоса затемнения только под панелью, чтобы читался текст.
+    int menu_items = 3;
+    if (inv->menu_mode == TINV_MENU_ITEM && inv->menu_slot >= 0 &&
+        inv->menu_slot < TINV_SLOTS &&
+        !item_actionable(inv->slots[inv->menu_slot].name))
+        menu_items = 2;
+
     TInvLayout L;
-    layout_build(&L, sw, sh, inv->menu_mode != TINV_MENU_NONE, inv->menu_slot);
+    layout_build(&L, sw, sh, inv->menu_mode != TINV_MENU_NONE, inv->menu_slot, menu_items);
 
     float panel_w = L.money_rect.width + 22.0f;
     float panel_x = L.x - 11.0f;
@@ -772,25 +878,39 @@ void tinv_draw(TInventory *inv)
     }
 
     // ---- Деньги --------------------------------------------------------------
+    //  Отдельный слот, но с количеством крупно: иначе непонятно, сколько у
+    //  тебя денег вообще.
     Rectangle mr = L.money_rect;
     DrawRectangleRec(mr, (Color){ 30, 26, 16, 230 });
     DrawRectangleLinesEx(mr, 1.0f, (Color){ 168, 138, 70, 235 });
 
-    DrawRectangle((int)mr.x + 10, (int)mr.y + 12, 22, 22, (Color){ 222, 190, 80, 255 });
-    DrawRectangleLines((int)mr.x + 10, (int)mr.y + 12, 22, 22, (Color){ 90, 74, 30, 255 });
+    DrawRectangle((int)mr.x + 10, (int)mr.y + 11, 24, 24, (Color){ 222, 190, 80, 255 });
+    DrawRectangleLines((int)mr.x + 10, (int)mr.y + 11, 24, 24, (Color){ 90, 74, 30, 255 });
 
-    char money[48];
-    snprintf(money, sizeof(money), "монеты   %d", inv->money);
-    thud_draw_text(money, (Vector2){ mr.x + 42.0f, mr.y + 12.0f }, 18.0f,
-                   (Color){ 232, 210, 150, 255 });
+    thud_draw_text("монеты", (Vector2){ mr.x + 44.0f, mr.y + 6.0f }, 15.0f,
+                   (Color){ 186, 170, 130, 255 });
+
+    // Количество — крупно справа
+    {
+        char amount[32];
+        snprintf(amount, sizeof(amount), "%d", inv->money);
+        Vector2 am = MeasureTextEx(thud_font(), amount, 24.0f, 1.0f);
+        thud_draw_text(amount, (Vector2){ mr.x + mr.width - am.x - 12.0f, mr.y + 10.0f },
+                       24.0f, (Color){ 244, 220, 140, 255 });
+    }
 
     // ---- Меню по правой кнопке ----------------------------------------------
     if (inv->menu_mode == TINV_MENU_ITEM)
     {
+        bool can_use = (inv->menu_slot >= 0 && inv->menu_slot < TINV_SLOTS)
+                     && item_actionable(inv->slots[inv->menu_slot].name);
+
         const char *labels[3] = { "использовать", "совместить", "выкинуть" };
 
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < L.menu_items; i++)
         {
+            // Если «использовать» нет — сдвигаем подписи
+            const char *label = can_use ? labels[i] : labels[i + 1];
             Rectangle m = L.menu_rect[i];
 
             Color bg = (i == inv->menu_choice) ? (Color){ 52, 46, 32, 245 }
@@ -798,8 +918,89 @@ void tinv_draw(TInventory *inv)
             DrawRectangleRec(m, bg);
             DrawRectangleLinesEx(m, 1.0f, (Color){ 130, 116, 84, 230 });
 
-            thud_draw_text(labels[i], (Vector2){ m.x + 10.0f, m.y + 5.0f }, 17.0f,
+            thud_draw_text(label, (Vector2){ m.x + 10.0f, m.y + 5.0f }, 17.0f,
                            (Color){ 214, 204, 178, 255 });
+        }
+    }
+
+    // ---- Описание предмета ---------------------------------------------------
+    //  Заказчик: «нет описания предметов». Панель висит слева от сумки и
+    //  показывает то, на что наведена мышь (или выбранный слот).
+    {
+        int show = (inv->hovered >= 0) ? inv->hovered : inv->selected;
+
+        if (show >= 0 && show < TINV_SLOTS && inv->slots[show].count > 0)
+        {
+            const TInvSlot *s2 = &inv->slots[show];
+            const TItemDef *def = tinv_def(s2->name);
+
+            float dw = 260.0f;
+            float dx = panel_x - dw - 10.0f;
+            float dy = L.y - 6.0f;
+            if (dx < 10.0f) dx = 10.0f;
+
+            float dh = 176.0f;
+
+            DrawRectangle((int)dx, (int)dy, (int)dw, (int)dh, (Color){ 10, 9, 11, 214 });
+            DrawRectangleLines((int)dx, (int)dy, (int)dw, (int)dh,
+                               (Color){ 96, 86, 66, 220 });
+
+            // Название
+            thud_draw_text(s2->name, (Vector2){ dx + 12.0f, dy + 10.0f }, 20.0f,
+                           (Color){ 236, 224, 186, 255 });
+
+            // Категория и количество
+            char meta[96];
+            if (def)
+            {
+                snprintf(meta, sizeof(meta), "%s   x%d", tinv_cat_name(def->cat), s2->count);
+                thud_draw_text(meta, (Vector2){ dx + 12.0f, dy + 38.0f }, 15.0f,
+                               (Color){ 168, 158, 136, 255 });
+            }
+
+            // Описание с переносом по словам
+            float ty = dy + 62.0f;
+            const char *text = def ? def->desc : "Обычный предмет. Ничего особенного.";
+
+            char line[64];
+            int rows = 0;
+            while (*text && rows < 5)
+            {
+                int n = 0, last_space = -1;
+                while (*text && n < 40)
+                {
+                    if (*text == ' ') last_space = n;
+                    line[n++] = *text++;
+                }
+                if (*text && last_space > 8) { text -= (n - last_space); n = last_space; }
+                line[n] = '\0';
+
+                thud_draw_text(line, (Vector2){ dx + 12.0f, ty }, 15.0f,
+                               (Color){ 206, 198, 178, 255 });
+                ty += 21.0f;
+                rows++;
+                while (*text == ' ') text++;
+            }
+
+            // Строка про эффект
+            if (def && def->usable)
+            {
+                char eff[96];
+                if (def->heal > 0.0f)      snprintf(eff, sizeof(eff), "лечит +%.0f", def->heal);
+                else if (def->heal < 0.0f) snprintf(eff, sizeof(eff), "вредит %.0f здоровья", def->heal);
+                else                        snprintf(eff, sizeof(eff), "эффекта нет");
+
+                if (def->cure) strncat(eff, ", снимает гной", sizeof(eff) - strlen(eff) - 1);
+
+                thud_draw_text(eff, (Vector2){ dx + 12.0f, dy + dh - 30.0f }, 15.0f,
+                               (Color){ 200, 170, 110, 255 });
+            }
+            else if (!strcmp(s2->name, "бинт"))
+            {
+                thud_draw_text("перевязывает раны, не лечит",
+                               (Vector2){ dx + 12.0f, dy + dh - 30.0f }, 15.0f,
+                               (Color){ 200, 170, 110, 255 });
+            }
         }
     }
 

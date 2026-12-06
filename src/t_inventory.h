@@ -114,6 +114,16 @@ const TRecipe *tinv_find_recipe(const char *a, const char *b);
 void tinv_init(TInventory *inv);
 
 int  tinv_count(const TInventory *inv, const char *name);
+
+// Посчитать по имени ИЛИ по названию категории: «травы» просуммирует
+// полынь, крапиву, мухомор. Нужно заданиям: «принеси любые травы».
+int  tinv_count_group(const TInventory *inv, const char *name);
+
+// Списать count штук из группы (сначала самые простые травы).
+bool tinv_consume_group(TInventory *inv, const char *name, int count);
+
+// Категория по её русскому названию («травы» -> TINV_CAT_HERB), -1 если нет.
+int  tinv_category_from_name(const char *name);
 bool tinv_add(TInventory *inv, const char *name, int delta);
 
 // Деньги живут отдельно: их не надо искать в слотах.
