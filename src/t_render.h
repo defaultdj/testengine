@@ -13,6 +13,10 @@
 
 #define TR_MAX_LIGHTS 8
 
+// Сколько блоков-препятствий может учитывать тень.
+// Каждый — коробка (min/max), шейдер проверяет отрезок "стена -> факел".
+#define TR_MAX_OCCLUDERS 64
+
 typedef struct TRLight {
     bool    enabled;
     Vector3 position;
@@ -32,6 +36,11 @@ typedef struct TRenderState {
     int      loc_light_pos[TR_MAX_LIGHTS];
     int      loc_light_color[TR_MAX_LIGHTS];
     int      loc_light_radius[TR_MAX_LIGHTS];
+
+    // Тени от стен
+    int      loc_occluder_count;
+    int      loc_occluder_min[TR_MAX_OCCLUDERS];
+    int      loc_occluder_max[TR_MAX_OCCLUDERS];
     bool     ready;
 
     // «Материал по умолчанию» для процедурных мешей
@@ -48,6 +57,9 @@ void trend_begin_frame(TRenderState *rs, Camera3D cam,
                        Color fog_color, float fog_start, float fog_end,
                        float ambient, float specular, float gamma,
                        const TRLight *lights, int light_count);
+
+// Передать шейдеру препятствия для теней (коробки в мировых координатах).
+void trend_set_occluders(TRenderState *rs, const BoundingBox *boxes, int count);
 
 // Материал, который умеет рисовать наш шейдер (для процедурной геометрии).
 Material trend_make_material(TRenderState *rs, Texture2D diffuse);

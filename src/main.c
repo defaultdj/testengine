@@ -384,6 +384,25 @@ static void update_freecam(TEngine *e, float dt)
         e->freecam.position = Vector3Add(e->freecam.position, move);
         e->freecam.target = Vector3Add(e->freecam.target, move);
     }
+
+    // Не даём улететь далеко от уровня. Иначе камера оказывается за
+    // пределами геометрии, туман съедает всё, и на экране остаётся лишь
+    // сетка (DrawGrid) — выглядит как "мир пропал".
+    BoundingBox b = e->world.bounds;
+    const float margin = 6.0f;
+
+    e->freecam.position.x = tm_clampf(e->freecam.position.x, b.min.x - margin, b.max.x + margin);
+    e->freecam.position.z = tm_clampf(e->freecam.position.z, b.min.z - margin, b.max.z + margin);
+    e->freecam.position.y = tm_clampf(e->freecam.position.y, b.min.y - 1.0f, b.max.y + margin);
+
+    // Держим target рядом с position: направление взгляда уже учтено выше
+    Vector3 d = Vector3Subtract(e->freecam.target, e->freecam.position);
+    float len = Vector3Length(d);
+    if (len > 0.001f && len > 10.0f)
+    {
+        d = Vector3Scale(d, 10.0f/len);
+        e->freecam.target = Vector3Add(e->freecam.position, d);
+    }
 }
 
 static void engine_frame(TEngine *e)
@@ -432,6 +451,12 @@ static void engine_frame(TEngine *e)
     TRLight lights[TR_MAX_LIGHTS];
     int light_count = tworld_collect_lights(&e->world, cam, lights, TR_MAX_LIGHTS);
 
+    // Препятствия для теней: стены, разделяющие комнаты. Передаём каждый кадр —
+    // это несколько сотен чисел, видеокарте дешевле, чем нам кэшировать.
+    static BoundingBox occluders[TR_MAX_OCCLUDERS];
+    int occluder_count = tworld_collect_occluders(&e->world, occluders, TR_MAX_OCCLUDERS);
+    trend_set_occluders(&e->render, occluders, occluder_count);
+
     Color fog_color = {
         (unsigned char)e->cfg.fog_color[0],
         (unsigned char)e->cfg.fog_color[1],
@@ -468,12 +493,13 @@ static void engine_frame(TEngine *e)
     tlevel_world_to_cell(e->player.position, &cx, &cy);
 
     snprintf(stats, sizeof(stats),
-             "%d FPS   %.1f ms\n"
+             "%d FPS   %.1f ms %s\n"
              "клетка %d,%d   позиция %.2f, %.2f\n"
              "yaw %.0f°  pitch %.0f°\n"
              "меши мира: %d   факелов: %d   света: %d\n"
              "время %.0f с",
              GetFPS(), GetFrameTime()*1000.0f,
+             e->freelook ? "  [СВОБОДНАЯ КАМЕРА — F2 чтобы вернуться]" : "",
              cx, cy, e->player.position.x, e->player.position.z,
              e->player.yaw*RAD2DEG, e->player.pitch*RAD2DEG,
              e->world.mesh_count, e->world.torch_count, light_count,

@@ -93,6 +93,7 @@ bool tasset_add_prop(TAssetSet *set, const char *mesh_file, const char *texture_
     memset(p, 0, sizeof(*p));
 
     snprintf(p->source_file, sizeof(p->source_file), "%s", mesh_file);
+    snprintf(p->model_path, sizeof(p->model_path), "%s", mesh_file);
     snprintf(p->name, sizeof(p->name), "%s", mesh_file);  // имя файла целиком — проще искать в консоли
 
     p->position = position;
@@ -197,6 +198,25 @@ void tasset_draw(const TAssetSet *set)
             if (material.maps && material.maps[MATERIAL_MAP_DIFFUSE].texture.id == 0)
             {
                 material.maps[MATERIAL_MAP_DIFFUSE].texture = tasset_placeholder_texture();
+
+                // Сразу в лог: белый кубик на экране — это всегда "нет текстуры",
+                // и понять это по картинке невозможно. Пусть движок скажет сам.
+                // Предупреждаем один раз на путь модели (список маленький),
+                // чтобы не заливать лог каждый кадр.
+                static char warned[8][256];
+                static int  warned_count = 0;
+
+                bool already = false;
+                for (int w = 0; w < warned_count; w++)
+                    if (!strcmp(warned[w], p->model_path)) { already = true; break; }
+
+                if (!already)
+                {
+                    TLOG_WARN("модель '%s' без текстуры — показываю серую заглушку",
+                              p->model_path[0] ? p->model_path : "?");
+                    if (warned_count < 8)
+                        snprintf(warned[warned_count++], sizeof(warned[0]), "%s", p->model_path);
+                }
             }
 
             DrawMesh(p->model.meshes[m], material, mat);

@@ -527,6 +527,34 @@ void tworld_draw_torches(const TWorld *world, Camera3D cam, const TTextureBank *
     EndBlendMode();
 }
 
+int tworld_collect_occluders(const TWorld *world, BoundingBox *out, int max)
+{
+    if (!world || !out || max <= 0) return 0;
+
+    int n = 0;
+
+    for (int i = 0; i < world->solid_count && n < max; i++)
+    {
+        const TSolid *s = &world->solids[i];
+
+        // Пропускаем плоские блоки (пол/потолок/тонкие плиты): они тянутся
+        // через всю комнату и затеняли бы всё подряд.
+        float sx = s->box.max.x - s->box.min.x;
+        float sy = s->box.max.y - s->box.min.y;
+        float sz = s->box.max.z - s->box.min.z;
+
+        if (sy < 0.25f) continue;      // горизонтальная плита
+        if (sx < 0.05f || sz < 0.05f) continue;
+
+        // Совсем крупные блоки (внешние стены) тоже не трогаем: они снаружи.
+        if (sx > 24.0f || sz > 24.0f) continue;
+
+        out[n++] = s->box;
+    }
+
+    return n;
+}
+
 bool tworld_point_free(const TWorld *world, Vector3 pos, float radius)
 {
     if (!world || !world->solids) return true;   // сетка/пусто — не мешаем

@@ -111,8 +111,8 @@ void tconfig_set_defaults(TConfig *cfg)
     cfg->head_bob           = 0.018f;
 
     cfg->fog_enabled        = true;
-    cfg->fog_start          = 3.0f;
-    cfg->fog_end            = 18.0f;
+    cfg->fog_start          = 6.0f;
+    cfg->fog_end            = 34.0f;
     cfg->fog_color[0]       = 26.0f;
     cfg->fog_color[1]       = 24.0f;
     cfg->fog_color[2]       = 30.0f;

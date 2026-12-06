@@ -94,6 +94,10 @@ void tworld_draw(const TWorld *world);
 // Нарисовать факелы (билборды) — после стен, чтобы не просвечивали
 void tworld_draw_torches(const TWorld *world, Camera3D cam, const TTextureBank *bank);
 
+// Габариты стен для теней: возвращает число коробок (не больше max).
+// Пол и потолок в список не попадают — они не должны затенять комнату.
+int tworld_collect_occluders(const TWorld *world, BoundingBox *out, int max);
+
 // Свободна ли точка для игрока (круг радиуса radius в плоскости XZ).
 // Для карт из .map проверяет по брашам; если их нет — всё считается свободным.
 bool tworld_point_free(const TWorld *world, Vector3 pos, float radius);

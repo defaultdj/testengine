@@ -177,7 +177,7 @@ static void test_config(void)
     tconfig_set_defaults(&cfg);
     CHECK(cfg.window_width == 1280);
     CHECK(cfg.fog_enabled);
-    CHECK_NEAR(cfg.fog_start, 3.0f, 1e-4f);
+    CHECK_NEAR(cfg.fog_start, 6.0f, 1e-4f);   // туман начинается дальше: было 3, но он съедал мир
 
     // Переопределение
     CHECK(tconfig_apply_line(&cfg, "window.width = 800"));
@@ -690,6 +690,19 @@ static void test_qmap(void)
             // Центр зала — свободен
             Vector3 in_room = { 6.0f, 1.0f, 5.0f };
             CHECK(tworld_point_free(&world, in_room, 0.28f));
+
+            // Тени: препятствия должны найтись, но в них не должно быть
+            // пола и потолка — иначе весь зал окажется в тени.
+            static BoundingBox occ[TR_MAX_OCCLUDERS];
+            int occ_count = tworld_collect_occluders(&world, occ, TR_MAX_OCCLUDERS);
+            fprintf(stderr, "  препятствий для теней: %d\n", occ_count);
+            CHECK(occ_count > 0);
+            CHECK(occ_count <= TR_MAX_OCCLUDERS);
+
+            int flat = 0;
+            for (int i = 0; i < occ_count; i++)
+                if (occ[i].max.y - occ[i].min.y < 0.25f) flat++;
+            CHECK(flat == 0);
 
             tworld_shutdown(&world);
             tqmap_free(&real);

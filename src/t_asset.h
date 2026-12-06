@@ -44,6 +44,7 @@ typedef struct TProp {
     BoundingBox bounds;
     float     height;
     char      source_file[256];
+    char      model_path[256];      // откуда загружена (для сообщений)
 } TProp;
 
 typedef struct TAssetSet {
