@@ -130,6 +130,14 @@ cat > "$TARGET_DIR/$GAME_NAME/testengine.fgd" <<FGD
 [
 ]
 
+@PointClass size(-16 -16 0, 16 16 88) color(230 180 140)
+    = npc_talker : "Человек (поговорить)"
+[
+    name(string) : "Как звать" : "Незнакомец" : "Имя на экране"
+    dialog(string) : "Разговор" : "травница" : "id из assets/dialogs/npc.txt"
+    angle(integer) : "Поворот" : 0 : "Куда смотрит, градусы"
+]
+
 @PointClass size(-16 -16 0, 16 16 32) color(200 160 255)
     = prop_static : "Модель (проп)"
 [

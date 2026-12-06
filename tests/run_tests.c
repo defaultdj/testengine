@@ -22,6 +22,8 @@
 #include "t_props.h"
 #include "t_world.h"
 #include "t_interact.h"
+#include "t_quest.h"
+#include "t_dialog.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -888,6 +890,179 @@ static void test_interact(void)
     }
 }
 
+
+// --- Задания -----------------------------------------------------------------
+static void test_quests(void)
+{
+    fprintf(stderr, "\n[задания]\n");
+
+    TQuests q;
+    TInteract bag;
+
+    tquests_init(&q);
+    tinter_init(&bag);
+
+    CHECK(q.count == 0);
+    CHECK(tquests_tracked(&q) == NULL);
+
+    TQuest *quest = tquests_add(&q, "травница", "Травница просит три пучка",
+                                "трава", 3, "монеты", 15);
+    CHECK(quest != NULL);
+    CHECK(q.count == 1);
+    CHECK(quest->state == TQUEST_NONE);
+
+    // Повторное добавление не плодит дубли
+    tquests_add(&q, "травница", "другое название", "трава", 3, "монеты", 15);
+    CHECK(q.count == 1);
+    CHECK(!strcmp(tquests_find(&q, "травница")->title, "Травница просит три пучка"));
+
+    // Нельзя сдать то, что не взято
+    CHECK(!tquests_turn_in(&q, "травница", &bag));
+
+    CHECK(tquests_start(&q, "травница"));
+    CHECK(quest->state == TQUEST_ACTIVE);
+
+    tinter_add_item(&bag, "трава", 2);
+    tquests_refresh(&q, &bag);
+    CHECK(quest->state == TQUEST_ACTIVE);
+    CHECK(tquests_tracked(&q) == quest);
+
+    // Не хватает — сдача не проходит
+    CHECK(!tquests_turn_in(&q, "травница", &bag));
+
+    tinter_add_item(&bag, "трава", 1);
+    tquests_refresh(&q, &bag);
+    CHECK(quest->state == TQUEST_READY);
+    fprintf(stderr, "  задание: %s (%d/%d)\n",
+            tquests_state_name(quest->state),
+            tquests_have(quest, &bag), quest->need);
+
+    // Сдача: траву забрали, монеты дали
+    CHECK(tquests_turn_in(&q, "травница", &bag));
+    CHECK(quest->state == TQUEST_DONE);
+    CHECK(tinter_count(&bag, "трава") == 0);
+    CHECK(tinter_count(&bag, "монеты") == 15);
+
+    // Повторно сдать нельзя, награда не дублируется
+    CHECK(!tquests_turn_in(&q, "травница", &bag));
+    CHECK(tinter_count(&bag, "монеты") == 15);
+
+    // Сданное задание больше не висит на экране
+    CHECK(tquests_tracked(&q) == NULL);
+
+    // Неизвестное задание
+    CHECK(!tquests_start(&q, "нет такого"));
+    CHECK(tquests_find(&q, "нет такого") == NULL);
+}
+
+// --- Диалоги ------------------------------------------------------------------
+static void test_dialogs(void)
+{
+    fprintf(stderr, "\n[диалоги]\n");
+
+    const char *path = "assets/dialogs/npc.txt";
+    if (!FileExists(path))
+    {
+        fprintf(stderr, "  пропуск: нет %s\n", path);
+        return;
+    }
+
+    TDialogBank *bank = malloc(sizeof(TDialogBank));
+    TQuests *q = malloc(sizeof(TQuests));
+    TInteract *bag = malloc(sizeof(TInteract));
+    TDialogState *st = malloc(sizeof(TDialogState));
+
+    char err[256];
+    CHECK(tdialog_load(bank, path, err, sizeof(err)));
+    fprintf(stderr, "  шагов: %d, говорящих: %d\n", bank->page_count, bank->npc_count);
+
+    CHECK(bank->page_count > 0);
+    CHECK(bank->npc_count == 1);
+    CHECK(!strcmp(tdialog_npc_display(bank, "травница"), "Травница"));
+
+    tquests_init(q);
+    tinter_init(bag);
+    tquests_add(q, "травница", "Травница просит три пучка травы",
+                "трава", 3, "монеты", 15);
+    tdialog_init(st);
+
+    // Кто говорит и что говорит — прочиталось
+    const TDialogPage *first = NULL;
+    for (int i = 0; i < bank->page_count; i++)
+        if (!strcmp(bank->pages[i].speaker, "начать")) first = &bank->pages[i];
+    CHECK(first != NULL);
+    CHECK(first->text[0] != '\0');
+    CHECK(first->choice_count == 3);
+
+    // Открываем разговор так же, как это делает игра при нажатии E
+    CHECK(tdialog_open(st, bank, "Травница", "начать"));
+    CHECK(st->open);
+    CHECK(tdialog_visible_choices(st, q) == 3);
+
+    char msg[192];
+
+    // Ответ 2 — «Хорошо, принесу»: берёт задание
+    tdialog_choose(st, 2, q, bag, msg, sizeof(msg));
+    CHECK(tquests_find(q, "травница")->state == TQUEST_ACTIVE);
+    CHECK(!strcmp(msg, "новое задание: Травница просит три пучка травы"));
+    fprintf(stderr, "  после ответа 2: %s\n", msg);
+
+    // Разговор ушёл на шаг «взял»
+    CHECK(st->open);
+    CHECK(!strcmp(bank->pages[st->page].speaker, "взял"));
+
+    // Ответ 1 — «Уже иду», закрывает разговор
+    tdialog_choose(st, 1, q, bag, msg, sizeof(msg));
+    CHECK(!st->open);
+
+    // --- Второй заход: травы нет, ответа «сдать» не видно -------------------
+    CHECK(tdialog_open(st, bank, "Травница", "собрал"));
+    CHECK(tdialog_visible_choices(st, q) == 1);   // только «Подожди»
+    fprintf(stderr, "  ответов в «собрал» без травы: %d\n",
+            tdialog_visible_choices(st, q));
+    tdialog_close(st);
+
+    // --- Третий заход: травы хватает ---------------------------------------
+    tinter_add_item(bag, "трава", 3);
+    tquests_refresh(q, bag);
+    CHECK(tquests_find(q, "травница")->state == TQUEST_READY);
+
+    CHECK(tdialog_open(st, bank, "Травница", "собрал"));
+    CHECK(tdialog_visible_choices(st, q) == 2);   // «Вот, держи» появился
+
+    // Ответ 1 — «Вот, держи»: сдача + переход на «награда»
+    tdialog_choose(st, 1, q, bag, msg, sizeof(msg));
+    CHECK(tquests_find(q, "травница")->state == TQUEST_DONE);
+    CHECK(tinter_count(bag, "трава") == 0);
+    CHECK(tinter_count(bag, "монеты") == 15);
+    CHECK(!strcmp(msg, "получено: монеты ×15"));
+    CHECK(!strcmp(bank->pages[st->page].speaker, "награда"));
+
+    // «Спасибо» закрывает разговор
+    tdialog_choose(st, 1, q, bag, msg, sizeof(msg));
+    CHECK(!st->open);
+
+    // --- Сданное задание открывает реплику «сдал» ---------------------------
+    CHECK(tdialog_open(st, bank, "Травница", "сдал"));
+
+    // E без ответов: шаг «сдал» имеет ответ, значит E ничего не закрывает
+    CHECK(tdialog_visible_choices(st, q) == 1);
+    tdialog_advance(st, q, bag, msg, sizeof(msg));
+    CHECK(st->open);
+
+    // Esc — закрыть
+    tdialog_close(st);
+    CHECK(!st->open);
+
+    // Шага, которого нет в файле, открыть нельзя
+    CHECK(!tdialog_open(st, bank, "Травница", "такого шага нет"));
+
+    free(bank);
+    free(q);
+    free(bag);
+    free(st);
+}
+
 static void test_engine_boot(void)
 {
     fprintf(stderr, "\n[движок: запуск и кадры]\n");
@@ -912,6 +1087,8 @@ int main(void)
     test_qmap();
     test_shaders();
     test_interact();
+    test_quests();
+    test_dialogs();
     test_engine_boot();
 
     fprintf(stderr, "\n=== итог: %d успешно, %d провалов ===\n", g_pass, g_fail);

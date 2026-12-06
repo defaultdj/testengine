@@ -79,6 +79,9 @@ static Font g_prompt_font;
 
 static void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color);
 
+bool thud_font_ready(void) { return g_prompt_font.texture.id > 0; }
+Font thud_font(void) { return (g_prompt_font.texture.id > 0) ? g_prompt_font : GetFontDefault(); }
+
 void thud_init(THud *hud)
 {
     memset(hud, 0, sizeof(*hud));
@@ -342,4 +345,10 @@ void thud_draw_action_prompt(const char *text)
     DrawRectangle((int)(x - 14), (int)(y - 7), (int)(m.x + 28), 32, (Color){ 14, 13, 16, 190 });
     DrawRectangleLines((int)(x - 14), (int)(y - 7), (int)(m.x + 28), 32, (Color){ 120, 110, 84, 220 });
     draw_text_shadow(font, text, (Vector2){ x, y }, 20.0f, (Color){ 240, 228, 196, 255 });
+}
+
+void thud_draw_text(const char *text, Vector2 pos, float size, Color color)
+{
+    if (!text || !text[0]) return;
+    draw_text_shadow(thud_font(), text, pos, size, color);
 }

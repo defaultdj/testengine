@@ -229,6 +229,13 @@
 "angle" "180"
 }
 {
+"classname" "npc_talker"
+"origin" "510 0 270"
+"name" "Травница"
+"dialog" "травница"
+"angle" "270"
+}
+{
 "classname" "item_chest"
 "origin" "260 0 240"
 "item" "монеты"

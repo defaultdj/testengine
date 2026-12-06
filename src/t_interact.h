@@ -36,6 +36,7 @@ typedef enum {
     THING_PLANT,         // растение (сорвать)
     THING_DOOR,          // дверь
     THING_NOTE,          // записка
+    THING_NPC,           // человек, с которым можно поговорить
     THING_KIND_COUNT
 } TThingKind;
 
@@ -55,6 +56,10 @@ typedef struct TInterObject {
     int    item_count;
 
     char   text[160];          // текст записки / сообщение при действии
+
+    // Для NPC: чей это разговор и с какого шага начинать.
+    // Пусто — значит это не NPC, а обычный предмет.
+    char   dialog[48];
 } TInterObject;
 
 typedef struct TInventoryItem {
@@ -73,6 +78,10 @@ typedef struct TInteract {
     int  focused;
     char prompt[96];           // «[E] открыть сундук»
 
+    // Строка задания на экране: «Травница просит три пучка травы (2/3)».
+    // Заполняется снаружи (main.c), чтобы взаимодействие не знало о заданиях.
+    char quest_line[160];
+
     // Счётчики для отладки и тестов
     int  action_count;
     int  last_action;          // -1 нет, иначе индекс объекта
@@ -82,6 +91,13 @@ void tinter_init(TInteract *in);
 
 // Добавить объект. Возвращает индекс или -1.
 int  tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *item, int count);
+
+// Тип объекта в прицеле (-1 — ничего). Нужен, чтобы «поговорить» с NPC
+// уходило в диалог, а сундук — в сумку.
+TThingKind tinter_focused_kind(const TInteract *in);
+
+// То же самое, но сам объект (NULL — ничего в прицеле).
+const TInterObject *tinter_focused(const TInteract *in);
 
 // Каждый кадр: какой объект в прицеле. cam — камера игрока.
 // Результат кладётся в in->focused и in->prompt.

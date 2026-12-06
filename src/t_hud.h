@@ -35,6 +35,14 @@ void thud_update(THud *hud, float dt);
 // Рисуется и прицелом занимается t_interact.c.
 void thud_draw_action_prompt(const char *text);
 
+// Шрифт с кириллицей для других модулей (диалоги). Использовать только
+// вместе с thud_font_ready(): до инициализации шрифта ещё нет.
+bool  thud_font_ready(void);
+Font  thud_font(void);
+
+// Нарисовать текст с тенью любым размером — общая функция для диалогов.
+void  thud_draw_text(const char *text, Vector2 pos, float size, Color color);
+
 // Небольшая панель в правом верхнем углу: что уже собрано в сумке.
 // lines — готовые строки («монеты  ×12»), count — сколько их.
 void thud_draw_bag_panel(const char **lines, int count);

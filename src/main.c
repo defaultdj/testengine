@@ -22,6 +22,7 @@
 #include "t_props.h"
 #include "t_qmap.h"
 #include "t_interact.h"
+#include "t_dialog.h"
 
 #include <unistd.h>
 
@@ -38,6 +39,9 @@ typedef struct TEngine {
     TPlayer     player;
     TAssetSet   assets;
     TInteract   interact;
+    TQuests     quests;
+    TDialogBank dialogs;
+    TDialogState dialog;
     THud        hud;
 
     bool        paused;
@@ -312,6 +316,7 @@ static bool engine_init(TEngine *e)
                 else if (!strcmp(cls, "plant_herb"))     { kind = THING_PLANT;   default_item = "трава"; }
                 else if (!strcmp(cls, "prop_door"))      { kind = THING_DOOR; }
                 else if (!strcmp(cls, "item_note"))      { kind = THING_NOTE; }
+                else if (!strcmp(cls, "npc_talker"))     { kind = THING_NPC; }
                 else continue;
 
                 int count = count_s ? atoi(count_s) : (kind == THING_CHEST ? 5 : 1);
@@ -319,6 +324,24 @@ static bool engine_init(TEngine *e)
                 int idx = tinter_add(&e->interact, kind,
                                      tworld_point_from_map(ent->origin),
                                      item ? item : default_item, count);
+                if (idx >= 0 && kind == THING_NPC)
+                {
+                    // Имя и id разговора берём из свойств объекта:
+                    //   "name" "Травница"  "dialog" "травница"
+                    const char *nm = "Незнакомец";
+                    const char *dg = "травница";
+                    for (int k = 0; k < ent->prop_count; k++)
+                    {
+                        if (!strcmp(ent->props[k].key, "name"))   nm = ent->props[k].value;
+                        if (!strcmp(ent->props[k].key, "dialog")) dg = ent->props[k].value;
+                    }
+                    // Копируем через «усечённый» вариант: если в карте
+                    // напишут слишком длинное имя, оно просто обрежется.
+                    snprintf(e->interact.objects[idx].name,
+                             sizeof(e->interact.objects[idx].name), "%.47s", nm);
+                    snprintf(e->interact.objects[idx].dialog,
+                             sizeof(e->interact.objects[idx].dialog), "%.47s", dg);
+                }
                 if (idx >= 0 && kind == THING_NOTE)
                     snprintf(e->interact.objects[idx].text,
                              sizeof(e->interact.objects[idx].text),
@@ -349,6 +372,25 @@ static bool engine_init(TEngine *e)
 
         TLOG_INFO("объектов взаимодействия (встроенный набор): %d", e->interact.object_count);
     }
+
+    // ---- Задания и диалоги -------------------------------------------------
+    //  Сами реплики лежат в assets/dialogs/npc.txt и правятся без сборки.
+    //  Задание задаётся здесь одной строкой: id, название, что принести,
+    //  сколько, что дать в награду.
+    tquests_init(&e->quests);
+    tquests_add(&e->quests, "травница", "Травница просит три пучка травы",
+                "трава", 3, "монеты", 15);
+
+    memset(&e->dialogs, 0, sizeof(e->dialogs));
+    {
+        char dlg_path[1200];
+        char err[256];
+        snprintf(dlg_path, sizeof(dlg_path), "%s/dialogs/npc.txt", assets_dir);
+
+        if (!tdialog_load(&e->dialogs, dlg_path, err, sizeof(err)))
+            TLOG_WARN("диалоги не загрузились: %s", err);
+    }
+    tdialog_init(&e->dialog);
 
     // Пропы (оружие, статуи) — из assets/level1.props, чтобы не лезть в код.
     // Если файла нет или модели ещё не экспортированы, движок поставит заглушку.
@@ -407,11 +449,66 @@ static void handle_input(TEngine *e)
     }
     if (IsKeyPressed(KEY_F3)) { e->paused = false; DisableCursor(); }
     if (IsKeyPressed(KEY_F4)) e->hud.show_stats = !e->hud.show_stats;
-    if (IsKeyPressed(KEY_E) && !e->freelook && !e->paused)
+    // ---- Разговор -----------------------------------------------------------
+    //  Пока идёт беседа, игра «на паузе» для передвижения: цифры 1..4
+    //  выбирают ответ, E/Enter — дальше, Esc — выйти.
+    if (e->dialog.open)
     {
         char msg[192];
-        if (tinter_use(&e->interact, msg, sizeof(msg)) && msg[0])
-            thud_message(&e->hud, "%s", msg);
+
+        // Мышью в разговоре не крутим — курсор не должен «улетать».
+        if (IsKeyPressed(KEY_ESCAPE))
+        {
+            tdialog_close(&e->dialog);
+        }
+        else
+        {
+            for (int n = 1; n <= 4; n++)
+            {
+                if (IsKeyPressed(KEY_ZERO + n))
+                {
+                    tdialog_choose(&e->dialog, n, &e->quests, &e->interact,
+                                   msg, sizeof(msg));
+                    if (msg[0]) thud_message(&e->hud, "%s", msg);
+                    break;
+                }
+            }
+
+            if (IsKeyPressed(KEY_E) || IsKeyPressed(KEY_ENTER))
+            {
+                tdialog_advance(&e->dialog, &e->quests, &e->interact, msg, sizeof(msg));
+                if (msg[0]) thud_message(&e->hud, "%s", msg);
+            }
+        }
+        return;   // остальные клавиши в разговоре не работают
+    }
+
+    if (IsKeyPressed(KEY_E) && !e->freelook && !e->paused)
+    {
+        const TInterObject *aim = tinter_focused(&e->interact);
+
+        if (aim && aim->kind == THING_NPC && aim->dialog[0])
+        {
+            // Какой шаг открыть: зависит от состояния задания этого NPC.
+            const char *first = "начать";
+            const TQuest *quest = tquests_find(&e->quests, aim->dialog);
+
+            if (quest)
+            {
+                if (quest->state == TQUEST_DONE)        first = "сдал";
+                else if (quest->state == TQUEST_READY)  first = "собрал";
+                else if (quest->state == TQUEST_ACTIVE) first = "взял";
+            }
+
+            if (!tdialog_open(&e->dialog, &e->dialogs, aim->name, first))
+                thud_message(&e->hud, "%s молчит", aim->name);
+        }
+        else
+        {
+            char msg[192];
+            if (tinter_use(&e->interact, msg, sizeof(msg)) && msg[0])
+                thud_message(&e->hud, "%s", msg);
+        }
     }
 
     if (IsKeyPressed(KEY_F5))
@@ -497,7 +594,33 @@ static void engine_frame(TEngine *e)
     handle_input(e);
     thud_update(&e->hud, dt);
 
-    if (!e->paused)
+    // Сверяем сумку с заданиями: как только травы хватает, задание само
+    // становится «готово к сдаче». Это дешёвая операция, можно каждый кадр.
+    if (!e->paused) tquests_refresh(&e->quests, &e->interact);
+
+    // Мышь в разговоре не должна крутить камеру — отпускаем курсор.
+    if (e->dialog.open) EnableCursor();
+    else if (!e->paused) DisableCursor();
+
+    // Строка задания на экране
+    {
+        const TQuest *tracked = tquests_tracked(&e->quests);
+        if (tracked)
+        {
+            int have = tquests_have(tracked, &e->interact);
+            if (have > tracked->need) have = tracked->need;
+
+            if (tracked->state == TQUEST_READY)
+                snprintf(e->interact.quest_line, sizeof(e->interact.quest_line),
+                         "%s — готово, вернись к травнице", tracked->title);
+            else
+                snprintf(e->interact.quest_line, sizeof(e->interact.quest_line),
+                         "%s (%d/%d)", tracked->title, have, tracked->need);
+        }
+        else e->interact.quest_line[0] = '\0';
+    }
+
+    if (!e->paused && !e->dialog.open)
     {
         if (e->freelook)
         {
@@ -584,7 +707,11 @@ static void engine_frame(TEngine *e)
 
     // Прицел и подсказка "[E] открыть сундук". Рисуем только от первого
     // лица: в свободной камере взаимодействия нет.
-    if (!e->freelook) tinter_draw_hud(&e->interact);
+    if (!e->freelook && !e->dialog.open) tinter_draw_hud(&e->interact);
+
+    // Разговор перекрывает всё: пока он открыт, обычная подсказка не нужна.
+    if (e->dialog.open)
+        tdialog_draw(&e->dialog, &e->quests, tquests_tracked(&e->quests));
 
     // --- HUD ------------------------------------------------------------------
     static char stats[1024];

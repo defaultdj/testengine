@@ -60,6 +60,7 @@ int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *ite
         case THING_PLANT:   o->size = (Vector3){ 0.6f, 0.5f, 0.6f };  break;
         case THING_DOOR:    o->size = (Vector3){ 1.1f, 2.1f, 0.15f }; break;
         case THING_NOTE:    o->size = (Vector3){ 0.3f, 0.2f, 0.05f }; break;
+        case THING_NPC:     o->size = (Vector3){ 0.55f, 1.75f, 0.4f }; break;
         default:            o->size = (Vector3){ 0.5f, 0.5f, 0.5f };  break;
     }
 
@@ -212,6 +213,7 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             case THING_PLANT:   verb = o->used ? "ещё растёт" : "сорвать"; break;
             case THING_DOOR:    verb = "открыть дверь"; break;
             case THING_NOTE:    verb = "прочитать"; break;
+            case THING_NPC:     verb = "поговорить"; break;
             default: break;
         }
 
@@ -222,6 +224,18 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
         else
             snprintf(in->prompt, sizeof(in->prompt), "[E] %s", verb);
     }
+}
+
+TThingKind tinter_focused_kind(const TInteract *in)
+{
+    const TInterObject *o = tinter_focused(in);
+    return o ? o->kind : THING_KIND_COUNT;
+}
+
+const TInterObject *tinter_focused(const TInteract *in)
+{
+    if (!in || in->focused < 0) return NULL;
+    return &in->objects[in->focused];
 }
 
 const char *tinter_prompt(const TInteract *in)
@@ -326,6 +340,14 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
             return true;
         }
 
+        case THING_NPC:
+        {
+            // Саму беседу ведёт main.c: здесь только сообщаем «это человек»,
+            // чтобы наружу пошёл его разговор (o->dialog).
+            if (out_message) snprintf(out_message, cap, "%s", o->name);
+            return true;
+        }
+
         default:
             break;
     }
@@ -354,6 +376,7 @@ static TThingLook look_for(TThingKind kind, bool used)
                         : (TThingLook){ (Color){ 58, 96, 46, 255 }, (Color){ 96, 132, 60, 255 } };
         case THING_DOOR:    return (TThingLook){ (Color){ 78, 74, 70, 255 }, (Color){ 96, 92, 86, 255 } };
         case THING_NOTE:    return (TThingLook){ (Color){ 208, 200, 176, 255 }, (Color){ 224, 218, 196, 255 } };
+        case THING_NPC:     return (TThingLook){ (Color){ 92, 88, 104, 255 }, (Color){ 158, 134, 112, 255 } };
         default:            return (TThingLook){ (Color){ 120, 120, 120, 255 }, (Color){ 140, 140, 140, 255 } };
     }
 }
@@ -379,6 +402,32 @@ void tinter_draw(const TInteract *in, Vector3 player_pos)
         // Объект в прицеле — обводим ярко, чтобы было видно, что с ним
         // можно что-то сделать. Это дешёвая замена настоящей подсветки.
         bool focused = (i == in->focused);
+
+        // Человек — это не ящик. Собираем фигурку из трёх частей: ноги,
+        // туловище, голова. Пока без моделей, но уже узнаваемо.
+        if (o->kind == THING_NPC)
+        {
+            Color cloth = look.body;
+            Color skin  = (Color){ 196, 162, 128, 255 };
+
+            Vector3 feet = o->position;
+            feet.y += 0.45f;
+            draw_box(feet, (Vector3){ 0.34f, 0.90f, 0.28f }, (Color){ cloth.r*7/10, cloth.g*7/10, cloth.b*7/10, 255 });
+
+            Vector3 torso = o->position;
+            torso.y += 1.22f;
+            draw_box(torso, (Vector3){ 0.46f, 0.62f, 0.30f }, cloth);
+
+            Vector3 head = o->position;
+            head.y += 1.66f;
+            draw_box(head, (Vector3){ 0.24f, 0.26f, 0.24f }, skin);
+
+            if (focused)
+                DrawCubeWires(head, 0.30f, 0.32f, 0.30f, (Color){ 240, 210, 140, 255 });
+
+            T_UNUSED(player_pos);
+            continue;
+        }
 
         draw_box(center, o->size, look.body);
 
@@ -420,6 +469,16 @@ void tinter_draw_hud(const TInteract *in)
     DrawRectangle(cx + gap, cy, len, 1, dot);
     DrawRectangle(cx, cy - gap - len, 1, len, dot);
     DrawRectangle(cx, cy + gap, 1, len, dot);
+
+    // --- Текущее задание ------------------------------------------------------
+    //  Небольшая строка внизу слева: что от тебя хотят прямо сейчас.
+    //  Иначе игрок берёт задание и забывает, что делать.
+    if (in->quest_line[0])
+    {
+        int sh2 = GetScreenHeight();
+        thud_draw_text(in->quest_line, (Vector2){ 24.0f, (float)sh2 - 96.0f },
+                       18.0f, (Color){ 206, 190, 152, 235 });
+    }
 
     // --- Сумка: что уже собрано ----------------------------------------------
     //  Без этого непонятно, сработало ли действие: сундук открылся, а где
