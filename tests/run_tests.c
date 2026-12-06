@@ -559,6 +559,148 @@ static void test_world_geometry(void)
 //   здесь мы вызываем его напрямую из теста).
 int tengine_main(void);
 
+
+// --- Карты TrenchBroom (.map) -------------------------------------------------
+static void test_qmap(void)
+{
+    fprintf(stderr, "\n[карты TrenchBroom]\n");
+
+    // 1. Разбор маленькой карты: один блок-куб и один факел.
+    //    Точки плоскостей расставлены так, как это делает TrenchBroom
+    //    (нормаль наружу = cross(p3-p1, p2-p1)).
+    const char *src =
+        "// Game: Generic\n"
+        "{\n"
+        "\"classname\" \"worldspawn\"\n"
+        "\"message\" \"Зал\"\n"
+        "{\n"
+        "( 0 0 0 ) ( 0 50 0 ) ( 0 0 50 ) stone_wall 0 0 0 1 1\n"
+        "( 50 0 0 ) ( 50 0 50 ) ( 50 50 0 ) stone_wall 0 0 0 1 1\n"
+        "( 0 0 0 ) ( 0 0 50 ) ( 50 0 0 ) floor 0 0 0 1 1\n"
+        "( 0 50 0 ) ( 50 50 0 ) ( 0 50 50 ) floor 0 0 0 1 1\n"
+        "( 0 0 0 ) ( 50 0 0 ) ( 0 50 0 ) stone_wall 0 0 0 1 1\n"
+        "( 0 0 50 ) ( 0 50 50 ) ( 50 0 50 ) stone_wall 0 0 0 1 1\n"
+        "}\n"
+        "}\n"
+        "{\n"
+        "\"classname\" \"light_torch\"\n"
+        "\"origin\" \"25 60 25\"\n"
+        "}\n"
+        "{\n"
+        "\"classname\" \"info_player_start\"\n"
+        "\"origin\" \"25 40 25\"\n"
+        "\"angle\" \"90\"\n"
+        "}\n";
+
+    char *buf = (char *)malloc(strlen(src) + 1);
+    strcpy(buf, src);
+
+    TQMap map;
+    char err[256];
+    CHECK(tqmap_parse(&map, buf, err, sizeof(err)));
+    if (g_fail) { free(buf); return; }
+
+    CHECK(map.brush_count == 1);
+    CHECK(map.entity_count == 2);
+    CHECK(!strcmp(map.message, "Зал"));
+
+    // Куб должен дать 8 вершин и 12 треугольников — ни больше, ни меньше.
+    Vector3 pts[TQMAP_MAX_POINTS];
+    int npoints = tqmap_brush_points(&map.brushes[0], pts);
+    fprintf(stderr, "  куб: вершин %d, треугольников %d\n",
+            npoints, tqmap_brush_triangle_count(&map.brushes[0]));
+    CHECK(npoints == 8);
+    CHECK(tqmap_brush_triangle_count(&map.brushes[0]) == 12);
+
+    // Все точки внутри габаритов куба (0..50) — значит плоскости верные
+    int outside = 0;
+    for (int i = 0; i < npoints; i++)
+    {
+        if (pts[i].x < -0.01f || pts[i].x > 50.01f ||
+            pts[i].y < -0.01f || pts[i].y > 50.01f ||
+            pts[i].z < -0.01f || pts[i].z > 50.01f) outside++;
+    }
+    CHECK(outside == 0);
+
+    // Сборка треугольников: индексы в пределах вершин, нормали единичные
+    // ВАЖНО: вершины не переиспользуются между гранями (у каждой грани
+    // своя нормаль), поэтому 6 граней куба дают 24 вершины, а не 8.
+    float pos[24*3], nrm[24*3], uv[24*2];
+    unsigned short idx[12*3];
+    int got = tqmap_brush_build(&map.brushes[0], pos, nrm, uv, idx, 24, 36, 50.0f);
+    bool all_inside = true;
+    for (int i = 0; i < got; i++)
+    {
+        if (pos[i*3] < -0.01f || pos[i*3] > 50.01f ||
+            pos[i*3+1] < -0.01f || pos[i*3+1] > 50.01f ||
+            pos[i*3+2] < -0.01f || pos[i*3+2] > 50.01f) all_inside = false;
+    }
+    CHECK(all_inside);
+
+    int bad_idx = 0;
+    for (int i = 0; i < 36; i++) if (idx[i] >= got) bad_idx++;
+    CHECK(bad_idx == 0);
+
+    int bad_norm = 0;
+    for (int i = 0; i < got; i++)
+    {
+        float len = sqrtf(nrm[i*3]*nrm[i*3] + nrm[i*3+1]*nrm[i*3+1] + nrm[i*3+2]*nrm[i*3+2]);
+        if (fabsf(len - 1.0f) > 0.01f) bad_norm++;
+    }
+    CHECK(bad_norm == 0);
+
+    tqmap_free(&map);
+    free(buf);
+
+    // 2. Битая карта не должна ронять движок
+    CHECK(!tqmap_parse(&map, (char *)"( мусор", err, sizeof(err)));
+    CHECK(!tqmap_parse(&map, (char *)"", err, sizeof(err)));
+    tqmap_free(&map);
+
+    // 3. Настоящая карта проекта должна читаться и давать геометрию
+    const char *path = "assets/levels/level1.map";
+    if (FileExists(path))
+    {
+        TQMap real;
+        if (tqmap_load(&real, path, err, sizeof(err)))
+        {
+            fprintf(stderr, "  %s: брашей %d, объектов %d\n",
+                    path, real.brush_count, real.entity_count);
+            CHECK(real.brush_count > 10);
+            CHECK(real.entity_count > 5);
+
+            TRenderState rs = { 0 };
+            TTextureBank bank = { 0 };
+            TWorld world;
+            Vector3 start;
+            float yaw;
+
+            CHECK(tworld_build_from_map(&world, &real, &bank, &rs, "assets", false,
+                                        &start, &yaw));
+            CHECK(world.mesh_count > 0);
+            CHECK(world.torch_count > 0);
+
+            // Старт игрока должен быть в свободном месте, иначе он застрянет
+            CHECK(tworld_point_free(&world, start, 0.28f));
+
+            // Стена должна быть твёрдой: точка у самой стены первого зала
+            Vector3 in_wall = { 0.05f, 1.0f, 5.0f };
+            CHECK(!tworld_point_free(&world, in_wall, 0.28f));
+
+            // Центр зала — свободен
+            Vector3 in_room = { 6.0f, 1.0f, 5.0f };
+            CHECK(tworld_point_free(&world, in_room, 0.28f));
+
+            tworld_shutdown(&world);
+            tqmap_free(&real);
+        }
+        else
+        {
+            fprintf(stderr, "  ВНИМАНИЕ: %s не разобралась: %s\n", path, err);
+            CHECK(false);
+        }
+    }
+}
 static void test_engine_boot(void)
 {
     fprintf(stderr, "\n[движок: запуск и кадры]\n");
@@ -580,6 +722,7 @@ int main(void)
     test_save();
     test_props();
     test_world_geometry();
+    test_qmap();
     test_engine_boot();
 
     fprintf(stderr, "\n=== итог: %d успешно, %d провалов ===\n", g_pass, g_fail);

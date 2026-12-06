@@ -7,6 +7,11 @@
 #include "t_common.h"
 #include "t_level.h"
 
+// Функция проверки "свободна ли точка". Нужна, чтобы игрок одинаково
+// работал и на старой сетке клеток, и на карте из TrenchBroom (.map),
+// где сетки нет вообще.
+typedef bool (*TCollideFn)(const void *ctx, Vector3 pos, float radius);
+
 typedef struct TPlayer {
     Vector3 position;      // позиция "ног" (y = 0 на полу)
     float   yaw;           // поворот влево-вправо, радианы (0 = -Z)
@@ -36,6 +41,11 @@ void tplayer_look(TPlayer *p, float dx, float dy, float sensitivity, bool invert
 // Шаг движения. move (x,z) — намерение в локальных осях (-1..1).
 // dt в секундах. Уровень нужен для столкновений.
 void tplayer_update(TPlayer *p, TLevel *lvl, Vector2 move, bool run, float dt);
+
+// То же движение, но проверку столкновений даёт вызывающий код.
+// ctx — то, что передаётся в collide первым аргументом.
+void tplayer_update_with(TPlayer *p, TCollideFn collide, const void *ctx,
+                         Vector2 move, bool run, float dt);
 
 // Телепорт (используется при застревании/старте)
 void tplayer_teleport(TPlayer *p, Vector3 pos, float yaw);

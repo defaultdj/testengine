@@ -526,6 +526,45 @@ void tworld_draw_torches(const TWorld *world, Camera3D cam, const TTextureBank *
     EndBlendMode();
 }
 
+bool tworld_point_free(const TWorld *world, Vector3 pos, float radius)
+{
+    if (!world || !world->solids) return true;   // сетка/пусто — не мешаем
+
+    // Игрок занимает по высоте от pos.y (ноги) до pos.y+рост.
+    // Блоки, которые целиком выше или ниже этого промежутка, не мешают:
+    // иначе пол и потолок "запирали" бы игрока на месте.
+    const float top = pos.y + T_PLAYER_HEIGHT;
+
+    for (int s = 0; s < world->solid_count; s++)
+    {
+        const TSolid *solid = &world->solids[s];
+
+        // Быстрый отсев по габаритам блока
+        if (solid->box.max.y < pos.y + 0.02f || solid->box.min.y > top) continue;
+        if (pos.x < solid->box.min.x - radius || pos.x > solid->box.max.x + radius) continue;
+        if (pos.z < solid->box.min.z - radius || pos.z > solid->box.max.z + radius) continue;
+
+        // Проверяем только "вертикальные" стенки блока (нормаль почти
+        // горизонтальна). Верх и низ блока — это пол/потолок, они не мешают.
+        bool inside = true;
+        for (int i = 0; i < solid->plane_count; i++)
+        {
+            if (fabsf(solid->normal[i].y) > 0.7f) continue;   // пол/потолок, пропускаем
+
+            // Плоскость "отодвигаем" на радиус: получается круглый игрок
+            if (Vector3DotProduct(solid->normal[i], pos) - solid->dist[i] > radius)
+            {
+                inside = false;
+                break;
+            }
+        }
+
+        if (inside) return false;
+    }
+
+    return true;
+}
+
 void tworld_shutdown(TWorld *world)
 {
     for (int i = 0; i < world->mesh_count; i++)
@@ -533,5 +572,367 @@ void tworld_shutdown(TWorld *world)
         tmesh_unload(&world->meshes[i]);
         trend_release_material(&world->materials[i]);
     }
+
+    free(world->solids);
     memset(world, 0, sizeof(*world));
+}
+
+// =============================================================================
+//  Мир из карты TrenchBroom (.map)
+// =============================================================================
+//  Идея: у карты из редактора нет "клеток" — есть произвольные браши
+//  (выпуклые блоки), повёрнутые как угодно. Поэтому геометрию собираем
+//  по-другому:
+//
+//   1) раскладываем браши по группам "один материал = один меш";
+//      так на одну текстуру приходится один вызов отрисовки, а заменить
+//      текстуру можно, не пересобирая уровень;
+//   2) каждую группу превращаем в один общий меш (все треугольники вместе);
+//   3) отдельно читаем объекты: light_torch -> факел, info_player_start ->
+//      точка старта.
+// =============================================================================
+
+Vector3 tworld_point_from_map(Vector3 p)
+{
+    return (Vector3){ p.x*TQMAP_SCALE, p.y*TQMAP_SCALE, p.z*TQMAP_SCALE };
+}
+
+// Сколько треугольников даст вся карта (для оценки размера буферов)
+static int map_total_triangles(const TQMap *map)
+{
+    int total = 0;
+    for (int i = 0; i < map->brush_count; i++)
+        total += tqmap_brush_triangle_count(&map->brushes[i]);
+    return total;
+}
+
+bool tworld_build_from_map(TWorld *world, const TQMap *map,
+                           const TTextureBank *bank, TRenderState *rs,
+                           const char *asset_dir, bool hi_def,
+                           Vector3 *start_pos, float *start_yaw)
+{
+    if (!world || !map) return false;
+    memset(world, 0, sizeof(*world));
+
+    if (start_pos) *start_pos = (Vector3){ 0.0f, 0.0f, 0.0f };
+    if (start_yaw) *start_yaw = 0.0f;
+
+    if (map->brush_count == 0)
+    {
+        TLOG_ERROR("карта .map пустая — нечего строить");
+        return false;
+    }
+
+    // ---- 1. Список материалов ------------------------------------------------
+    // Собираем уникальные имена материалов из всех граней, чтобы знать,
+    // сколько отдельных мешей будет.
+    enum { MAX_MATS = 64 };
+    char mat_names[MAX_MATS][TQMAP_NAME];
+    int  mat_count = 0;
+
+    for (int b = 0; b < map->brush_count; b++)
+    {
+        const TQBrush *br = &map->brushes[b];
+        for (int f = 0; f < br->face_count; f++)
+        {
+            const char *m = br->faces[f].material;
+            if (!m[0]) continue;
+
+            bool found = false;
+            for (int i = 0; i < mat_count; i++)
+                if (!strcmp(mat_names[i], m)) { found = true; break; }
+
+            if (!found && mat_count < MAX_MATS)
+                snprintf(mat_names[mat_count++], TQMAP_NAME, "%s", m);
+        }
+    }
+
+    if (mat_count == 0)
+    {
+        TLOG_WARN("в карте нет материалов — использую 'stone_wall'");
+        snprintf(mat_names[0], TQMAP_NAME, "stone_wall");
+        mat_count = 1;
+    }
+
+    // ---- 2. Оценка размера буферов -----------------------------------------
+    int total_tris = map_total_triangles(map);
+    if (total_tris <= 0)
+    {
+        TLOG_ERROR("карта .map: не удалось построить ни одного треугольника "
+                   "(браши вырождены — проверь, что в редакторе они замкнутые)");
+        return false;
+    }
+
+    // На треугольник в худшем случае приходится столько вершин, но
+    // реально после разбиения граней на веера — около 6 вершин на 4 треугольника.
+    // Берём с запасом: 3 вершины на треугольник.
+    size_t max_verts = (size_t)total_tris*3 + 64;
+    size_t max_idx   = (size_t)total_tris*3 + 64;
+
+    float *pos_buf = (float *)malloc(max_verts*3*sizeof(float));
+    float *nrm_buf = (float *)malloc(max_verts*3*sizeof(float));
+    float *uv_buf  = (float *)malloc(max_verts*2*sizeof(float));
+    unsigned short *idx_buf = (unsigned short *)malloc(max_idx*sizeof(unsigned short));
+
+    if (!pos_buf || !nrm_buf || !uv_buf || !idx_buf)
+    {
+        free(pos_buf); free(nrm_buf); free(uv_buf); free(idx_buf);
+        TLOG_ERROR("не хватило памяти на геометрию карты");
+        return false;
+    }
+
+    // ---- 3. Один меш на материал -------------------------------------------
+    //  Для каждого материала собираем ВСЕ грани с этим материалом со всей
+    //  карты в один общий меш. Собираем не сразу в общий буфер, а через
+    //  маленький временный: так индексы всегда считаются от нуля, и не надо
+    //  ничего сдвигать вручную (на этом легко ошибиться).
+    //  UV считаем сразу в мировых метрах: tqmap_brush_build делит на
+    //  "сколько единиц карты в одном повторе текстуры", а одна единица
+    //  TrenchBroom = TQMAP_SCALE метров, значит повтор = 1/TQMAP_SCALE единиц.
+    const float tex_tile_in_map_units = 1.0f/TQMAP_SCALE;
+
+    float *tmp_pos = (float *)malloc(max_verts*3*sizeof(float));
+    float *tmp_nrm = (float *)malloc(max_verts*3*sizeof(float));
+    float *tmp_uv  = (float *)malloc(max_verts*2*sizeof(float));
+    unsigned short *tmp_idx = (unsigned short *)malloc(max_idx*sizeof(unsigned short));
+
+    if (!tmp_pos || !tmp_nrm || !tmp_uv || !tmp_idx)
+    {
+        free(tmp_pos); free(tmp_nrm); free(tmp_uv); free(tmp_idx);
+        free(pos_buf); free(nrm_buf); free(uv_buf); free(idx_buf);
+        TLOG_ERROR("не хватило памяти на геометрию карты");
+        return false;
+    }
+
+    for (int m = 0; m < mat_count; m++)
+    {
+        int vcount = 0;
+        int icount = 0;
+
+        for (int b = 0; b < map->brush_count; b++)
+        {
+            const TQBrush *br = &map->brushes[b];
+
+            // У браша материалы могут быть на разных гранях.
+            // Берём только грани нужного материала.
+            TQBrush sub;
+            memset(&sub, 0, sizeof(sub));
+
+            for (int f = 0; f < br->face_count; f++)
+                if (!strcmp(br->faces[f].material, mat_names[m]))
+                    sub.faces[sub.face_count++] = br->faces[f];
+
+            // Меньше четырёх плоскостей не образуют замкнутый объём
+            if (sub.face_count < 4) continue;
+
+            int got = tqmap_brush_build(&sub, tmp_pos, tmp_nrm, tmp_uv, tmp_idx,
+                                        TQMAP_MAX_POINTS*8, TQMAP_MAX_POINTS*24,
+                                        tex_tile_in_map_units);
+
+            if (got <= 0) continue;
+
+            int sub_tris = tqmap_brush_triangle_count(&sub);
+            if (sub_tris <= 0) continue;
+
+            // Переносим во временный буфер с учётом масштаба и добавляем индексы
+            for (int v = 0; v < got; v++)
+            {
+                pos_buf[(vcount + v)*3 + 0] = tmp_pos[v*3 + 0]*TQMAP_SCALE;
+                pos_buf[(vcount + v)*3 + 1] = tmp_pos[v*3 + 1]*TQMAP_SCALE;
+                pos_buf[(vcount + v)*3 + 2] = tmp_pos[v*3 + 2]*TQMAP_SCALE;
+
+                nrm_buf[(vcount + v)*3 + 0] = tmp_nrm[v*3 + 0];
+                nrm_buf[(vcount + v)*3 + 1] = tmp_nrm[v*3 + 1];
+                nrm_buf[(vcount + v)*3 + 2] = tmp_nrm[v*3 + 2];
+
+                uv_buf[(vcount + v)*2 + 0] = tmp_uv[v*2 + 0];
+                uv_buf[(vcount + v)*2 + 1] = tmp_uv[v*2 + 1];
+            }
+
+            for (int t = 0; t < sub_tris*3; t++)
+                idx_buf[icount + t] = (unsigned short)(tmp_idx[t] + vcount);
+
+            vcount += got;
+            icount += sub_tris*3;
+        }
+
+        if (vcount == 0 || icount == 0) continue;
+
+        TMesh mesh = tmesh_upload(pos_buf, uv_buf, nrm_buf, vcount, idx_buf, icount);
+        if (mesh.vao == 0) continue;
+
+        Texture2D tex = ttex_get_by_name((TTextureBank *)bank, mat_names[m], asset_dir, hi_def);
+        Material mat = trend_make_material(rs, tex);
+
+        if (world->mesh_count < TWORLD_MAX_MESHES)
+        {
+            world->meshes[world->mesh_count] = mesh;
+            world->materials[world->mesh_count] = mat;
+            world->mesh_count++;
+        }
+        else
+        {
+            tmesh_unload(&mesh);
+            trend_release_material(&mat);
+        }
+    }
+
+    free(tmp_pos); free(tmp_nrm); free(tmp_uv); free(tmp_idx);
+    free(pos_buf); free(nrm_buf); free(uv_buf); free(idx_buf);
+
+    // ---- 3.5. Твёрдые тела для столкновений --------------------------------
+    //  Каждый браш — выпуклый объём. Запоминаем его плоскости и габариты:
+    //  этого достаточно, чтобы игрок не проходил сквозь стены.
+    //  Пол/потолок тоже попадают сюда, но они не мешают: игрок ходит
+    //  в плоскости XZ на постоянной высоте.
+    free(world->solids);
+    world->solids = NULL;
+    world->solid_count = 0;
+    world->solid_cap = 0;
+
+    for (int b = 0; b < map->brush_count; b++)
+    {
+        const TQBrush *br = &map->brushes[b];
+
+        TSolid solid;
+        memset(&solid, 0, sizeof(solid));
+        solid.box.min = (Vector3){ 1e9f, 1e9f, 1e9f };
+        solid.box.max = (Vector3){ -1e9f, -1e9f, -1e9f };
+
+        // Плоскости: нормаль наружу, смещение — в мировых единицах движка
+        for (int f = 0; f < br->face_count && solid.plane_count < TWorld_MAX_SOLID_PLANES; f++)
+        {
+            const TQFace *face = &br->faces[f];
+
+            Vector3 v1 = Vector3Subtract(face->p[2], face->p[0]);
+            Vector3 v2 = Vector3Subtract(face->p[1], face->p[0]);
+            Vector3 n = Vector3CrossProduct(v1, v2);
+            float len = Vector3Length(n);
+            if (len < 1e-5f) continue;
+
+            n = Vector3Scale(n, 1.0f/len);
+
+            solid.normal[solid.plane_count] = n;
+            solid.dist[solid.plane_count] = Vector3DotProduct(n, tworld_point_from_map(face->p[0]));
+            solid.plane_count++;
+        }
+
+        if (solid.plane_count < 4) continue;
+
+        Vector3 pts[TQMAP_MAX_POINTS];
+        int n = tqmap_brush_points(br, pts);
+        for (int i = 0; i < n; i++)
+        {
+            Vector3 p = tworld_point_from_map(pts[i]);
+            if (p.x < solid.box.min.x) solid.box.min.x = p.x;
+            if (p.y < solid.box.min.y) solid.box.min.y = p.y;
+            if (p.z < solid.box.min.z) solid.box.min.z = p.z;
+            if (p.x > solid.box.max.x) solid.box.max.x = p.x;
+            if (p.y > solid.box.max.y) solid.box.max.y = p.y;
+            if (p.z > solid.box.max.z) solid.box.max.z = p.z;
+        }
+
+        if (world->solid_count >= world->solid_cap)
+        {
+            int cap = world->solid_cap ? world->solid_cap*2 : 128;
+            TSolid *grown = (TSolid *)realloc(world->solids, (size_t)cap*sizeof(TSolid));
+            if (!grown) break;
+            world->solids = grown;
+            world->solid_cap = cap;
+        }
+
+        world->solids[world->solid_count++] = solid;
+    }
+
+    TLOG_INFO("столкновения: %d твёрдых блоков", world->solid_count);
+
+    // ---- 4. Объекты из карты ------------------------------------------------
+    world->torch_count = 0;
+    bool have_start = false;
+
+    for (int i = 0; i < map->entity_count; i++)
+    {
+        const TQEntity *e = &map->entities[i];
+
+        const char *cls = NULL;
+        for (int k = 0; k < e->prop_count; k++)
+            if (!strcmp(e->props[k].key, "classname")) cls = e->props[k].value;
+
+        if (!cls) continue;
+
+        if (!strcmp(cls, "light_torch") || !strcmp(cls, "light") || !strcmp(cls, "torch"))
+        {
+            if (world->torch_count >= TLEVEL_MAX_W*TLEVEL_MAX_H) continue;
+
+            Vector3 pos = tworld_point_from_map(e->origin);
+
+            // Если это "light" без высоты — поднимем на уровень глаз факела
+            if (!strcmp(cls, "light") && e->origin.y < 1.0f) pos.y = 2.05f;
+
+            TTorch *t = &world->torches[world->torch_count++];
+            t->position = pos;
+            t->phase = (float)i*3.71f;
+            t->flicker = 1.0f;
+            t->light.enabled = true;
+            t->light.position = (Vector3){ pos.x, pos.y + 0.15f, pos.z };
+            t->light.color = (Vector3){ 1.0f, 0.62f, 0.28f };
+            t->light.radius = 6.5f;
+        }
+        else if (!strcmp(cls, "info_player_start"))
+        {
+            if (start_pos) *start_pos = tworld_point_from_map(e->origin);
+            if (start_yaw && e->has_origin)
+            {
+                for (int k = 0; k < e->prop_count; k++)
+                    if (!strcmp(e->props[k].key, "angle"))
+                        *start_yaw = (float)atof(e->props[k].value)*DEG2RAD;
+            }
+            have_start = true;
+        }
+    }
+
+    if (start_pos && !have_start)
+    {
+        // Старта нет — ставим игрока в центр карты, чуть выше пола
+        Vector3 c = { 0 };
+        for (int b = 0; b < map->brush_count; b++)
+        {
+            Vector3 pts[TQMAP_MAX_POINTS];
+            int n = tqmap_brush_points(&map->brushes[b], pts);
+            for (int i = 0; i < n; i++) c = Vector3Add(c, tworld_point_from_map(pts[i]));
+            c = Vector3Scale(c, 0.5f);   // усредняем понемногу
+        }
+        c = Vector3Scale(c, 0.5f);
+        *start_pos = (Vector3){ c.x, 0.1f, c.z };
+        TLOG_WARN("в карте нет info_player_start — старт в (%.1f %.1f %.1f)",
+                  c.x, c.y, c.z);
+    }
+
+    // ---- 5. Габариты мира (для отладки/статистики) ---------------------------
+    world->bounds.min = (Vector3){  1e9f,  1e9f,  1e9f };
+    world->bounds.max = (Vector3){ -1e9f, -1e9f, -1e9f };
+
+    for (int b = 0; b < map->brush_count; b++)
+    {
+        Vector3 pts[TQMAP_MAX_POINTS];
+        int n = tqmap_brush_points(&map->brushes[b], pts);
+        for (int i = 0; i < n; i++)
+        {
+            Vector3 p = tworld_point_from_map(pts[i]);
+            if (p.x < world->bounds.min.x) world->bounds.min.x = p.x;
+            if (p.y < world->bounds.min.y) world->bounds.min.y = p.y;
+            if (p.z < world->bounds.min.z) world->bounds.min.z = p.z;
+            if (p.x > world->bounds.max.x) world->bounds.max.x = p.x;
+            if (p.y > world->bounds.max.y) world->bounds.max.y = p.y;
+            if (p.z > world->bounds.max.z) world->bounds.max.z = p.z;
+        }
+    }
+
+    TLOG_INFO("мир из .map: %d мешей, %d факелов, размер %.1f x %.1f x %.1f м",
+              world->mesh_count, world->torch_count,
+              world->bounds.max.x - world->bounds.min.x,
+              world->bounds.max.y - world->bounds.min.y,
+              world->bounds.max.z - world->bounds.min.z);
+
+    return world->mesh_count > 0;
 }

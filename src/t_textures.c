@@ -287,11 +287,87 @@ void ttex_init(TTextureBank *bank, const char *asset_dir, bool hi_def)
     TLOG_INFO("текстуры готовы: %d из файлов, %d процедурных", from_files, TEX_INDEX_COUNT - from_files);
 }
 
+
+// --- Материалы из карты (TrenchBroom) ---------------------------------------
+// В .map текстура записывается просто именем: "stone_wall", "brick_red".
+// Здесь мы превращаем имя в настоящую текстуру:
+//   1) assets/textures/<имя>[_hd].png — если такой файл есть;
+//   2) иначе подбираем встроенную по смыслу слова (floor/пол, wall/стена,
+//      carpet/ковёр, wood/дерево, metal/металл);
+//   3) иначе — стена по умолчанию.
+// Так карта из редактора выглядит осмысленно сразу, ещё до того,
+// как нарисованы свои текстуры.
+
+static int guess_builtin(const char *name)
+{
+    // Приводим к нижнему регистру для сравнения
+    char low[64];
+    int n = 0;
+    for (const char *p = name; *p && n < (int)sizeof(low) - 1; p++)
+        low[n++] = (char)((*p >= 'A' && *p <= 'Z') ? (*p - 'A' + 'a') : *p);
+    low[n] = '\0';
+
+    if (strstr(low, "carpet") || strstr(low, "rug") || strstr(low, "ков"))   return TEX_INDEX_CARPET;
+    if (strstr(low, "wood")   || strstr(low, "plank") || strstr(low, "дерев")) return TEX_INDEX_WOOD;
+    if (strstr(low, "metal")  || strstr(low, "iron")  || strstr(low, "steel")) return TEX_INDEX_METAL;
+    if (strstr(low, "floor")  || strstr(low, "ground")|| strstr(low, "пол"))  return TEX_INDEX_STONE_FLOOR;
+    if (strstr(low, "fire")   || strstr(low, "flame") || strstr(low, "torch_fire")) return TEX_INDEX_TORCH_FIRE;
+    if (strstr(low, "wall")   || strstr(low, "brick") || strstr(low, "stone") || strstr(low, "стен"))
+        return TEX_INDEX_STONE_WALL;
+
+    return TEX_INDEX_STONE_WALL;
+}
+
+Texture2D ttex_get_by_name(TTextureBank *bank, const char *material,
+                           const char *asset_dir, bool hi_def)
+{
+    if (!bank) return (Texture2D){ 0 };
+    if (!material || !material[0]) return bank->tex[TEX_INDEX_STONE_WALL];
+
+    // Уже загружали этот материал?
+    for (int i = 0; i < bank->extra_count; i++)
+        if (!strcmp(bank->extra_name[i], material)) return bank->extra[i];
+
+    // Совпадает с одной из встроенных текстур по имени? (stone_wall и т.п.)
+    for (int i = 0; i < TEX_INDEX_COUNT; i++)
+        if (!strcmp(bank->name[i], material)) return bank->tex[i];
+
+    // Пробуем файл
+    Texture2D loaded = { 0 };
+    if (try_load_file(&loaded, asset_dir, material, hi_def))
+    {
+        GenTextureMipmaps(&loaded);
+        SetTextureFilter(loaded, TEXTURE_FILTER_TRILINEAR);
+        SetTextureWrap(loaded, TEXTURE_WRAP_REPEAT);
+
+        if (bank->extra_count < TTEX_MAX_EXTRA)
+        {
+            int slot = bank->extra_count++;
+            bank->extra[slot] = loaded;
+            snprintf(bank->extra_name[slot], sizeof(bank->extra_name[slot]), "%s", material);
+        }
+
+        TLOG_INFO("материал '%s' взят из файла", material);
+        return loaded;
+    }
+
+    // Файла нет — подставляем похожую встроенную и запоминаем решение,
+    // чтобы не искать её каждый кадр и не засорять лог.
+    int guess = guess_builtin(material);
+    TLOG_DEBUG("материал '%s': файла нет, подставил '%s'", material, bank->name[guess]);
+    return bank->tex[guess];
+}
+
 void ttex_shutdown(TTextureBank *bank)
 {
     for (int i = 0; i < TEX_INDEX_COUNT; i++)
     {
         if (bank->tex[i].id > 0) UnloadTexture(bank->tex[i]);
+    }
+
+    for (int i = 0; i < bank->extra_count; i++)
+    {
+        if (bank->extra[i].id > 0) UnloadTexture(bank->extra[i]);
     }
     memset(bank, 0, sizeof(*bank));
 }

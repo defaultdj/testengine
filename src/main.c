@@ -4,7 +4,7 @@
 //  Порядок работы:
 //    1. найти папку с данными (config.ini, assets/)
 //    2. прочитать конфиг, открыть окно, загрузить шейдер/текстуры
-//    3. собрать уровень из assets/levels/level1.map
+//    3. собрать уровень: assets/levels/level1.map (TrenchBroom) или .txt
 //    4. крутить цикл: ввод -> обновление -> отрисовка -> HUD
 // =============================================================================
 #include "t_common.h"
@@ -20,6 +20,7 @@
 #include "t_hud.h"
 #include "t_save.h"
 #include "t_props.h"
+#include "t_qmap.h"
 
 #include <unistd.h>
 
@@ -45,6 +46,10 @@ typedef struct TEngine {
     char        root_dir[1024];     // где лежат config.ini и assets/
     char        level_path[1200];
     char        save_path[1200];
+
+    // true — уровень построен из карты TrenchBroom (.map).
+    // Тогда столкновения считаются по брашам, а не по сетке клеток.
+    bool        from_qmap;
 } TEngine;
 
 // Ищем папку с данными: рядом с бинарником (в build/), и на уровень выше
@@ -59,9 +64,11 @@ static void find_root(TEngine *e)
 
     for (int i = 0; i < T_ARRAY_COUNT(candidates); i++)
     {
+        // Признак корня — папка с уровнями: там лежит либо карта из
+        // TrenchBroom (.map), либо старая карта из символов (.txt).
         char probe[512];
-        snprintf(probe, sizeof(probe), "%s/assets/levels/level1.map", candidates[i]);
-        if (FileExists(probe))
+        snprintf(probe, sizeof(probe), "%s/assets/levels", candidates[i]);
+        if (DirectoryExists(probe))
         {
             snprintf(e->root_dir, sizeof(e->root_dir), "%s", candidates[i]);
             return;
@@ -117,6 +124,12 @@ static void make_fallback_level(TLevel *lvl)
     tlevel_parse(lvl, text, 8, 8, err, sizeof(err));
 }
 
+// Обёртка для карт из TrenchBroom: столкновения по брашам, а не по сетке
+static bool collide_world(const void *ctx, Vector3 pos, float radius)
+{
+    return tworld_point_free((const TWorld *)ctx, pos, radius);
+}
+
 // --- Инициализация -----------------------------------------------------------
 
 static bool engine_init(TEngine *e)
@@ -152,33 +165,87 @@ static bool engine_init(TEngine *e)
     snprintf(assets_dir, sizeof(assets_dir), "%s/assets", e->root_dir);
     ttex_init(&e->textures, assets_dir, e->cfg.textures_hidef);
 
-    // Уровень
-    snprintf(e->level_path, sizeof(e->level_path), "%s/levels/level1.map", assets_dir);
+    // ---- Уровень --------------------------------------------------------
+    //  Два формата:
+    //    assets/levels/level1.map  — карта TrenchBroom (Quake .map), основной
+    //    assets/levels/level1.txt  — старая карта из символов (запасной)
+    //  Порядок именно такой: если рядом лежит карта из редактора,
+    //  используется она.
+    char qmap_path[1200];
+    snprintf(qmap_path, sizeof(qmap_path), "%s/levels/level1.map", assets_dir);
 
-    char *map_text = read_text_file(e->level_path);
-    if (map_text)
+    Vector3 start_pos = { 0.0f, 0.1f, 0.0f };
+    float   start_yaw = 0.0f;
+    bool    world_built = false;
+
+    TQMap qmap;
+    memset(&qmap, 0, sizeof(qmap));
+
+    char qerr[256];
+    if (FileExists(qmap_path) && tqmap_load(&qmap, qmap_path, qerr, sizeof(qerr)))
     {
-        char err[256];
-        if (!tlevel_parse(&e->level, map_text, -1, -1, err, sizeof(err)))
+        snprintf(e->level_path, sizeof(e->level_path), "%s", qmap_path);
+
+        // tworld_build_from_map ждёт плотность текстуры в метрах на повтор
+        tworld_set_texture_scale(e->cfg.tex_tile_meters);
+
+        if (tworld_build_from_map(&e->world, &qmap, &e->textures, &e->render,
+                                  assets_dir, e->cfg.textures_hidef,
+                                  &start_pos, &start_yaw))
         {
-            TLOG_ERROR("ошибка в карте '%s': %s — беру встроенную комнату", e->level_path, err);
+            e->from_qmap = true;
+            world_built = true;
+            TLOG_INFO("уровень из TrenchBroom: %s", qmap_path);
+        }
+        else
+        {
+            TLOG_ERROR("карта '%s' не построилась — беру запасную", qmap_path);
+        }
+
+        // Саму карту больше не держим: геометрия уже на видеокарте
+        tqmap_free(&qmap);
+    }
+    else if (FileExists(qmap_path))
+    {
+        TLOG_ERROR("карта '%s' не разобралась: %s", qmap_path, qerr);
+    }
+
+    if (!world_built)
+    {
+        // --- Старый формат: карта из символов -----------------------------
+        snprintf(e->level_path, sizeof(e->level_path), "%s/levels/level1.txt", assets_dir);
+
+        char *map_text = read_text_file(e->level_path);
+        if (map_text)
+        {
+            char err[256];
+            if (!tlevel_parse(&e->level, map_text, -1, -1, err, sizeof(err)))
+            {
+                TLOG_ERROR("ошибка в карте '%s': %s — беру встроенную комнату", e->level_path, err);
+                make_fallback_level(&e->level);
+            }
+            free(map_text);
+        }
+        else
+        {
+            TLOG_WARN("карта '%s' не найдена, строю встроенную комнату", e->level_path);
             make_fallback_level(&e->level);
         }
-        free(map_text);
-    }
-    else
-    {
-        TLOG_WARN("карта '%s' не найдена, строю встроенную комнату", e->level_path);
-        make_fallback_level(&e->level);
+
+        tworld_set_texture_scale(e->cfg.tex_tile_meters);
+        if (!tworld_build(&e->world, &e->level, &e->textures, &e->render))
+        {
+            TLOG_ERROR("не удалось построить мир");
+            return false;
+        }
+
+        start_pos = e->level.start_position;
+        start_yaw = e->level.start_yaw;
     }
 
-    // Геометрия (плотность текстуры задаём до сборки мешей)
-    tworld_set_texture_scale(e->cfg.tex_tile_meters);
-    if (!tworld_build(&e->world, &e->level, &e->textures, &e->render))
-    {
-        TLOG_ERROR("не удалось построить мир");
-        return false;
-    }
+    // Старт игрока — из карты (info_player_start) или из старого формата
+    e->level.start_position = start_pos;
+    e->level.start_yaw = start_yaw;
 
     // Игрок
     tplayer_init(&e->player, e->level.start_position, e->level.start_yaw);
@@ -194,7 +261,11 @@ static bool engine_init(TEngine *e)
     if (tsave_read(e->save_path, &save) && !e->cfg.debug_camera_start)
     {
         // Стартуем с сохранения, но не в стене
-        if (tplayer_position_free(&e->level, save.position, e->player.radius))
+        bool free_at_save = e->from_qmap
+            ? tworld_point_free(&e->world, save.position, e->player.radius)
+            : tplayer_position_free(&e->level, save.position, e->player.radius);
+
+        if (free_at_save)
         {
             tplayer_teleport(&e->player, save.position, save.yaw);
             e->player.pitch = save.pitch;
@@ -341,7 +412,14 @@ static void engine_frame(TEngine *e)
         if (IsKeyDown(KEY_D)) move.x += 1.0f;
         if (IsKeyDown(KEY_A)) move.x -= 1.0f;
 
-        if (!e->freelook) tplayer_update(&e->player, &e->level, move, IsKeyDown(KEY_LEFT_SHIFT), dt);
+        if (!e->freelook)
+        {
+            if (e->from_qmap)
+                tplayer_update_with(&e->player, collide_world, &e->world, move,
+                                    IsKeyDown(KEY_LEFT_SHIFT), dt);
+            else
+                tplayer_update(&e->player, &e->level, move, IsKeyDown(KEY_LEFT_SHIFT), dt);
+        }
 
         tworld_update(&e->world, dt);
         tasset_update(&e->assets, dt);
@@ -412,7 +490,7 @@ int tengine_main(void)
 {
     // Логи кладём в корень репозитория (там же, где config.ini и assets/)
     char log_path[600];
-    if (FileExists("assets/levels/level1.map")) snprintf(log_path, sizeof(log_path), "logs/engine.log");
+    if (DirectoryExists("assets/levels")) snprintf(log_path, sizeof(log_path), "logs/engine.log");
     else snprintf(log_path, sizeof(log_path), "../logs/engine.log");
     tlog_open_file(log_path);
     tlog_set_level(TLOG_INFO);

@@ -17,8 +17,19 @@
 #include "t_render.h"
 #include "t_textures.h"
 #include "t_mesh.h"
+#include "t_qmap.h"
 
 #define TWORLD_MAX_MESHES 256
+
+// Во сколько раз уменьшать карту из TrenchBroom.
+// В Quake одна единица — это примерно дюйм/1.9 см, а у нас 1 единица = 1 метр.
+// Поэтому стена толщиной 16 в редакторе становится 0.3 м.
+#define TQMAP_SCALE  (1.0f/50.0f)
+
+// Пересчёт точки из координат TrenchBroom в мировые координаты движка.
+// Оси: X -> X, Z -> Z, Y -> Y. Никаких переворотов — так удобнее сверять
+// позиции с редактором (WASD-координаты совпадают с сеткой).
+Vector3 tworld_point_from_map(Vector3 p);
 
 typedef struct TTorch {
     Vector3 position;
@@ -27,10 +38,27 @@ typedef struct TTorch {
     TRLight light;
 } TTorch;
 
+// Твёрдый блок для столкновений: набор плоскостей (выпуклый объём).
+// Для карты из TrenchBroom сетки клеток нет, поэтому стены проверяются
+// "по-настоящему": точка внутри всех плоскостей блока = точка в стене.
+#define TWorld_MAX_SOLID_PLANES 32
+
+typedef struct TSolid {
+    Vector3 normal[TWorld_MAX_SOLID_PLANES];
+    float   dist[TWorld_MAX_SOLID_PLANES];
+    int     plane_count;
+    BoundingBox box;      // для быстрого отсева: далеко — даже не считаем
+} TSolid;
+
 typedef struct TWorld {
     TMesh    meshes[TWORLD_MAX_MESHES];
     Material materials[TWORLD_MAX_MESHES];
     int      mesh_count;
+
+    // Твёрдые тела (только для карт из .map). Лежат в куче: их бывает много.
+    TSolid  *solids;
+    int      solid_count;
+    int      solid_cap;
 
     TTorch   torches[TLEVEL_MAX_W*TLEVEL_MAX_H];
     int      torch_count;
@@ -44,6 +72,16 @@ void tworld_set_texture_scale(float meters);
 
 bool tworld_build(TWorld *world, const TLevel *lvl, const TTextureBank *bank, TRenderState *rs);
 
+// Собрать мир из карты TrenchBroom (.map).
+//   asset_dir — где искать textures/ (для материалов из .map)
+//   start_pos / start_yaw — сюда вернётся точка старта игрока
+// Каждый материал карты становится отдельным мешем, поэтому текстуры
+// остаются независимыми от геометрии: поменял PNG — поменялся вид стены.
+bool tworld_build_from_map(TWorld *world, const TQMap *map,
+                           const TTextureBank *bank, TRenderState *rs,
+                           const char *asset_dir, bool hi_def,
+                           Vector3 *start_pos, float *start_yaw);
+
 // Обновить мерцание факелов (dt в секундах)
 void tworld_update(TWorld *world, float dt);
 
@@ -55,6 +93,10 @@ void tworld_draw(const TWorld *world);
 
 // Нарисовать факелы (билборды) — после стен, чтобы не просвечивали
 void tworld_draw_torches(const TWorld *world, Camera3D cam, const TTextureBank *bank);
+
+// Свободна ли точка для игрока (круг радиуса radius в плоскости XZ).
+// Для карт из .map проверяет по брашам; если их нет — всё считается свободным.
+bool tworld_point_free(const TWorld *world, Vector3 pos, float radius);
 
 void tworld_shutdown(TWorld *world);
 

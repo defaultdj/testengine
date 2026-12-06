@@ -59,9 +59,16 @@ bool tplayer_position_free(const TLevel *lvl, Vector3 pos, float radius)
     return true;
 }
 
+// Обёртка: проверка по сетке клеток (старый формат карты)
+static bool collide_level(const void *ctx, Vector3 pos, float radius)
+{
+    return tplayer_position_free((const TLevel *)ctx, pos, radius);
+}
+
 // Пытаемся сдвинуться на delta; если нельзя — пробуем по осям отдельно
 // (скольжение вдоль стен). Это классический приём.
-static Vector3 try_move(const TLevel *lvl, Vector3 pos, Vector3 delta, float radius)
+static Vector3 try_move(TCollideFn collide, const void *ctx,
+                        Vector3 pos, Vector3 delta, float radius)
 {
     Vector3 candidate = pos;
 
@@ -69,27 +76,33 @@ static Vector3 try_move(const TLevel *lvl, Vector3 pos, Vector3 delta, float rad
     candidate.x = pos.x + delta.x;
     candidate.z = pos.z + delta.z;
     candidate.y = pos.y;
-    if (tplayer_position_free(lvl, candidate, radius)) return candidate;
+    if (collide(ctx, candidate, radius)) return candidate;
 
     // Только по X
     candidate = pos;
     candidate.x = pos.x + delta.x;
-    if (tplayer_position_free(lvl, candidate, radius))
+    if (collide(ctx, candidate, radius))
     {
-        // По Z не идём, но запомним, что скользим
+        // По Z не идём, но скользим вдоль стены
         return candidate;
     }
 
     // Только по Z
     candidate = pos;
     candidate.z = pos.z + delta.z;
-    if (tplayer_position_free(lvl, candidate, radius)) return candidate;
+    if (collide(ctx, candidate, radius)) return candidate;
 
     // Никуда не можем — стоим
     return pos;
 }
 
 void tplayer_update(TPlayer *p, TLevel *lvl, Vector2 move, bool run, float dt)
+{
+    tplayer_update_with(p, collide_level, lvl, move, run, dt);
+}
+
+void tplayer_update_with(TPlayer *p, TCollideFn collide, const void *ctx,
+                         Vector2 move, bool run, float dt)
 {
     // Ограничим dt, чтобы при лагах игрок не проскочил сквозь стену
     if (dt > 0.1f) dt = 0.1f;
@@ -122,7 +135,7 @@ void tplayer_update(TPlayer *p, TLevel *lvl, Vector2 move, bool run, float dt)
     p->velocity.z = tm_lerp(p->velocity.z, target_vz, tm_clamp01(accel*dt));
 
     Vector3 delta = { p->velocity.x*dt, 0.0f, p->velocity.z*dt };
-    p->position = try_move(lvl, p->position, delta, p->radius);
+    p->position = try_move(collide, ctx, p->position, delta, p->radius);
 
     // Покачивание головы: чем быстрее реально едем, тем сильнее качает
     float real_speed = sqrtf(p->velocity.x*p->velocity.x + p->velocity.z*p->velocity.z);

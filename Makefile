@@ -5,7 +5,8 @@
 #      make run          — собрать и запустить демо
 #      make              — только собрать (build/testengine)
 #      make clean        — удалить артефакты сборки
-#      make check        — автотесты без окна и GPU (145 проверок)
+#      make check        — автотесты без окна и GPU (165 проверок)
+#      make editor-setup — подключить уровень к TrenchBroom
 #      make check-asan   — то же с проверкой памяти
 #      make setup        — скачать исходники raylib, если системной нет
 #
@@ -131,6 +132,10 @@ check-asan: | dirs
 	    $(TEST_SRC) $(ENGINE_SRC) tests/stubs/raylib_stub.c \
 	    -o build/tests/run_tests_asan -lm
 	./build/tests/run_tests_asan
+
+# Подключить карты и текстуры к TrenchBroom (редактор уровней)
+editor-setup:
+	sh tools/install_trenchbroom_config.sh
 
 # Подтянуть исходники raylib (нужно, только если системной библиотеки нет)
 setup:
