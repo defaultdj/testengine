@@ -501,9 +501,9 @@ void tworld_draw_torches(const TWorld *world, Camera3D cam, const TTextureBank *
 {
     Texture2D fire = bank->tex[TEX_INDEX_TORCH_FIRE];
 
-    // Полупрозрачность + отключение отсечения задних граней, чтобы билборд
-    // был виден с любой стороны.
-    BeginBlendMode(BLEND_ALPHA);
+    // Аддитивное смешивание: огонёк СВЕТИТ, а не заслоняет фон.
+    // С обычной прозрачностью центр спрайта получался белым прямоугольником.
+    BeginBlendMode(BLEND_ADDITIVE);
 
     for (int i = 0; i < world->torch_count; i++)
     {
@@ -512,11 +512,12 @@ void tworld_draw_torches(const TWorld *world, Camera3D cam, const TTextureBank *
         float size = 0.75f + 0.18f*(t->flicker - 1.0f);
         Vector2 dims = { size, size*1.25f };
 
+        // При аддитивном смешивании альфа управляет яркостью свечения.
         Color tint = (Color){
-            255,
-            (unsigned char)tm_clampf(220.0f*t->flicker, 0.0f, 255.0f),
-            (unsigned char)tm_clampf(170.0f*t->flicker, 0.0f, 255.0f),
-            255
+            (unsigned char)tm_clampf(255.0f, 0.0f, 255.0f),
+            (unsigned char)tm_clampf(190.0f*t->flicker, 0.0f, 255.0f),
+            (unsigned char)tm_clampf(120.0f*t->flicker, 0.0f, 255.0f),
+            (unsigned char)tm_clampf(210.0f*t->flicker, 0.0f, 255.0f)
         };
 
         DrawBillboardRec(cam, fire, (Rectangle){ 0, 0, (float)fire.width, (float)fire.height },

@@ -108,6 +108,7 @@ typedef enum { CAMERA_PERSPECTIVE = 0, CAMERA_ORTHOGRAPHIC } CameraProjection;
 #define FLAG_WINDOW_RESIZABLE 0x4
 
 #define BLEND_ALPHA 0
+#define BLEND_ADDITIVE 1
 
 #define KEY_NULL 0
 #define KEY_ESCAPE 256

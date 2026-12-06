@@ -67,6 +67,10 @@ void tasset_update(TAssetSet *set, float dt);
 // Отрисовка всех пропов
 void tasset_draw(const TAssetSet *set);
 
+// Нейтральная текстура для моделей без своей: чтобы они не были белыми
+// прямоугольниками. Генерируется один раз.
+Texture2D tasset_placeholder_texture(void);
+
 void tasset_shutdown(TAssetSet *set);
 
 #endif // T_ASSET_H

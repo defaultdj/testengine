@@ -8,6 +8,7 @@
 #include "t_asset.h"
 #include "t_log.h"
 #include "t_render.h"
+#include "t_math.h"
 
 static void apply_texture(TProp *p, const Texture2D fallback)
 {
@@ -20,6 +21,37 @@ static void apply_texture(TProp *p, const Texture2D fallback)
         p->model.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture = tex;
         p->model.materials[i].maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
     }
+}
+
+// Нейтральная текстура-заглушка для моделей без своей текстуры.
+// Один раз генерируется и живёт до выхода: грузить нечего, весить нечего.
+Texture2D tasset_placeholder_texture(void)
+{
+    static Texture2D cached = { 0 };
+    if (cached.id > 0) return cached;
+
+    Image img = GenImageColor(32, 32, (Color){ 150, 148, 144, 255 });
+
+    // Немного зерна, чтобы поверхность не была идеально плоской
+    TMRng rng;
+    tm_rng_seed(&rng, 4242u);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++)
+        {
+            float k = 0.82f + tm_rng_float(&rng)*0.36f;
+            Color c = (Color){
+                (unsigned char)tm_clampf(140.0f*k, 0.0f, 255.0f),
+                (unsigned char)tm_clampf(138.0f*k, 0.0f, 255.0f),
+                (unsigned char)tm_clampf(133.0f*k, 0.0f, 255.0f),
+                255
+            };
+            ImageDrawPixel(&img, x, y, c);
+        }
+
+    cached = LoadTextureFromImage(img);
+    UnloadImage(img);
+    if (cached.id > 0) SetTextureWrap(cached, TEXTURE_WRAP_REPEAT);
+    return cached;
 }
 
 // Простая запасная модель: "статуя" — колонна + куб сверху.
@@ -157,9 +189,17 @@ void tasset_draw(const TAssetSet *set)
 
         for (int m = 0; m < p->model.meshCount; m++)
         {
-            DrawMesh(p->model.meshes[m],
-                     p->model.materials[p->model.meshMaterial[m]],
-                     mat);
+            Material material = p->model.materials[p->model.meshMaterial[m]];
+
+            // Без текстуры наш шейдер умножает на «нет текстуры» и модель
+            // становится белым прямоугольником. Подставляем нейтральную
+            // серую заглушку — тогда видно форму и освещение.
+            if (material.maps && material.maps[MATERIAL_MAP_DIFFUSE].texture.id == 0)
+            {
+                material.maps[MATERIAL_MAP_DIFFUSE].texture = tasset_placeholder_texture();
+            }
+
+            DrawMesh(p->model.meshes[m], material, mat);
         }
     }
 }
