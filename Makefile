@@ -18,18 +18,40 @@ CSTD    := -std=c11
 WARN    := -Wall -Wextra -Wno-unused-parameter
 OPT     ?= -O2
 CFLAGS  += $(CSTD) $(WARN) $(OPT) -Isrc -Ithird_party/raylib/include
-LDFLAGS +=
 
-# --- raylib: ищем системную (pacman -S raylib), иначе собираем вендорную ----
-#  На Arch проще всего:  sudo pacman -S raylib
-#  Если системной нет — Makefile соберёт вендорную копию из third_party/raylib.
-#  Для неё нужны dev-пакеты X11/GL (в Arch они приходят с libx11/glu/mesa).
-RAYLIB_PKG := $(shell pkg-config --exists raylib 2>/dev/null && echo yes)
+# libm нужна всегда: llround/floorf/sinf живут там, а pkg-config для raylib
+# на Arch отдаёт только "-lraylib" — без неё линковка падает.
+LDFLAGS += -lm
+
+# --- raylib: системная (pacman -S raylib) или вендорная из third_party ------
+#  По умолчанию берём системную, если pkg-config её видит: сборка быстрее и
+#  не нужно тащить X11/GL-заголовки. Иначе собираем raylib из third_party.
+#
+#  Принудительно выбрать вариант:
+#      make RAYLIB=system   — только системная (упадёт, если её нет)
+#      make RAYLIB=source   — только вендорная (не зависит от пакета raylib)
+RAYLIB ?= auto
+
 RAYLIB_LIB :=
-ifeq ($(RAYLIB_PKG),yes)
-    CFLAGS  += $(shell pkg-config --cflags raylib)
+
+ifeq ($(RAYLIB),source)
+    RAYLIB_USE_SYSTEM :=
+else ifeq ($(RAYLIB),system)
+    RAYLIB_USE_SYSTEM := yes
+    ifeq ($(shell pkg-config --exists raylib 2>/dev/null && echo yes),)
+        $(error RAYLIB=system, но pkg-config не видит raylib. Установи: sudo pacman -S raylib)
+    endif
+else
+    RAYLIB_USE_SYSTEM := $(shell pkg-config --exists raylib 2>/dev/null && echo yes)
+endif
+
+ifneq ($(RAYLIB_USE_SYSTEM),)
+    # Системная библиотека. ВАЖНО: её pkg-config отдаёт только "-lraylib",
+    # а libm (-lm) raylib не тянет — поэтому -lm добавляем сами (см. LDFLAGS).
+    CFLAGS     += $(shell pkg-config --cflags raylib)
     RAYLIB_LIB := $(shell pkg-config --libs raylib)
     RAYLIB_SRC :=
+    RAYLIB_NAME := системная (pkg-config)
 else
     RAYLIB_SRC := third_party/raylib/src/rcore.c \
                   third_party/raylib/src/rglfw.c \
@@ -37,8 +59,9 @@ else
                   third_party/raylib/src/rshapes.c \
                   third_party/raylib/src/rtext.c \
                   third_party/raylib/src/rtextures.c
-    CFLAGS  += -DPLATFORM_DESKTOP -Ithird_party/raylib/src/external/glfw/include
-    RAYLIB_LIB := -lGL -lm -lpthread -ldl -lrt -lX11 -lXrandr -lXinerama -lXcursor -lXi
+    CFLAGS     += -DPLATFORM_DESKTOP -Ithird_party/raylib/src/external/glfw/include
+    RAYLIB_LIB := -lGL -lpthread -ldl -lrt -lX11 -lXrandr -lXinerama -lXcursor -lXi
+    RAYLIB_NAME := вендорная (third_party/raylib)
 endif
 
 # --- Наши исходники ---------------------------------------------------------
@@ -53,7 +76,9 @@ TARGET := build/testengine
 all: $(TARGET)
 
 $(TARGET): $(OBJ) $(RAYLIB_OBJ) | dirs
-	$(CC) $(OBJ) $(RAYLIB_OBJ) -o $@ $(LDFLAGS) $(RAYLIB_LIB)
+	@echo "==> raylib: $(RAYLIB_NAME)"
+	$(CC) $(OBJ) $(RAYLIB_OBJ) -o $@ $(LDFLAGS) $(RAYLIB_LIB) -lm
+
 
 build/obj/%.o: src/%.c | dirs
 	$(CC) $(CFLAGS) -c $< -o $@

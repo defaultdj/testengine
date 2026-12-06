@@ -34,6 +34,13 @@ sudo pacman -S raylib
 вендорную копию из `third_party/raylib` (для этого нужны заголовки X11/GL,
 в Arch они приходят с `xorg-server-devel` и `libgl`).
 
+Выбрать raylib принудительно, если автовыбор засомневался:
+
+```bash
+make RAYLIB=system   # только из пакета (быстро)
+make RAYLIB=source   # только из third_party (полная независимость от пакета)
+```
+
 ## 2. Сборка и запуск
 
 ```bash
