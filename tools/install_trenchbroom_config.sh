@@ -108,15 +108,9 @@ cat > "$TARGET_DIR/$GAME_NAME/testengine.fgd" <<FGD
 ]
 FGD
 
-# Иконка (TrenchBroom её просто показывает в списке игр)
-.venv/bin/python - <<PY 2>/dev/null || true
-from PIL import Image, ImageDraw
-img = Image.new("RGBA", (64,64), (0,0,0,0))
-d = ImageDraw.Draw(img)
-d.rectangle([4,4,59,59], fill=(40,36,44,255), outline=(200,160,90,255), width=2)
-d.line([10,52,54,12], fill=(200,160,90,255), width=3)
-img.save("$TARGET_DIR/$GAME_NAME/Icon.png")
-PY
+# Иконка (TrenchBroom показывает её в списке игр).
+# Лежит готовой в tools/, чтобы ничего дополнительно не ставить.
+cp "$ROOT/tools/trenchbroom_icon.png" "$TARGET_DIR/$GAME_NAME/Icon.png" 2>/dev/null || true
 
 cat <<EOF
 
