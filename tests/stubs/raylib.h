@@ -123,6 +123,7 @@ typedef enum { CAMERA_PERSPECTIVE = 0, CAMERA_ORTHOGRAPHIC } CameraProjection;
 #define KEY_F5 294
 #define KEY_F11 300
 #define KEY_SPACE 32
+#define KEY_E 69
 #define KEY_W 87
 #define KEY_A 65
 #define KEY_S 83
@@ -188,6 +189,8 @@ Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing
 void DrawRectangle(int x, int y, int w, int h, Color color);
 void DrawRectangleLines(int x, int y, int w, int h, Color color);
 void DrawLine3D(Vector3 a, Vector3 b, Color c);
+void DrawCube(Vector3 position, float width, float height, float depth, Color color);
+void DrawCubeWires(Vector3 position, float width, float height, float depth, Color color);
 
 // rlgl: отсечение задних граней (используется в t_world.c)
 void rlDisableBackfaceCulling(void);

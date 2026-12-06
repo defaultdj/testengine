@@ -99,6 +99,37 @@ cat > "$TARGET_DIR/$GAME_NAME/testengine.fgd" <<FGD
     _color(string) : "Цвет" : "255 158 71" : "RGB через пробел"
 ]
 
+@PointClass size(-16 -16 0, 16 16 32) color(190 130 70)
+    = item_chest : "Сундук"
+[
+    item(string) : "Что внутри" : "монеты" : "Имя предмета"
+    count(integer) : "Сколько" : 5 : "Количество"
+]
+
+@PointClass size(-16 -16 0, 16 16 40) color(150 110 70)
+    = prop_cabinet : "Шкаф"
+[
+    item(string) : "Что внутри" : "бинт" : "Имя предмета"
+    count(integer) : "Сколько" : 2 : "Количество"
+]
+
+@PointClass size(-12 -12 0, 12 12 16) color(90 160 70)
+    = plant_herb : "Растение (сорвать)"
+[
+    item(string) : "Что даёт" : "трава" : "Имя предмета"
+    count(integer) : "Сколько" : 1 : "Количество"
+]
+
+@PointClass size(-8 -8 0, 8 8 8) color(220 210 180)
+    = item_note : "Записка"
+[
+]
+
+@PointClass size(-24 -6 0, 24 6 80) color(160 160 160)
+    = prop_door : "Дверь"
+[
+]
+
 @PointClass size(-16 -16 0, 16 16 32) color(200 160 255)
     = prop_static : "Модель (проп)"
 [

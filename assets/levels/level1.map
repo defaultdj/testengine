@@ -225,8 +225,67 @@
 }
 {
 "classname" "info_player_start"
-"origin" "300 5 100"
+"origin" "300 5 150"
 "angle" "180"
+}
+{
+"classname" "item_chest"
+"origin" "260 0 240"
+"item" "монеты"
+"count" "12"
+}
+{
+"classname" "prop_cabinet"
+"origin" "430 0 280"
+"item" "бинт"
+"count" "2"
+}
+{
+"classname" "item_note"
+"origin" "465 57.5 152.5"
+"item" "записка"
+}
+{
+"classname" "plant_herb"
+"origin" "160 0 310"
+"item" "трава"
+"count" "1"
+}
+{
+"classname" "plant_herb"
+"origin" "200 0 340"
+"item" "трава"
+"count" "1"
+}
+{
+"classname" "plant_herb"
+"origin" "240 0 310"
+"item" "трава"
+"count" "1"
+}
+{
+"classname" "plant_herb"
+"origin" "180 0 370"
+"item" "трава"
+"count" "1"
+}
+{
+"classname" "plant_herb"
+"origin" "220 0 370"
+"item" "трава"
+"count" "1"
+}
+{
+"classname" "item_chest"
+"origin" "300 0 630"
+"item" "ключ"
+"count" "1"
+}
+{
+"classname" "plant_herb"
+"origin" "450 0 800"
+"item" "трава"
+"count" "1"
 }
 {
 "classname" "light_torch"

@@ -100,6 +100,10 @@ void DrawBillboardRec(Camera3D camera, Texture2D texture, Rectangle source,
     (void)camera; (void)texture; (void)source; (void)position; (void)size; (void)tint;
 }
 void DrawGrid(int slices, float spacing) { (void)slices; (void)spacing; }
+void DrawCube(Vector3 position, float width, float height, float depth, Color color)
+{ bump("DrawCube"); (void)position; (void)width; (void)height; (void)depth; (void)color; }
+void DrawCubeWires(Vector3 position, float width, float height, float depth, Color color)
+{ (void)position; (void)width; (void)height; (void)depth; (void)color; }
 void DrawText(const char *text, int x, int y, int size, Color color)
 {
     bump("DrawText");

@@ -21,6 +21,7 @@
 #include "t_save.h"
 #include "t_props.h"
 #include "t_qmap.h"
+#include "t_interact.h"
 
 #include <unistd.h>
 
@@ -36,6 +37,7 @@ typedef struct TEngine {
     TWorld      world;
     TPlayer     player;
     TAssetSet   assets;
+    TInteract   interact;
     THud        hud;
 
     bool        paused;
@@ -273,6 +275,81 @@ static bool engine_init(TEngine *e)
         }
     }
 
+    // ---- Объекты взаимодействия -------------------------------------------
+    //  Источник — сама карта: объекты classname "item_chest", "plant_herb",
+    //  "prop_cabinet", "item_note". Так их можно расставить мышкой в
+    //  TrenchBroom и увидеть в игре без правки кода.
+    tinter_init(&e->interact);
+
+    if (e->from_qmap)
+    {
+        TQMap things;
+        char terr[256];
+        if (tqmap_load(&things, qmap_path, terr, sizeof(terr)))
+        {
+            int added = 0;
+
+            for (int i = 0; i < things.entity_count; i++)
+            {
+                const TQEntity *ent = &things.entities[i];
+
+                const char *cls = NULL;
+                const char *item = NULL;
+                const char *count_s = NULL;
+                for (int k = 0; k < ent->prop_count; k++)
+                {
+                    if (!strcmp(ent->props[k].key, "classname")) cls = ent->props[k].value;
+                    if (!strcmp(ent->props[k].key, "item"))      item = ent->props[k].value;
+                    if (!strcmp(ent->props[k].key, "count"))     count_s = ent->props[k].value;
+                }
+                if (!cls) continue;
+
+                TThingKind kind;
+                const char *default_item = NULL;
+
+                if (!strcmp(cls, "item_chest"))          { kind = THING_CHEST;   default_item = "монеты"; }
+                else if (!strcmp(cls, "prop_cabinet"))   { kind = THING_CABINET; default_item = "бинт"; }
+                else if (!strcmp(cls, "plant_herb"))     { kind = THING_PLANT;   default_item = "трава"; }
+                else if (!strcmp(cls, "prop_door"))      { kind = THING_DOOR; }
+                else if (!strcmp(cls, "item_note"))      { kind = THING_NOTE; }
+                else continue;
+
+                int count = count_s ? atoi(count_s) : (kind == THING_CHEST ? 5 : 1);
+
+                int idx = tinter_add(&e->interact, kind,
+                                     tworld_point_from_map(ent->origin),
+                                     item ? item : default_item, count);
+                if (idx >= 0 && kind == THING_NOTE)
+                    snprintf(e->interact.objects[idx].text,
+                             sizeof(e->interact.objects[idx].text),
+                             "Кто-то оставил здесь записку...");
+
+                if (idx >= 0) added++;
+            }
+
+            TLOG_INFO("объектов взаимодействия из карты: %d", added);
+            tqmap_free(&things);
+        }
+    }
+    else
+    {
+        // Старая карта из символов: ставим пару объектов рядом со стартом,
+        // чтобы механика была видна и там.
+        Vector3 sp = e->level.start_position;
+
+        int chest = tinter_add(&e->interact, THING_CHEST,
+                               (Vector3){ sp.x + 2.0f, 0.0f, sp.z }, "монеты", 5);
+        if (chest >= 0) snprintf(e->interact.objects[chest].name, 48, "сундук");
+
+        tinter_add(&e->interact, THING_PLANT,
+                   (Vector3){ sp.x - 2.0f, 0.0f, sp.z + 1.0f }, "трава", 1);
+
+        tinter_add(&e->interact, THING_CABINET,
+                   (Vector3){ sp.x, 0.0f, sp.z + 2.5f }, "бинт", 2);
+
+        TLOG_INFO("объектов взаимодействия (встроенный набор): %d", e->interact.object_count);
+    }
+
     // Пропы (оружие, статуи) — из assets/level1.props, чтобы не лезть в код.
     // Если файла нет или модели ещё не экспортированы, движок поставит заглушку.
     tasset_init(&e->assets, assets_dir);
@@ -330,6 +407,13 @@ static void handle_input(TEngine *e)
     }
     if (IsKeyPressed(KEY_F3)) { e->paused = false; DisableCursor(); }
     if (IsKeyPressed(KEY_F4)) e->hud.show_stats = !e->hud.show_stats;
+    if (IsKeyPressed(KEY_E) && !e->freelook && !e->paused)
+    {
+        char msg[192];
+        if (tinter_use(&e->interact, msg, sizeof(msg)) && msg[0])
+            thud_message(&e->hud, "%s", msg);
+    }
+
     if (IsKeyPressed(KEY_F5))
     {
         TSaveData d = { 0 };
@@ -431,6 +515,19 @@ static void engine_frame(TEngine *e)
         if (IsKeyDown(KEY_D)) move.x += 1.0f;
         if (IsKeyDown(KEY_A)) move.x -= 1.0f;
 
+        // Прицел: что под ним — решается каждый кадр (объекты могли
+        // «вырасти» заново). В свободной камере взаимодействие выключено.
+        Camera3D aim_cam = e->freelook ? e->freecam : tplayer_camera(&e->player, e->cfg.fov);
+        if (e->freelook)
+        {
+            e->interact.focused = -1;
+            e->interact.prompt[0] = '\0';
+        }
+        else
+        {
+            tinter_update(&e->interact, aim_cam, dt);
+        }
+
         if (!e->freelook)
         {
             if (e->from_qmap)
@@ -474,6 +571,7 @@ static void engine_frame(TEngine *e)
     BeginMode3D(cam);
 
     tworld_draw(&e->world);
+    tinter_draw(&e->interact, e->player.position);
     tasset_draw(&e->assets);
 
     if (e->freelook) DrawGrid(40, 1.0f);
@@ -483,6 +581,10 @@ static void engine_frame(TEngine *e)
     tworld_draw_torches(&e->world, cam, &e->textures);
 
     EndMode3D();
+
+    // Прицел и подсказка "[E] открыть сундук". Рисуем только от первого
+    // лица: в свободной камере взаимодействия нет.
+    if (!e->freelook) tinter_draw_hud(&e->interact);
 
     // --- HUD ------------------------------------------------------------------
     static char stats[1024];

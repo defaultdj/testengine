@@ -73,16 +73,24 @@ static bool load_fonts(THud *hud)
     return false;
 }
 
+// Шрифт для подсказок из других модулей (t_interact рисует «[E] …»).
+// Держим копию структуры Font — это просто id + атлас, копировать безопасно.
+static Font g_prompt_font;
+
+static void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color);
+
 void thud_init(THud *hud)
 {
     memset(hud, 0, sizeof(*hud));
     hud->show_stats = true;
     hud->show_help = false;
     hud->ready = load_fonts(hud);
+    g_prompt_font = hud->font_small;
 }
 
 void thud_shutdown(THud *hud)
 {
+    g_prompt_font = (Font){ 0 };
     Font def = GetFontDefault();
     if (hud->font_small.texture.id != def.texture.id) UnloadFont(hud->font_small);
     if (hud->font_big.texture.id != def.texture.id)   UnloadFont(hud->font_big);
@@ -205,7 +213,7 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
     // --- Подсказка по управлению ---------------------------------------------
     if (hud->show_help)
     {
-        const int lines = 8;
+        const int lines = 10;
         const int h = 24*lines + 28;
         const int w = 560;
         int x = (sw - w)/2;
@@ -214,13 +222,17 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
         DrawRectangle(x, y, w, h, HUD_BG);
         DrawRectangleLines(x, y, w, h, (Color){ 90, 84, 70, 160 });
 
-        const char *help[] = {
+        // ВАЖНО: ровно 10 строк — столько же, сколько в lines выше,
+        // иначе массив выходит за границы.
+        const char *help[10] = {
             "WASD  — идти",
             "Shift — бежать",
             "мышь  — осмотреться",
+            "E     — взять / сорвать / открыть",
             "F1    — эта справка",
             "F2    — свободная камера (полёт)",
             "F5    — сохранить позицию",
+            "F4    — статистика",
             "F11   — полный экран",
             "Esc   — выход",
         };
@@ -272,4 +284,62 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
                              (Vector2){ 12.0f, (float)y + 12.0f + i*26.0f }, 18.0f, HUD_TEXT);
         }
     }
+}
+
+// Подсказка действия: одна строка внизу по центру, с тёмной подложкой.
+// Нужна, чтобы игрок понимал, что можно сделать с объектом, не читая мануал.
+void thud_draw_bag_panel(const char **lines, int count)
+{
+    if (!lines || count <= 0) return;
+
+    Font font = (g_prompt_font.texture.id > 0) ? g_prompt_font : GetFontDefault();
+
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+
+    float w = 0.0f;
+    for (int i = 0; i < count; i++)
+    {
+        Vector2 m = MeasureTextEx(font, lines[i], 18.0f, 1.0f);
+        if (m.x > w) w = m.x;
+    }
+
+    float line_h = 22.0f;
+    float box_w = w + 28.0f;
+    float box_h = (float)count*line_h + 34.0f;
+    float x = (float)sw - box_w - 18.0f;
+    float y = 18.0f;
+
+    if (y + box_h > (float)sh*0.6f) return;   // не лезем на половину экрана
+
+    DrawRectangle((int)x, (int)y, (int)box_w, (int)box_h, (Color){ 14, 13, 16, 170 });
+    DrawRectangleLines((int)x, (int)y, (int)box_w, (int)box_h, (Color){ 110, 100, 76, 200 });
+
+    draw_text_shadow(font, "сумка", (Vector2){ x + 12.0f, y + 8.0f }, 18.0f, (Color){ 214, 168, 88, 255 });
+
+    for (int i = 0; i < count; i++)
+    {
+        draw_text_shadow(font, lines[i], (Vector2){ x + 12.0f, y + 30.0f + (float)i*line_h },
+                         18.0f, (Color){ 226, 214, 186, 255 });
+    }
+}
+
+void thud_draw_action_prompt(const char *text)
+{
+    if (!text || !text[0]) return;
+
+    // Шрифт с кириллицей: запоминаем его при инициализации HUD, чтобы
+    // подсказку можно было рисовать из любого модуля.
+    Font font = (g_prompt_font.texture.id > 0) ? g_prompt_font : GetFontDefault();
+
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+
+    Vector2 m = MeasureTextEx(font, text, 20.0f, 1.0f);
+    float x = (sw - m.x)*0.5f;
+    float y = sh*0.5f + 46.0f;
+
+    DrawRectangle((int)(x - 14), (int)(y - 7), (int)(m.x + 28), 32, (Color){ 14, 13, 16, 190 });
+    DrawRectangleLines((int)(x - 14), (int)(y - 7), (int)(m.x + 28), 32, (Color){ 120, 110, 84, 220 });
+    draw_text_shadow(font, text, (Vector2){ x, y }, 20.0f, (Color){ 240, 228, 196, 255 });
 }

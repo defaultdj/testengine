@@ -21,6 +21,7 @@
 #include "t_save.h"
 #include "t_props.h"
 #include "t_world.h"
+#include "t_interact.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -767,6 +768,126 @@ static void test_qmap(void)
         }
     }
 }
+
+// --- Взаимодействие ----------------------------------------------------------
+static void test_interact(void)
+{
+    fprintf(stderr, "\n[взаимодействие]\n");
+
+    TInteract in;
+    tinter_init(&in);
+
+    // Камера стоит в (0,1.6,0) и смотрит в -Z (как игрок с yaw = 0)
+    Camera3D cam = { 0 };
+    cam.position = (Vector3){ 0.0f, 1.6f, 0.0f };
+    cam.target   = (Vector3){ 0.0f, 1.6f, -1.0f };
+    cam.up       = (Vector3){ 0.0f, 1.0f, 0.0f };
+    cam.fovy     = 70.0f;
+
+    // 1. Сундук прямо перед игроком
+    int chest = tinter_add(&in, THING_CHEST, (Vector3){ 0.0f, 0.0f, -1.2f }, "монеты", 12);
+    CHECK(chest == 0);
+
+    tinter_update(&in, cam, 0.016f);
+    CHECK(in.focused == chest);
+    CHECK(tinter_prompt(&in)[0] != '\0');
+    fprintf(stderr, "  подсказка: '%s'\n", tinter_prompt(&in));
+
+    // 2. Открываем: монеты попадают в сумку
+    char msg[192];
+    CHECK(tinter_use(&in, msg, sizeof(msg)));
+    CHECK(tinter_count(&in, "монеты") == 12);
+    fprintf(stderr, "  сообщение: '%s', монет: %d\n", msg, tinter_count(&in, "монеты"));
+
+    // 3. Второй раз сундук пуст — деньги НЕ дублируются
+    CHECK(tinter_use(&in, msg, sizeof(msg)));
+    CHECK(tinter_count(&in, "монеты") == 12);
+    CHECK(strstr(msg, "пуст") != NULL);
+
+    // 4. Объект за спиной не должен попадать в прицел
+    TInteract back;
+    tinter_init(&back);
+    tinter_add(&back, THING_CHEST, (Vector3){ 0.0f, 0.0f, 1.2f }, "монеты", 1);
+    tinter_update(&back, cam, 0.016f);
+    CHECK(back.focused == -1);
+
+    // 5. Слишком далеко — тоже не прицел
+    TInteract faraway;
+    tinter_init(&faraway);
+    tinter_add(&faraway, THING_CHEST, (Vector3){ 0.0f, 0.0f, -12.0f }, "монеты", 1);
+    tinter_update(&faraway, cam, 0.016f);
+    CHECK(faraway.focused == -1);
+
+    // 6. Растение: сорвал -> выросло снова
+    TInteract plants;
+    tinter_init(&plants);
+    int herb = tinter_add(&plants, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
+    CHECK(herb == 0);
+
+    Camera3D low = cam;
+    low.position.y = 0.9f;
+    low.target.y = 0.9f;
+
+    tinter_update(&plants, low, 0.016f);
+    CHECK(plants.focused == herb);
+
+    CHECK(tinter_use(&plants, msg, sizeof(msg)));
+    CHECK(tinter_count(&plants, "трава") == 1);
+    CHECK(plants.objects[herb].used);
+
+    // Сразу второй раз — «ещё не выросло», количество не растёт
+    tinter_update(&plants, low, 0.016f);
+    CHECK(tinter_use(&plants, msg, sizeof(msg)));
+    CHECK(tinter_count(&plants, "трава") == 1);
+    CHECK(strstr(msg, "не выросло") != NULL);
+
+    // Проходит время -> растение снова готово
+    for (int i = 0; i < 100; i++) tinter_update(&plants, low, 0.5f);
+    CHECK(!plants.objects[herb].used);
+
+    tinter_update(&plants, low, 0.016f);
+    CHECK(tinter_use(&plants, msg, sizeof(msg)));
+    CHECK(tinter_count(&plants, "трава") == 2);
+
+    // 7. Сумка
+    TInteract bag;
+    tinter_init(&bag);
+    CHECK(tinter_add_item(&bag, "трава", 3));
+    CHECK(tinter_add_item(&bag, "трава", 2));
+    CHECK(tinter_count(&bag, "трава") == 5);
+    CHECK(bag.item_count == 1);
+
+    CHECK(tinter_add_item(&bag, "монеты", 1));
+    CHECK(bag.item_count == 2);
+
+    tinter_add_item(&bag, "монеты", -10);
+    CHECK(tinter_count(&bag, "монеты") == 0);
+
+    // 8. Объекты в настоящей карте
+    const char *path = "assets/levels/level1.map";
+    if (FileExists(path))
+    {
+        TQMap map;
+        if (tqmap_load(&map, path, msg, sizeof(msg)))
+        {
+            int chests = 0, herbs = 0;
+            for (int i = 0; i < map.entity_count; i++)
+            {
+                for (int k = 0; k < map.entities[i].prop_count; k++)
+                {
+                    if (strcmp(map.entities[i].props[k].key, "classname")) continue;
+                    if (!strcmp(map.entities[i].props[k].value, "item_chest")) chests++;
+                    if (!strcmp(map.entities[i].props[k].value, "plant_herb")) herbs++;
+                }
+            }
+            fprintf(stderr, "  в карте: сундуков %d, растений %d\n", chests, herbs);
+            CHECK(chests > 0);
+            CHECK(herbs > 0);
+        }
+        tqmap_free(&map);
+    }
+}
+
 static void test_engine_boot(void)
 {
     fprintf(stderr, "\n[движок: запуск и кадры]\n");
@@ -790,6 +911,7 @@ int main(void)
     test_world_geometry();
     test_qmap();
     test_shaders();
+    test_interact();
     test_engine_boot();
 
     fprintf(stderr, "\n=== итог: %d успешно, %d провалов ===\n", g_pass, g_fail);

@@ -1,0 +1,445 @@
+// =============================================================================
+//  t_interact.c — объекты взаимодействия: поиск в прицеле, действие по E
+// =============================================================================
+#include "t_interact.h"
+#include "t_math.h"
+#include "t_log.h"
+#include "t_hud.h"
+
+static bool same_word(const char *a, const char *b)
+{
+    return strcmp(a, b) == 0;
+}
+
+void tinter_init(TInteract *in)
+{
+    if (!in) return;
+    memset(in, 0, sizeof(*in));
+    in->focused = -1;
+    in->last_action = -1;
+}
+
+const char *tinter_kind_name(TThingKind kind)
+{
+    switch (kind)
+    {
+        case THING_CHEST:   return "сундук";
+        case THING_CABINET: return "шкаф";
+        case THING_PLANT:   return "растение";
+        case THING_DOOR:    return "дверь";
+        case THING_NOTE:    return "записка";
+        default:            return "предмет";
+    }
+}
+
+int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *item, int count)
+{
+    if (!in) return -1;
+    if (in->object_count >= TINTER_MAX_OBJECTS)
+    {
+        TLOG_WARN("объектов уже %d, больше не добавляю", TINTER_MAX_OBJECTS);
+        return -1;
+    }
+
+    TInterObject *o = &in->objects[in->object_count];
+    memset(o, 0, sizeof(*o));
+
+    o->kind = kind;
+    o->position = position;
+    o->item_count = (count > 0) ? count : 0;
+    o->yaw = 0.0f;
+
+    snprintf(o->name, sizeof(o->name), "%s", tinter_kind_name(kind));
+    if (item && item[0]) snprintf(o->item, sizeof(o->item), "%s", item);
+
+    // Габариты по умолчанию — по виду объекта
+    switch (kind)
+    {
+        case THING_CHEST:   o->size = (Vector3){ 0.9f, 0.6f, 0.6f };  break;
+        case THING_CABINET: o->size = (Vector3){ 1.1f, 1.9f, 0.5f };  break;
+        case THING_PLANT:   o->size = (Vector3){ 0.6f, 0.5f, 0.6f };  break;
+        case THING_DOOR:    o->size = (Vector3){ 1.1f, 2.1f, 0.15f }; break;
+        case THING_NOTE:    o->size = (Vector3){ 0.3f, 0.2f, 0.05f }; break;
+        default:            o->size = (Vector3){ 0.5f, 0.5f, 0.5f };  break;
+    }
+
+    // Растения отрастают заново — это и есть «сбор трав»
+    if (kind == THING_PLANT)
+    {
+        o->regrow_time = 25.0f;
+        o->regrow_timer = 0.0f;
+    }
+
+    return in->object_count++;
+}
+
+int tinter_count(const TInteract *in, const char *item)
+{
+    if (!in || !item) return 0;
+
+    for (int i = 0; i < in->item_count; i++)
+        if (same_word(in->items[i].name, item)) return in->items[i].count;
+
+    return 0;
+}
+
+bool tinter_add_item(TInteract *in, const char *item, int count)
+{
+    if (!in || !item || !item[0] || count == 0) return false;
+
+    for (int i = 0; i < in->item_count; i++)
+    {
+        if (!same_word(in->items[i].name, item)) continue;
+
+        int want = in->items[i].count + count;
+        if (want < 0) want = 0;
+        if (want > TINTER_MAX_STACK) want = TINTER_MAX_STACK;
+        in->items[i].count = want;
+        return true;
+    }
+
+    if (count < 0) return false;              // нечего убавлять
+    if (in->item_count >= TINTER_MAX_ITEMS) return false;
+
+    TInventoryItem *it = &in->items[in->item_count++];
+    snprintf(it->name, sizeof(it->name), "%s", item);
+    it->count = (count > TINTER_MAX_STACK) ? TINTER_MAX_STACK : count;
+    return true;
+}
+
+// -----------------------------------------------------------------------------
+//  Что в прицеле
+// -----------------------------------------------------------------------------
+//  Правило простое и предсказуемое: объект должен быть близко (не дальше
+//  вытянутой руки) и примерно по центру экрана. Из подходящих берём тот,
+//  у которого угол до взгляда меньше всего.
+// -----------------------------------------------------------------------------
+void tinter_update(TInteract *in, Camera3D cam, float dt)
+{
+    if (!in) return;
+
+    // Растения отрастают — их таймеры тикают всегда, даже если не смотрим
+    for (int i = 0; i < in->object_count; i++)
+    {
+        TInterObject *o = &in->objects[i];
+        if (o->kind != THING_PLANT || !o->used) continue;
+
+        o->regrow_timer -= dt;
+        if (o->regrow_timer <= 0.0f)
+        {
+            o->used = false;
+            o->regrow_timer = 0.0f;
+            TLOG_INFO("выросло заново: %s", o->name);
+        }
+    }
+
+    in->focused = -1;
+    in->prompt[0] = '\0';
+
+    Vector3 eye = cam.position;
+    Vector3 dir = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+
+    // Счёт «насколько хорош кандидат»: меньше — лучше.
+    float best_score = 1e9f;
+
+    for (int i = 0; i < in->object_count; i++)
+    {
+        const TInterObject *o = &in->objects[i];
+
+        // Смотрим в центр объекта, но чуть выше — на «крышку» сундука
+        Vector3 center = o->position;
+        center.y += o->size.y*0.5f;
+
+        Vector3 to = Vector3Subtract(center, eye);
+        float dist = Vector3Length(to);
+        if (dist > TINTER_REACH) continue;
+        if (dist < 0.001f) continue;
+
+        //  Угол считаем ОТДЕЛЬНО по горизонтали и по вертикали.
+        //  Почему не одним углом к центру: сундук стоит НА ПОЛУ и лежит ниже
+        //  уровня глаз. Если смотреть прямо, до него ~48°, и он никогда бы
+        //  не попадал в узкий конус. При этом по горизонтали он ровно перед
+        //  игроком. Поэтому слева-справа требуем точности, а вверх-вниз
+        //  разрешаем смотреть заметно выше и ниже.
+        float flat_len = sqrtf(to.x*to.x + to.z*to.z);
+        float yaw_angle;
+
+        if (flat_len < 0.20f)
+        {
+            // Стоим почти вплотную (или объект прямо под ногами)
+            yaw_angle = 0.0f;
+        }
+        else
+        {
+            float dir_len = sqrtf(dir.x*dir.x + dir.z*dir.z);
+            if (dir_len < 0.01f) continue;   // смотрим строго в пол/потолок
+
+            float ndx = to.x/flat_len, ndz = to.z/flat_len;
+            float ddx = dir.x/dir_len, ddz = dir.z/dir_len;
+            float flat_dot = tm_clampf(ndx*ddx + ndz*ddz, -1.0f, 1.0f);
+
+            if (flat_dot < cosf(TINTER_MAX_ANGLE)) continue;
+            yaw_angle = acosf(flat_dot);
+        }
+
+        // Вертикаль: насколько взгляд отклонён от направления на объект
+        float pitch_to  = asinf(tm_clampf(to.y/dist, -1.0f, 1.0f));
+        float pitch_eye = asinf(tm_clampf(dir.y, -1.0f, 1.0f));
+        float pitch_diff = fabsf(pitch_to - pitch_eye);
+
+        if (pitch_diff > TINTER_MAX_PITCH) continue;
+
+        // Чем ближе и чем точнее по горизонтали — тем лучше кандидат
+        float score = yaw_angle + pitch_diff*0.20f + dist*0.03f;
+
+        if (score < best_score)
+        {
+            best_score = score;
+            in->focused = i;
+        }
+    }
+
+    // Текст подсказки
+    if (in->focused >= 0)
+    {
+        const TInterObject *o = &in->objects[in->focused];
+
+        const char *verb = "использовать";
+        switch (o->kind)
+        {
+            case THING_CHEST:   verb = o->used ? "открыть (пусто)" : "открыть сундук"; break;
+            case THING_CABINET: verb = o->used ? "обыскать (пусто)" : "обыскать шкаф"; break;
+            case THING_PLANT:   verb = o->used ? "ещё растёт" : "сорвать"; break;
+            case THING_DOOR:    verb = "открыть дверь"; break;
+            case THING_NOTE:    verb = "прочитать"; break;
+            default: break;
+        }
+
+        if (o->kind == THING_CHEST && !o->used)
+            snprintf(in->prompt, sizeof(in->prompt), "[E] открыть сундук");
+        else if (o->kind == THING_PLANT)
+            snprintf(in->prompt, sizeof(in->prompt), "[E] %s — %s", verb, o->name);
+        else
+            snprintf(in->prompt, sizeof(in->prompt), "[E] %s", verb);
+    }
+}
+
+const char *tinter_prompt(const TInteract *in)
+{
+    if (!in || in->focused < 0) return "";
+    return in->prompt;
+}
+
+// -----------------------------------------------------------------------------
+//  Действие по E
+// -----------------------------------------------------------------------------
+bool tinter_use(TInteract *in, char *out_message, int cap)
+{
+    if (out_message && cap > 0) out_message[0] = '\0';
+    if (!in || in->focused < 0) return false;
+
+    TInterObject *o = &in->objects[in->focused];
+
+    in->action_count++;
+    in->last_action = in->focused;
+
+    switch (o->kind)
+    {
+        case THING_CHEST:
+        {
+            if (o->used)
+            {
+                if (out_message) snprintf(out_message, cap, "сундук пуст");
+                o->used = true;
+                return true;
+            }
+
+            o->used = true;
+
+            if (o->item[0] && o->item_count > 0)
+            {
+                tinter_add_item(in, o->item, o->item_count);
+                if (out_message) snprintf(out_message, cap, "взял: %s ×%d", o->item, o->item_count);
+            }
+            else
+            {
+                if (out_message) snprintf(out_message, cap, "сундук пуст");
+            }
+
+            TLOG_INFO("сундук открыт в (%.1f %.1f %.1f): %s ×%d",
+                      o->position.x, o->position.y, o->position.z,
+                      o->item[0] ? o->item : "ничего", o->item_count);
+            return true;
+        }
+
+        case THING_CABINET:
+        {
+            if (o->used)
+            {
+                if (out_message) snprintf(out_message, cap, "в шкафу больше ничего нет");
+                return true;
+            }
+
+            o->used = true;
+
+            if (o->item[0] && o->item_count > 0)
+            {
+                tinter_add_item(in, o->item, o->item_count);
+                if (out_message) snprintf(out_message, cap, "взял: %s ×%d", o->item, o->item_count);
+            }
+            else if (out_message) snprintf(out_message, cap, "пусто");
+
+            return true;
+        }
+
+        case THING_PLANT:
+        {
+            if (o->used)
+            {
+                if (out_message) snprintf(out_message, cap, "ещё не выросло");
+                return true;
+            }
+
+            o->used = true;
+            o->regrow_timer = o->regrow_time;
+
+            const char *what = o->item[0] ? o->item : "трава";
+            tinter_add_item(in, what, o->item_count > 0 ? o->item_count : 1);
+
+            if (out_message) snprintf(out_message, cap, "сорвал: %s", what);
+
+            TLOG_INFO("растение сорвано в (%.1f %.1f %.1f), вырастет снова",
+                      o->position.x, o->position.y, o->position.z);
+            return true;
+        }
+
+        case THING_DOOR:
+        {
+            o->used = !o->used;
+            if (out_message) snprintf(out_message, cap, o->used ? "дверь открыта" : "дверь закрыта");
+            return true;
+        }
+
+        case THING_NOTE:
+        {
+            if (out_message) snprintf(out_message, cap, "%s", o->text[0] ? o->text : "...");
+            return true;
+        }
+
+        default:
+            break;
+    }
+
+    return false;
+}
+
+// -----------------------------------------------------------------------------
+//  Отрисовка
+// -----------------------------------------------------------------------------
+//  Пока моделей нет, каждый объект — коробка нужных габаритов.
+//  Сундук коричневый, растение зелёное, дверь серая — по цвету сразу видно,
+//  что это, не подходя вплотную. Когда появятся модели из Blender,
+//  здесь будет DrawModel вместо ящика, а вся логика останется той же.
+
+typedef struct { Color body, top; } TThingLook;
+
+static TThingLook look_for(TThingKind kind, bool used)
+{
+    switch (kind)
+    {
+        case THING_CHEST:   return (TThingLook){ (Color){ 104, 66, 38, 255 }, (Color){ 132, 92, 52, 255 } };
+        case THING_CABINET: return (TThingLook){ (Color){ 86, 62, 44, 255 }, (Color){ 110, 82, 58, 255 } };
+        case THING_PLANT:
+            return used ? (TThingLook){ (Color){ 62, 58, 40, 255 }, (Color){ 74, 70, 48, 255 } }
+                        : (TThingLook){ (Color){ 58, 96, 46, 255 }, (Color){ 96, 132, 60, 255 } };
+        case THING_DOOR:    return (TThingLook){ (Color){ 78, 74, 70, 255 }, (Color){ 96, 92, 86, 255 } };
+        case THING_NOTE:    return (TThingLook){ (Color){ 208, 200, 176, 255 }, (Color){ 224, 218, 196, 255 } };
+        default:            return (TThingLook){ (Color){ 120, 120, 120, 255 }, (Color){ 140, 140, 140, 255 } };
+    }
+}
+
+static void draw_box(Vector3 center, Vector3 size, Color color)
+{
+    DrawCube(center, size.x, size.y, size.z, color);
+    DrawCubeWires(center, size.x, size.y, size.z, (Color){ color.r/2, color.g/2, color.b/2, 255 });
+}
+
+void tinter_draw(const TInteract *in, Vector3 player_pos)
+{
+    if (!in) return;
+
+    for (int i = 0; i < in->object_count; i++)
+    {
+        const TInterObject *o = &in->objects[i];
+        TThingLook look = look_for(o->kind, o->used);
+
+        Vector3 center = o->position;
+        center.y += o->size.y*0.5f;
+
+        // Объект в прицеле — обводим ярко, чтобы было видно, что с ним
+        // можно что-то сделать. Это дешёвая замена настоящей подсветки.
+        bool focused = (i == in->focused);
+
+        draw_box(center, o->size, look.body);
+
+        // Верхняя часть — «крышка» сундука / верх растения
+        Vector3 top = center;
+        top.y += o->size.y*0.5f - o->size.y*0.12f;
+        draw_box(top, (Vector3){ o->size.x*1.02f, o->size.y*0.22f, o->size.z*1.02f }, look.top);
+
+        if (focused)
+        {
+            DrawCubeWires(center, o->size.x*1.12f, o->size.y*1.12f, o->size.z*1.12f,
+                          (Color){ 240, 210, 140, 255 });
+        }
+
+        T_UNUSED(player_pos);
+    }
+}
+
+void tinter_draw_hud(const TInteract *in)
+{
+    if (!in) return;
+
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+
+    // --- Прицел: маленькая точка в центре ------------------------------------
+    //  Зачем: без прицела непонятно, куда именно «наводиться».
+    const int cx = sw/2, cy = sh/2;
+
+    Color dot = (in->focused >= 0) ? (Color){ 240, 210, 140, 255 }
+                                   : (Color){ 220, 220, 220, 150 };
+
+    DrawRectangle(cx - 1, cy - 1, 3, 3, dot);
+
+    // Четыре штриха вокруг — «рогатки» прицела, как в старых играх
+    int gap = (in->focused >= 0) ? 7 : 9;
+    int len = (in->focused >= 0) ? 6 : 4;
+    DrawRectangle(cx - gap - len, cy, len, 1, dot);
+    DrawRectangle(cx + gap, cy, len, 1, dot);
+    DrawRectangle(cx, cy - gap - len, 1, len, dot);
+    DrawRectangle(cx, cy + gap, 1, len, dot);
+
+    // --- Сумка: что уже собрано ----------------------------------------------
+    //  Без этого непонятно, сработало ли действие: сундук открылся, а где
+    //  монеты? Теперь видно сразу.
+    if (in->item_count > 0)
+    {
+        const char *lines[TINTER_MAX_ITEMS];
+        for (int i = 0; i < in->item_count && i < TINTER_MAX_ITEMS; i++)
+        {
+            static char buf[TINTER_MAX_ITEMS][64];
+            snprintf(buf[i], sizeof(buf[i]), "%s  ×%d", in->items[i].name, in->items[i].count);
+            lines[i] = buf[i];
+        }
+        thud_draw_bag_panel(lines, in->item_count < TINTER_MAX_ITEMS ? in->item_count : TINTER_MAX_ITEMS);
+    }
+
+    // --- Подсказка действия ---------------------------------------------------
+    const char *prompt = tinter_prompt(in);
+    if (prompt[0])
+    {
+        thud_draw_action_prompt(prompt);
+    }
+}
