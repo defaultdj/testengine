@@ -61,6 +61,10 @@ typedef struct THealth {
     float        last_event_time;
     float        bar_timer;
     float        flash_timer;  // вспышка красным по краям экрана
+
+    // Репутация — second показатель в HUD по референсу.
+    // Пока меняется только от сюжета (задания), но полоска уже живёт.
+    float        reputation;      // -100..100
 } THealth;
 
 void thealth_init(THealth *h, float hp_max);
@@ -92,5 +96,8 @@ const char *thealth_state_text(const THealth *h);
 // ── Значок и полоска ────────────────────────────────────────────────────────
 // Полоска появляется после изменения состояния и медленно исчезает.
 void thealth_draw_bar(const THealth *h);
+
+// Изменить репутацию (награда за добрые/злые дела).
+void thealth_reputation(THealth *h, float delta);
 
 #endif // T_HEALTH_H

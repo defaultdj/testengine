@@ -5,6 +5,18 @@
 #include "t_hud.h"
 #include "t_log.h"
 
+void thealth_reputation(THealth *h, float delta)
+{
+    if (!h) return;
+    h->reputation += delta;
+    if (h->reputation > 100.0f) h->reputation = 100.0f;
+    if (h->reputation < -100.0f) h->reputation = -100.0f;
+
+    h->bar_timer = 4.0f;
+    h->last_event = (delta >= 0.0f) ? THEALTH_EV_HEAL : THEALTH_EV_DAMAGE;
+    h->last_event_time = 0.0f;
+}
+
 void thealth_init(THealth *h, float hp_max)
 {
     if (!h) return;
@@ -251,90 +263,131 @@ const char *thealth_state_text(const THealth *h)
 // -----------------------------------------------------------------------------
 //  Полоска здоровья
 // -----------------------------------------------------------------------------
-//  Появляется при изменении состояния (урон, лечение, гной, заживление) и
-//  плавно тает. Постоянно на экране не висит — так просил заказчик: полоска
-//  нужна как «событие», а не как вечная цифра.
+//  По референсу заказчика: слева мелкая подпись, справа от неё длинная
+//  шкала. Появляется при изменении состояния (урон, лечение, гной,
+//  заживление) и плавно тает. Репутация висит чуть выше и появляется, когда
+//  её меняют.
 //
-//  Вид: слева слово «Здоровье», справа от него узкая шкала с рваным краем
-//  (как на скриншотах референса): тёмная подложка, красная заливка,
-//  серая «грязь» поверх — видно, сколько здоровья сейчас съедает гной.
+//  Шкала выглядит «рваной»: заливка не сплошная, а с неровным краем —
+//  как на скриншотах. Делается дешёво: несколько коротких полосок поверх.
+// -----------------------------------------------------------------------------
+static void draw_ragged_bar(float x, float y, float w, float h,
+                            float frac, Color fill, unsigned char a)
+{
+    if (frac < 0.0f) frac = 0.0f;
+    if (frac > 1.0f) frac = 1.0f;
+
+    // Подложка
+    DrawRectangle((int)x, (int)y, (int)w, (int)h,
+                  (Color){ 14, 12, 14, (unsigned char)(a*190/255) });
+
+    int filled = (int)(w*frac);
+
+    // Заливка
+    if (filled > 0)
+        DrawRectangle((int)x, (int)y, filled, (int)h, fill);
+
+    // «Рваный» верхний край: тёмные штрихи, всегда одни и те же
+    // (без случайности, чтобы не мерцало между кадрами)
+    if (filled > 3)
+    {
+        const int step = 11;
+        for (int i = 0; i < filled; i += step)
+        {
+            int h2 = 1 + ((i*7) % 3);
+            DrawRectangle((int)x + i, (int)y, 2, h2,
+                          (Color){ 12, 11, 12, (unsigned char)(a*150/255) });
+            DrawRectangle((int)x + i + 4, (int)y + (int)h - h2, 2, h2,
+                          (Color){ 12, 11, 12, (unsigned char)(a*120/255) });
+        }
+    }
+
+    // Тёмный край в конце заливки — «обрыв»
+    if (filled > 2 && filled < (int)w)
+        DrawRectangle((int)x + filled - 1, (int)y, 2, (int)h,
+                      (Color){ 10, 9, 10, (unsigned char)(a*200/255) });
+
+    // Рамка
+    DrawRectangleLines((int)x, (int)y, (int)w, (int)h,
+                       (Color){ 110, 100, 82, a });
+}
+
 void thealth_draw_bar(const THealth *h)
 {
     if (!h) return;
-    if (h->bar_timer <= 0.0f) return;
     if (!thud_font_ready()) return;
+    if (h->bar_timer <= 0.0f) return;
 
-    const int sw = GetScreenWidth();
     const int sh = GetScreenHeight();
 
     // Прозрачность: последние 1.2 секунды таем
     float alpha = (h->bar_timer > 1.2f) ? 1.0f : (h->bar_timer/1.2f);
     if (alpha < 0.02f) return;
 
-    const float bar_w = 210.0f;
-    const float bar_h = 11.0f;
-    const float x = 28.0f;
-    const float y = (float)sh - 120.0f;
-
     unsigned char a = (unsigned char)(alpha*255.0f);
 
-    // Название
-    thud_draw_text("Здоровье", (Vector2){ x, y - 20.0f }, 17.0f,
+    const float bar_w = 232.0f;
+    const float bar_h = 9.0f;
+    const float x = 30.0f;
+    const float label_x = x;
+    const float bar_x = x + 108.0f;
+    const float base_y = (float)sh - 116.0f;
+
+    // ---- Репутация (выше) ----------------------------------------------------
+    {
+        float ry = base_y - 26.0f;
+
+        thud_draw_text("Репутация", (Vector2){ label_x, ry - 2.0f }, 15.0f,
+                       (Color){ 214, 196, 160, a });
+
+        // Двухцветная: плохая — красная от центра влево, хорошая — светлая
+        float f = (h->reputation + 100.0f)*0.5f;      // 0..1
+        Color rc = (h->reputation >= 0.0f) ? (Color){ 206, 196, 176, a }
+                                           : (Color){ 176, 74, 60, a };
+        draw_ragged_bar(bar_x, ry, bar_w, 7.0f, f, rc, a);
+    }
+
+    // ---- Здоровье ------------------------------------------------------------
+    thud_draw_text("Здоровье", (Vector2){ label_x, base_y - 2.0f }, 15.0f,
                    (Color){ 226, 214, 186, a });
 
-    // Подложка
-    DrawRectangle((int)x, (int)y, (int)bar_w, (int)bar_h,
-                  (Color){ 16, 14, 16, (unsigned char)(a*200/255) });
-
-    // Сколько осталось
     float frac = thealth_fraction(h);
-    int fill = (int)(bar_w*frac);
 
-    // Цвет: зелёный -> жёлтый -> красный по мере потери
-    Color fill_color;
-    if (frac > 0.6f)      fill_color = (Color){ 150, 176, 96, a };
-    else if (frac > 0.3f) fill_color = (Color){ 200, 160, 70, a };
-    else                  fill_color = (Color){ 190, 70, 60, a };
+    Color fill;
+    if (frac > 0.6f)      fill = (Color){ 148, 170, 96, a };
+    else if (frac > 0.3f) fill = (Color){ 198, 158, 72, a };
+    else                  fill = (Color){ 186, 68, 58, a };
 
-    DrawRectangle((int)x, (int)y, fill, (int)bar_h, fill_color);
+    draw_ragged_bar(bar_x, base_y, bar_w, bar_h, frac, fill, a);
 
-    // Гной: серая полоса поверх, показывает, сколько ещё будет съедено
+    // Гной — серая полоса снизу шкалы: показывает, сколько здоровья ещё утечёт
     float dirt = thealth_dirt_total(h);
     if (dirt > 0.01f)
     {
         float dirt_frac = dirt/(float)THEALTH_MAX_WOUNDS;
         if (dirt_frac > 1.0f) dirt_frac = 1.0f;
+
         int dw = (int)(bar_w*dirt_frac);
-        DrawRectangle((int)x, (int)y + (int)bar_h - 4, dw, 4,
-                      (Color){ 120, 116, 108, (unsigned char)(a*220/255) });
+        DrawRectangle((int)bar_x, (int)base_y + (int)bar_h - 3, dw, 3,
+                      (Color){ 126, 120, 110, (unsigned char)(a*220/255) });
     }
 
-    // Рваный край, как на референсе: короткие штрихи по краю заполнения
-    for (int i = 0; i < 5; i++)
-    {
-        int n = (i*37) % (fill > 4 ? fill - 2 : 1);
-        DrawRectangle((int)x + n, (int)y - 2, 1, (int)bar_h + 4,
-                      (Color){ 12, 11, 12, (unsigned char)(a*180/255) });
-    }
-
-    // Рамка
-    DrawRectangleLines((int)x, (int)y, (int)bar_w, (int)bar_h,
-                       (Color){ 120, 110, 90, a });
-
-    // Слова о состоянии
+    // Слова о состоянии — под шкалой здоровья
     const char *state = thealth_state_text(h);
     if (state[0])
     {
-        Color c = (Color){ 210, 190, 150, a };
-        if (!strcmp(state, "рана гноится")) c = (Color){ 200, 110, 90, a };
+        Color c = (Color){ 200, 186, 152, a };
+        if (!strcmp(state, "рана гноится")) c = (Color){ 198, 104, 88, a };
 
-        thud_draw_text(state, (Vector2){ x, y + 16.0f }, 16.0f, c);
+        thud_draw_text(state, (Vector2){ bar_x, base_y + 14.0f }, 14.0f, c);
     }
 
     // Вспышка красным по краям при уроне
     if (h->flash_timer > 0.0f)
     {
+        int sw = GetScreenWidth();
         unsigned char fa = (unsigned char)(h->flash_timer/0.45f*90.0f);
+
         DrawRectangle(0, 0, sw, 6, (Color){ 150, 20, 20, fa });
         DrawRectangle(0, sh - 6, sw, 6, (Color){ 150, 20, 20, fa });
         DrawRectangle(0, 0, 6, sh, (Color){ 150, 20, 20, fa });

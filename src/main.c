@@ -661,6 +661,23 @@ static void engine_frame(TEngine *e)
     // Раны: гной растёт, здоровье утекает или восстанавливается.
     if (!e->paused) thealth_update(&e->health, dt);
 
+    // Репутация растёт за сданные задания. Считаем не «когда сдали», а
+    // «сколько сдано всего» — так не важно, откуда пришло событие
+    // (диалог, консоль, будущая торговля).
+    {
+        int done = 0;
+        for (int i = 0; i < e->quests.count; i++)
+            if (e->quests.list[i].state == TQUEST_DONE) done++;
+
+        static int done_seen = 0;
+        if (done > done_seen)
+        {
+            thealth_reputation(&e->health, 8.0f*(float)(done - done_seen));
+            thud_message(&e->hud, "тебе доверяют чуть больше");
+            done_seen = done;
+        }
+    }
+
     // Строка задания на экране
     {
         const TQuest *tracked = tquests_tracked(&e->quests);
@@ -794,7 +811,7 @@ static void engine_frame(TEngine *e)
              "клетка %d,%d   позиция %.2f, %.2f\n"
              "yaw %.0f°  pitch %.0f°\n"
              "меши мира: %d   факелов: %d   света: %d\n"
-             "здоровье %.0f / %.0f  ран %d  гной %.2f\n"
+             "здоровье %.0f / %.0f  ран %d  гной %.2f  репутация %.0f\n"
              "время %.0f с",
              GetFPS(), GetFrameTime()*1000.0f,
              e->freelook ? "  [СВОБОДНАЯ КАМЕРА — F2 чтобы вернуться]" : "",
@@ -802,7 +819,7 @@ static void engine_frame(TEngine *e)
              e->player.yaw*RAD2DEG, e->player.pitch*RAD2DEG,
              e->world.mesh_count, e->world.torch_count, light_count,
              e->health.hp, e->health.hp_max, e->health.wounds,
-             thealth_dirt_total(&e->health),
+             thealth_dirt_total(&e->health), e->health.reputation,
              e->play_time);
 
     thud_draw(&e->hud, e->cfg.show_stats ? stats : NULL, e->paused);
