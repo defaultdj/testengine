@@ -17,6 +17,7 @@ void tinter_init(TInteract *in)
     memset(in, 0, sizeof(*in));
     in->focused = -1;
     in->last_action = -1;
+    tinv_init(&in->bag);
 }
 
 const char *tinter_kind_name(TThingKind kind)
@@ -78,34 +79,22 @@ int tinter_count(const TInteract *in, const char *item)
 {
     if (!in || !item) return 0;
 
-    for (int i = 0; i < in->item_count; i++)
-        if (same_word(in->items[i].name, item)) return in->items[i].count;
-
-    return 0;
+    // Считаем по точному имени: «трава» и «Трава» — разные вещи,
+    // иначе в крафте начнётся путаница. Заодно ищем без учёта регистра.
+    int total = 0;
+    for (int i = 0; i < TINV_SLOTS; i++)
+    {
+        const TInvSlot *s = &in->bag.slots[i];
+        if (s->count <= 0) continue;
+        if (same_word(s->name, item)) total += s->count;
+    }
+    return total;
 }
 
 bool tinter_add_item(TInteract *in, const char *item, int count)
 {
     if (!in || !item || !item[0] || count == 0) return false;
-
-    for (int i = 0; i < in->item_count; i++)
-    {
-        if (!same_word(in->items[i].name, item)) continue;
-
-        int want = in->items[i].count + count;
-        if (want < 0) want = 0;
-        if (want > TINTER_MAX_STACK) want = TINTER_MAX_STACK;
-        in->items[i].count = want;
-        return true;
-    }
-
-    if (count < 0) return false;              // нечего убавлять
-    if (in->item_count >= TINTER_MAX_ITEMS) return false;
-
-    TInventoryItem *it = &in->items[in->item_count++];
-    snprintf(it->name, sizeof(it->name), "%s", item);
-    it->count = (count > TINTER_MAX_STACK) ? TINTER_MAX_STACK : count;
-    return true;
+    return tinv_add(&in->bag, item, count);
 }
 
 // -----------------------------------------------------------------------------
@@ -480,19 +469,33 @@ void tinter_draw_hud(const TInteract *in)
                        18.0f, (Color){ 206, 190, 152, 235 });
     }
 
-    // --- Сумка: что уже собрано ----------------------------------------------
-    //  Без этого непонятно, сработало ли действие: сундук открылся, а где
-    //  монеты? Теперь видно сразу.
-    if (in->item_count > 0)
+    // --- Сумка: короткая сводка ------------------------------------------------
+    //  Полный экран открывается на I. Здесь только строчка «сумка: 3 травы,
+    //  15 монет», чтобы не заслонять игру.
+    if (in->bag.used > 0)
     {
-        const char *lines[TINTER_MAX_ITEMS];
-        for (int i = 0; i < in->item_count && i < TINTER_MAX_ITEMS; i++)
+        char line[128];
+        line[0] = '\0';
+        int shown = 0;
+
+        for (int i = 0; i < TINV_SLOTS && shown < 3; i++)
         {
-            static char buf[TINTER_MAX_ITEMS][64];
-            snprintf(buf[i], sizeof(buf[i]), "%s  ×%d", in->items[i].name, in->items[i].count);
-            lines[i] = buf[i];
+            if (in->bag.slots[i].count <= 0) continue;
+
+            char part[48];
+            snprintf(part, sizeof(part), "%s%s ×%d",
+                     shown ? ", " : "", in->bag.slots[i].name, in->bag.slots[i].count);
+
+            strncat(line, part, sizeof(line) - strlen(line) - 1);
+            shown++;
         }
-        thud_draw_bag_panel(lines, in->item_count < TINTER_MAX_ITEMS ? in->item_count : TINTER_MAX_ITEMS);
+
+        char full[160];
+        snprintf(full, sizeof(full), "%s  [I] сумка", line);
+
+        Vector2 m = MeasureTextEx(thud_font(), full, 18.0f, 1.0f);
+        thud_draw_text(full, (Vector2){ (float)GetScreenWidth() - m.x - 22.0f, 20.0f },
+                       18.0f, (Color){ 206, 190, 152, 235 });
     }
 
     // --- Подсказка действия ---------------------------------------------------

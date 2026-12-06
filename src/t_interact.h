@@ -22,6 +22,7 @@
 #define T_INTERACT_H
 
 #include "t_common.h"
+#include "t_inventory.h"
 
 #define TINTER_MAX_OBJECTS 128
 #define TINTER_MAX_ITEMS   64
@@ -62,17 +63,13 @@ typedef struct TInterObject {
     char   dialog[48];
 } TInterObject;
 
-typedef struct TInventoryItem {
-    char name[32];
-    int  count;
-} TInventoryItem;
-
 typedef struct TInteract {
     TInterObject objects[TINTER_MAX_OBJECTS];
     int          object_count;
 
-    TInventoryItem items[TINTER_MAX_ITEMS];
-    int            item_count;
+    // Сумка игрока. Раньше лежала прямо здесь плоским списком, но у неё
+    // появился свой экран и таблица предметов — вынесена в t_inventory.
+    TInventory bag;
 
     // Что сейчас в прицеле (-1 — ничего)
     int  focused;

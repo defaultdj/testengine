@@ -23,6 +23,7 @@
 #include "t_qmap.h"
 #include "t_interact.h"
 #include "t_dialog.h"
+#include "t_inventory.h"
 
 #include <unistd.h>
 
@@ -46,6 +47,11 @@ typedef struct TEngine {
 
     bool        paused;
     bool        freelook;
+
+    // Здоровье. Пока не отнимается ничем (боя нет), но бинт и трава уже
+    // лечат — иначе эти предметы бессмысленны.
+    int         hp;
+    int         hp_max;
     int         ignore_mouse_frames;   // сколько кадров не читать мышь (после захвата)
     Camera3D    freecam;
     float       play_time;
@@ -378,6 +384,10 @@ static bool engine_init(TEngine *e)
     //  Сами реплики лежат в assets/dialogs/npc.txt и правятся без сборки.
     //  Задание задаётся здесь одной строкой: id, название, что принести,
     //  сколько, что дать в награду.
+    e->hp_max = 100;
+    e->hp = e->hp_max;
+
+    tinv_init_defs();
     tquests_init(&e->quests);
     tquests_add(&e->quests, "травница", "Травница просит три пучка травы",
                 "трава", 3, "монеты", 15);
@@ -441,7 +451,7 @@ static void engine_shutdown(TEngine *e)
 // последнее состояние и трогаем курсор только при реальной смене.
 static void update_cursor_mode(TEngine *e)
 {
-    bool want_free = e->paused || e->dialog.open;   // курсор виден
+    bool want_free = e->paused || e->dialog.open || e->interact.bag.open;   // курсор виден
     static bool have_state = false;
     static bool was_free = false;
 
@@ -475,6 +485,19 @@ static void handle_input(TEngine *e)
     }
     if (IsKeyPressed(KEY_F3)) e->paused = false;
     if (IsKeyPressed(KEY_F4)) e->hud.show_stats = !e->hud.show_stats;
+    // ---- Сумка ---------------------------------------------------------------
+    //  I (или Tab) открывает экран с сеткой. Пока сумка открыта, камера не
+    //  крутится, а стрелки/WASD листают клетки.
+    if (e->interact.bag.open)
+    {
+        if (!tinv_input(&e->interact.bag, &e->hp, e->hp_max))
+            e->interact.bag.message[0] = '\0';
+        return;
+    }
+
+    if ((IsKeyPressed(KEY_I) || IsKeyPressed(KEY_TAB)) && !e->freelook && !e->paused)
+        tinv_open(&e->interact.bag);
+
     // ---- Разговор -----------------------------------------------------------
     //  Пока идёт беседа, игра «на паузе» для передвижения: цифры 1..4
     //  выбирают ответ, E/Enter — дальше, Esc — выйти.
@@ -652,7 +675,7 @@ static void engine_frame(TEngine *e)
         else e->interact.quest_line[0] = '\0';
     }
 
-    if (!e->paused && !e->dialog.open)
+    if (!e->paused && !e->dialog.open && !e->interact.bag.open)
     {
         if (e->freelook)
         {
@@ -749,6 +772,10 @@ static void engine_frame(TEngine *e)
     if (e->dialog.open)
         tdialog_draw(&e->dialog, &e->quests, tquests_tracked(&e->quests));
 
+    // Сумка рисуется последней: она затемняет игру и лежит поверх всего.
+    if (e->interact.bag.open)
+        tinv_draw(&e->interact.bag, e->hp, e->hp_max);
+
     // --- HUD ------------------------------------------------------------------
     static char stats[1024];
     int cx, cy;
@@ -759,12 +786,14 @@ static void engine_frame(TEngine *e)
              "клетка %d,%d   позиция %.2f, %.2f\n"
              "yaw %.0f°  pitch %.0f°\n"
              "меши мира: %d   факелов: %d   света: %d\n"
+             "здоровье %d / %d\n"
              "время %.0f с",
              GetFPS(), GetFrameTime()*1000.0f,
              e->freelook ? "  [СВОБОДНАЯ КАМЕРА — F2 чтобы вернуться]" : "",
              cx, cy, e->player.position.x, e->player.position.z,
              e->player.yaw*RAD2DEG, e->player.pitch*RAD2DEG,
              e->world.mesh_count, e->world.torch_count, light_count,
+             e->hp, e->hp_max,
              e->play_time);
 
     thud_draw(&e->hud, e->cfg.show_stats ? stats : NULL, e->paused);

@@ -216,7 +216,7 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
     // --- Подсказка по управлению ---------------------------------------------
     if (hud->show_help)
     {
-        const int lines = 10;
+        const int lines = 12;
         const int h = 24*lines + 28;
         const int w = 560;
         int x = (sw - w)/2;
@@ -227,11 +227,13 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
 
         // ВАЖНО: ровно 10 строк — столько же, сколько в lines выше,
         // иначе массив выходит за границы.
-        const char *help[10] = {
+        const char *help[12] = {
             "WASD  — идти",
             "Shift — бежать",
             "мышь  — осмотреться",
-            "E     — взять / сорвать / открыть",
+            "E     — взять / сорвать / открыть / поговорить",
+            "I     — сумка",
+            "Tab   — сумка (то же, что I)",
             "F1    — эта справка",
             "F2    — свободная камера (полёт)",
             "F5    — сохранить позицию",

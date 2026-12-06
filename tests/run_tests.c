@@ -24,6 +24,7 @@
 #include "t_interact.h"
 #include "t_quest.h"
 #include "t_dialog.h"
+#include "t_inventory.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -857,10 +858,10 @@ static void test_interact(void)
     CHECK(tinter_add_item(&bag, "трава", 3));
     CHECK(tinter_add_item(&bag, "трава", 2));
     CHECK(tinter_count(&bag, "трава") == 5);
-    CHECK(bag.item_count == 1);
+    CHECK(bag.bag.used == 1);
 
     CHECK(tinter_add_item(&bag, "монеты", 1));
-    CHECK(bag.item_count == 2);
+    CHECK(bag.bag.used == 2);
 
     tinter_add_item(&bag, "монеты", -10);
     CHECK(tinter_count(&bag, "монеты") == 0);
@@ -1063,6 +1064,124 @@ static void test_dialogs(void)
     free(st);
 }
 
+
+// --- Сумка --------------------------------------------------------------------
+static void test_inventory(void)
+{
+    fprintf(stderr, "\n[сумка]\n");
+
+    tinv_init_defs();
+
+    // Таблица предметов
+    const TItemDef *herb = tinv_def("трава");
+    CHECK(herb != NULL);
+    CHECK(herb->cat == TINV_CAT_HERB);
+    CHECK(herb->usable);
+    CHECK(herb->heal > 0);
+    CHECK(tinv_def("такого нет") == NULL);
+    CHECK(!strcmp(tinv_cat_name(TINV_CAT_CURRENCY), "деньги"));
+
+    TInventory *inv = malloc(sizeof(TInventory));
+    tinv_init(inv);
+    CHECK(inv->used == 0);
+    CHECK(tinv_free_slots(inv) == TINV_SLOTS);
+    CHECK(tinv_count(inv, "трава") == 0);
+
+    // Складывание в одну клетку
+    CHECK(tinv_add(inv, "трава", 3));
+    CHECK(tinv_add(inv, "трава", 2));
+    CHECK(tinv_count(inv, "трава") == 5);
+    CHECK(inv->used == 1);
+
+    // Разные вещи — разные клетки
+    CHECK(tinv_add(inv, "монеты", 15));
+    CHECK(inv->used == 2);
+    CHECK(inv->slots[0].count == 5);
+    CHECK(!strcmp(inv->slots[1].name, "монеты"));
+
+    // Переполнение клетки уходит в следующую
+    tinv_init(inv);
+    CHECK(tinv_add(inv, "трава", TINV_STACK + 10));
+    CHECK(tinv_count(inv, "трава") == TINV_STACK + 10);
+    CHECK(inv->used == 2);
+
+    // Вычитание
+    CHECK(tinv_add(inv, "трава", -(TINV_STACK + 10)));
+    CHECK(tinv_count(inv, "трава") == 0);
+    CHECK(inv->used == 0);
+
+    // Нельзя забрать больше, чем есть
+    tinv_add(inv, "бинт", 2);
+    CHECK(!tinv_consume(inv, "бинт", 3));
+    CHECK(tinv_count(inv, "бинт") == 2);
+    CHECK(tinv_consume(inv, "бинт", 2));
+    CHECK(tinv_count(inv, "бинт") == 0);
+
+    // Полная сумка
+    tinv_init(inv);
+    for (int i = 0; i < TINV_SLOTS; i++)
+    {
+        char nm[16];
+        snprintf(nm, sizeof(nm), "вещь%d", i);
+        CHECK(tinv_add(inv, nm, 1));
+    }
+    CHECK(tinv_free_slots(inv) == 0);
+    CHECK(!tinv_add(inv, "лишняя", 1));   // не влезло
+    CHECK(inv->used == TINV_SLOTS);
+
+    // Уплотнение: дырки закрываются
+    tinv_init(inv);
+    tinv_add(inv, "трава", 1);
+    tinv_add(inv, "монеты", 1);
+    tinv_add(inv, "бинт", 1);
+    inv->slots[0].count = 0;      // дырка в начале
+    tinv_compact(inv);
+    CHECK(inv->used == 2);
+    CHECK(!strcmp(inv->slots[0].name, "монеты"));
+    CHECK(!strcmp(inv->slots[1].name, "бинт"));
+
+    // Использование: бинт лечит и тратится
+    tinv_init(inv);
+    tinv_add(inv, "бинт", 1);
+    tinv_open(inv);
+    CHECK(inv->open);
+
+    int hp = 50;
+    const int hp_max = 100;
+    inv->cursor = 0;
+
+    // Подсовываем нажатие E: логика ввода смотрит на IsKeyPressed, а заглушка
+    // raylib всегда возвращает false — поэтому проверяем эффект напрямую,
+    // тем же путём, что и обработчик.
+    const TItemDef *def = tinv_def(inv->slots[0].name);
+    CHECK(def && def->usable);
+    hp += def->heal;
+    if (hp > hp_max) hp = hp_max;
+    tinv_consume(inv, "бинт", 1);
+    tinv_compact(inv);
+    CHECK(hp == 75);
+    CHECK(inv->used == 0);
+
+    // Лечение не выше максимума
+    hp = 95;
+    hp += def->heal;
+    if (hp > hp_max) hp = hp_max;
+    CHECK(hp == hp_max);
+
+    // Закрытие
+    tinv_close(inv);
+    CHECK(!inv->open);
+
+    // Сумка через взаимодействие: те же числа, что и раньше
+    TInteract inter;
+    tinter_init(&inter);
+    tinter_add_item(&inter, "трава", 4);
+    CHECK(tinter_count(&inter, "трава") == 4);
+    CHECK(inter.bag.used == 1);
+
+    free(inv);
+}
+
 static void test_engine_boot(void)
 {
     fprintf(stderr, "\n[движок: запуск и кадры]\n");
@@ -1089,6 +1208,7 @@ int main(void)
     test_interact();
     test_quests();
     test_dialogs();
+    test_inventory();
     test_engine_boot();
 
     fprintf(stderr, "\n=== итог: %d успешно, %d провалов ===\n", g_pass, g_fail);
