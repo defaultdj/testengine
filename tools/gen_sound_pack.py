@@ -451,7 +451,7 @@ PACK = {
 
 def main():
     ap = argparse.ArgumentParser(description="Собрать пак звуков (синтез, без чужих файлов)")
-    ap.add_argument("--out", default="assets/audio/hl2like", help="куда писать .wav")
+    ap.add_argument("--out", default="assets/audio/synth", help="куда писать .wav")
     ap.add_argument("--gain", type=float, default=1.0, help="общая громкость")
     args = ap.parse_args()
 

@@ -344,9 +344,23 @@ static void s_hum(TBuf *b, float a)      { (void)a; synth_hum(b); }
 // -----------------------------------------------------------------------------
 //  Паки звуков
 // -----------------------------------------------------------------------------
-//  Обходим папку пака: файлы и подпапки. Имя звука = «подпапка/файл» без .wav.
-//  Так структура повторяет Source (physics/, ambient/, buttons/, npc/, ui/),
-//  но содержимое — наше.
+//  Обходим папку пака: файлы и подпапки. Имя звука = «подпапка/файл» без расширения.
+//  Так структура повторяет Source (physics/, ambient/, buttons/, npc/, ui/).
+//  Форматы: .wav и .ogg — raylib читает оба.
+static const char *sound_ext(const char *base)
+{
+    static const char *exts[] = { ".wav", ".ogg", ".flac", ".mp3" };
+    size_t blen = strlen(base);
+
+    for (int i = 0; i < (int)(sizeof(exts)/sizeof(exts[0])); i++)
+    {
+        size_t elen = strlen(exts[i]);
+        if (blen > elen && !strcasecmp(base + blen - elen, exts[i])) return exts[i];
+    }
+
+    return NULL;
+}
+
 static int scan_pack_dir(TAudio *a, const char *dir, const char *prefix, int depth)
 {
     if (!a || depth > 3) return 0;
@@ -364,13 +378,12 @@ static int scan_pack_dir(TAudio *a, const char *dir, const char *prefix, int dep
         for (const char *p = path; *p; p++)
             if (*p == '/') base = p + 1;
 
-        // Папка? Тогда заходим внутрь с префиксом
+        // Папка? Тогда заходим внутрь с префиксом.
         // DirectoryExists() есть не везде (и в тестовой заглушке ведёт себя
         // иначе), поэтому проверяем по расширению: ведём себя предсказуемо.
-        size_t blen = strlen(base);
-        bool is_wav = (blen > 4) && !strcasecmp(base + blen - 4, ".wav");
+        const char *ext = sound_ext(base);
 
-        if (!is_wav)
+        if (!ext)
         {
             char sub_prefix[TAUDIO_NAME_MAX*2];
             if (prefix[0]) snprintf(sub_prefix, sizeof(sub_prefix), "%s/%s", prefix, base);
@@ -380,9 +393,9 @@ static int scan_pack_dir(TAudio *a, const char *dir, const char *prefix, int dep
             continue;
         }
 
-        // Берём только .wav
         size_t len = strlen(base);
-        if (len < 5) continue;
+        size_t ext_len = strlen(ext);
+        if (len <= ext_len) continue;
 
         if (a->pack_count >= TAUDIO_MAX)
         {
@@ -400,7 +413,7 @@ static int scan_pack_dir(TAudio *a, const char *dir, const char *prefix, int dep
         TSample *sm = &a->pack[a->pack_count++];
 
         char stem[TAUDIO_NAME_MAX];
-        int copy = (int)(len - 4);
+        int copy = (int)(len - ext_len);
         if (copy > (int)sizeof(stem) - 1) copy = (int)sizeof(stem) - 1;
         memcpy(stem, base, (size_t)copy);
         stem[copy] = '\0';
@@ -579,8 +592,8 @@ bool taudio_init(TAudio *a, const char *assets_dir)
         }
     }
 
-    // Если рядом с игрой лежит свой .wav — он важнее синтезированного.
-    // Так можно потом заменить любой звук, не трогая код.
+    // Если рядом с игрой лежит свой .wav/.ogg — он важнее синтезированного.
+    // Так можно заменить любой звук, не трогая код.
     {
         const char *names[TSND_COUNT] = {
             "step", "land", "pickup", "coin", "creak", "drip",
@@ -590,16 +603,25 @@ bool taudio_init(TAudio *a, const char *assets_dir)
         for (int i = 0; i < TSND_COUNT; i++)
         {
             char path[600];
-            snprintf(path, sizeof(path), "%s/audio/%s.wav", assets_dir, names[i]);
+            const char *exts[2] = { "wav", "ogg" };
+            bool found = false;
 
-            if (!FileExists(path)) continue;
+            for (int e = 0; e < 2 && !found; e++)
+            {
+                snprintf(path, sizeof(path), "%s/audio/%s.%s", assets_dir, names[i], exts[e]);
+                if (!FileExists(path)) continue;
 
-            Sound custom = LoadSound(path);
-            if (!IsSoundValid(custom)) continue;
+                Sound custom = LoadSound(path);
+                if (!IsSoundValid(custom)) continue;
 
-            if (IsSoundValid(a->sounds[i])) UnloadSound(a->sounds[i]);
-            a->sounds[i] = custom;
-            TLOG_INFO("звук «%s» взят из файла", names[i]);
+                if (IsSoundValid(a->sounds[i])) UnloadSound(a->sounds[i]);
+                a->sounds[i] = custom;
+                found = true;
+            }
+
+            if (!found) continue;
+
+            TLOG_INFO("звук «%s» взят из файла: %s", names[i], path);
         }
     }
 
