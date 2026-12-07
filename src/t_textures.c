@@ -431,10 +431,103 @@ void tsprite_shutdown(TSpriteBank *bank)
 {
     if (!bank) return;
 
+    // Сгенерированные спрайты живут в атласе — отдельно их не выгружаем,
+    // иначе одну и ту же текстуру выгрузили бы шесть раз.
     for (int i = 0; i < bank->count; i++)
-        if (bank->list[i].tex.id > 0) UnloadTexture(bank->list[i].tex);
+    {
+        const TSprite *sp = &bank->list[i];
+        if (sp->segment > 0) continue;                 // это тайл атласа
+        if (sp->tex.id > 0 && sp->tex.id != bank->atlas.id) UnloadTexture(sp->tex);
+    }
 
-    bank->count = 0;
+    if (bank->atlas.id > 0) UnloadTexture(bank->atlas);
+
+    free(bank->atlas_px);
+    memset(bank, 0, sizeof(*bank));
+}
+
+// Номер сегмента в большом «листе» спрайтов. 0 — обычная текстура.
+// Зачем: если рисовать разные большие текстуры подряд, raylib каждый раз
+// заново привязывает текстуру — на 30 кустах это 30 переключений в кадре.
+// Поэтому все спрайты живут в одном атласе 512x512, а номер сегмента
+// говорит шейдеру, какой из 6 тайлов 170x170 брать.
+static int sprite_segment_of(const TSpriteBank *bank, Texture2D tex)
+{
+    for (int i = 0; i < bank->count; i++)
+        if (bank->list[i].tex.id == tex.id) return bank->list[i].segment;
+
+    return 0;
+}
+
+// Создать пустой атлас (все пиксели прозрачные) и положить в него картинку
+// в тайл slot. Пиксели копятся в обычной памяти (atlas_px), на GPU уходят
+// один раз — так что порядок загрузки спрайтов не важен.
+static bool sprite_atlas_put(TSpriteBank *bank, const Image *src, int slot)
+{
+    if (!bank || !src || slot < 0 || slot >= TSPRITE_SEGMENTS) return false;
+    if (!src->data || src->width <= 0 || src->height <= 0) return false;
+
+    if (!bank->atlas_ready)
+    {
+        // Пустой атлас: прозрачный, формат RGBA8 (4 байта на пиксель).
+        Image empty = GenImageColor(TSPRITE_ATLAS, TSPRITE_ATLAS, (Color){ 0, 0, 0, 0 });
+
+        // Копируем пиксели себе: Image владеет своим буфером, и после
+        // UnloadImage() указатель стал бы висячим. Размер мал (1 МБ).
+        size_t bytes = (size_t)TSPRITE_ATLAS*TSPRITE_ATLAS*4;
+        bank->atlas_px = (unsigned char *)malloc(bytes);
+        if (bank->atlas_px && empty.data) memcpy(bank->atlas_px, empty.data, bytes);
+
+        bank->atlas = LoadTextureFromImage(empty);
+        UnloadImage(empty);
+        bank->atlas.width  = TSPRITE_ATLAS;
+        bank->atlas.height = TSPRITE_ATLAS;
+
+        if (bank->atlas.id == 0 || !bank->atlas_px)
+        {
+            free(bank->atlas_px);
+            bank->atlas_px = NULL;
+            return false;
+        }
+
+        // Без мипмапов: атлас, иначе мипмапы соседних тайлов «протекают»
+        // друг в друга и на краях появляется чужая трава.
+        SetTextureFilter(bank->atlas, TEXTURE_FILTER_BILINEAR);
+        SetTextureWrap(bank->atlas, TEXTURE_WRAP_CLAMP);
+
+        bank->atlas_ready = true;
+    }
+
+    int col = slot % TSPRITE_COLS;
+    int row = slot / TSPRITE_COLS;
+    int ox = col*TSPRITE_TILE;
+    int oy = row*TSPRITE_TILE;
+
+    const unsigned char *srcpx = (const unsigned char *)src->data;
+
+    for (int y = 0; y < src->height && y < TSPRITE_TILE; y++)
+    {
+        for (int x = 0; x < src->width && x < TSPRITE_TILE; x++)
+        {
+            int sx = (x*src->width)/TSPRITE_TILE;
+            int sy = (y*src->height)/TSPRITE_TILE;
+
+            const unsigned char *p = srcpx + ((size_t)sy*src->width + sx)*4;
+            unsigned char *d = bank->atlas_px + ((size_t)(oy + y)*TSPRITE_ATLAS + (ox + x))*4;
+
+            d[0] = p[0]; d[1] = p[1]; d[2] = p[2]; d[3] = p[3];
+        }
+    }
+
+    // Обновляем всю текстуру: UpdateTexture умеет только целиком.
+    UpdateTexture(bank->atlas, bank->atlas_px);
+
+    return true;
+}
+
+int tsprite_segment(const TSpriteBank *bank, Texture2D tex)
+{
+    return sprite_segment_of(bank, tex);
 }
 
 Texture2D tsprite_get(TSpriteBank *bank, const char *name, const char *asset_dir)
@@ -462,25 +555,30 @@ Texture2D tsprite_get(TSpriteBank *bank, const char *name, const char *asset_dir
         }
     }
 
-    // 2) нарисовали сами
+    // 2) нарисовали сами — кладём в атлас
     if (tex.id == 0)
     {
         uint32_t seed = 0;
         for (const char *c = name; *c; c++) seed = seed*131u + (unsigned char)*c;
 
-        Image img = gen_herb_sprite(96, seed ? seed : 1u);
-        tex = LoadTextureFromImage(img);
+        Image img = gen_herb_sprite(TSPRITE_TILE, seed ? seed : 1u);
+        int slot = bank->count % TSPRITE_SEGMENTS;
+
+        if (sprite_atlas_put(bank, &img, slot))
+        {
+            tex = bank->atlas;
+            tex.width  = TSPRITE_TILE;
+            tex.height = TSPRITE_TILE;
+        }
+
         UnloadImage(img);
     }
 
     if (tex.id == 0) return none;
 
-    GenTextureMipmaps(&tex);
-    SetTextureFilter(tex, TEXTURE_FILTER_BILINEAR);
-    SetTextureWrap(tex, TEXTURE_WRAP_CLAMP);
-
     TSprite *sp = &bank->list[bank->count++];
     sp->tex = tex;
+    sp->segment = (bank->count <= TSPRITE_SEGMENTS) ? (bank->count - 1) : 0;
     sp->used = true;
     snprintf(sp->name, sizeof(sp->name), "%s", name);
 

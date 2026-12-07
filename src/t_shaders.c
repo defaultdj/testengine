@@ -152,3 +152,72 @@ const char *TR_WORLD_FS =
     "    finalColor = vec4(color, texel.a*colDiffuse.a);\n"
     "}\n"
     "\n";
+
+// -----------------------------------------------------------------------------
+//  Шейдер травы и прочих спрайтов (плоские плоскости крест-накрест)
+// -----------------------------------------------------------------------------
+//  Зачем отдельный, а не  shader мира: в мире альфа ВЕРШИН означает
+//  затенение (255 = свет, ~77 = тень). У плоскостей травы альфа вершин не
+//  задана, то есть 0, и мир-шейдер умножал свет на ноль — трава становилась
+//  почти чёрной с одной стороны и пропадала с другой. Здесь альфа вершин
+//  не используется вообще.
+//
+//  Фичи, без которых плоские спрайты выглядят плохо:
+//    * alphaCut — отбрасываем почти прозрачные пиксели ДО записи в глубину,
+//      иначе листья одной травинки закрывают листья соседней;
+//    * segment — какой тайл атласа 3x2 брать (все пучки в одной текстуре);
+//    * ambient — простая яркость, чтобы трава не светилась в темноте.
+// -----------------------------------------------------------------------------
+const char *TR_SPRITE_VS =
+    "#version 330\n"
+    "\n"
+    "in vec3 vertexPosition;\n"
+    "in vec2 vertexTexCoord;\n"
+    "in vec4 vertexColor;\n"
+    "\n"
+    "uniform mat4 mvp;\n"
+    "\n"
+    "out vec2 fragTexCoord;\n"
+    "out vec4 fragColor;\n"
+    "\n"
+    "void main()\n"
+    "{\n"
+    "    fragTexCoord = vertexTexCoord;\n"
+    "    fragColor = vertexColor;\n"
+    "    gl_Position = mvp*vec4(vertexPosition, 1.0);\n"
+    "}\n";
+
+const char *TR_SPRITE_FS =
+    "#version 330\n"
+    "\n"
+    "in vec2 fragTexCoord;\n"
+    "in vec4 fragColor;\n"
+    "\n"
+    "uniform sampler2D atlas;\n"
+    "uniform int segment;\n"
+    "uniform float ambient;\n"
+    "uniform float alphaCut;\n"
+    "\n"
+    "out vec4 finalColor;\n"
+    "\n"
+    "void main()\n"
+    "{\n"
+    "    // Which tile of the 3x2 atlas is this sprite\n"
+    "    float cellX = 1.0/3.0;\n"
+    "    float cellY = 1.0/2.0;\n"
+    "    int col = segment - (segment/3)*3;\n"
+    "    int row = segment/3;\n"
+    "\n"
+    "    vec2 uv = fragTexCoord;\n"
+    "    uv.x = uv.x*cellX + float(col)*cellX;\n"
+    "    uv.y = uv.y*cellY + float(row)*cellY;\n"
+    "\n"
+    "    vec4 texel = texture(atlas, uv);\n"
+    "\n"
+    "    // Fully transparent pixels are cut away, not blended: otherwise\n"
+    "    // they still write depth and hide the grass behind them.\n"
+    "    if (texel.a < alphaCut) discard;\n"
+    "\n"
+    "    vec3 color = texel.rgb*fragColor.rgb*(0.45 + 0.85*ambient);\n"
+    "    finalColor = vec4(color, texel.a*fragColor.a);\n"
+    "}\n";

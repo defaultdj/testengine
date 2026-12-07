@@ -124,6 +124,9 @@ Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing
 }
 void DrawRectangle(int x, int y, int w, int h, Color color) { (void)x;(void)y;(void)w;(void)h;(void)color; }
 void DrawRectangleLines(int x, int y, int w, int h, Color color) { (void)x;(void)y;(void)w;(void)h;(void)color; }
+void DrawTriangle3D(Vector3 a, Vector3 b, Vector3 c, Color col)
+{ (void)a; (void)b; (void)c; (void)col; }
+
 void DrawLine3D(Vector3 a, Vector3 b, Color c) { (void)a;(void)b;(void)c; }
 void DrawLineEx(Vector2 a, Vector2 b, float thick, Color color)
 { (void)a; (void)b; (void)thick; (void)color; }
@@ -769,6 +772,8 @@ void InitAudioDevice(void) { }
 void CloseAudioDevice(void) { }
 void SetMasterVolume(float volume) { (void)volume; }
 bool IsAudioDeviceReady(void) { return true; }
+
+void UpdateTexture(Texture2D texture, const void *pixels) { (void)texture; (void)pixels; }
 
 Sound LoadSoundFromWave(Wave wave)
 {

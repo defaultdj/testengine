@@ -232,6 +232,7 @@ void DrawCircleLines(int centerX, int centerY, float radius, Color color);
 void DrawTriangle(Vector2 v1, Vector2 v2, Vector2 v3, Color color);
 void DrawRectangleLinesEx(Rectangle rec, float thick, Color color);
 void DrawLine3D(Vector3 a, Vector3 b, Color c);
+void DrawTriangle3D(Vector3 a, Vector3 b, Vector3 c, Color col);
 void DrawCube(Vector3 position, float width, float height, float depth, Color color);
 void DrawCubeWires(Vector3 position, float width, float height, float depth, Color color);
 void DrawLineEx(Vector2 startPos, Vector2 endPos, float thick, Color color);
@@ -348,6 +349,7 @@ void SetMaterialTexture(Material *material, int mapType, Texture2D texture);
 // --- Текстуры и картинки ---
 Texture2D LoadTexture(const char *fileName);
 Texture2D LoadTextureFromImage(Image image);
+void UpdateTexture(Texture2D texture, const void *pixels);
 void UnloadTexture(Texture2D texture);
 bool IsTextureReady(Texture2D texture);
 void GenTextureMipmaps(Texture2D *texture);

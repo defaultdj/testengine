@@ -1640,6 +1640,63 @@ static void test_audio(void)
         CHECK(ttrade_stock_at(tr, 0)->count == 8);
     }
 
+    // ---- Трава: атлас и спрайты ---------------------------------------------
+    {
+        // Атлас должен собраться сам, из кода: файла sprite_herb_1.png нет.
+        TSpriteBank bank = { 0 };
+        Texture2D tex = tsprite_get(&bank, "sprite_herb_1", "assets");
+
+        CHECK(tex.id > 0);
+        CHECK(bank.atlas.id > 0);
+        CHECK(bank.atlas.width == TSPRITE_ATLAS);
+        CHECK(bank.atlas.height == TSPRITE_ATLAS);
+        CHECK(bank.count == 1);
+        CHECK(bank.list[0].segment == 0);
+        CHECK(bank.atlas_px != NULL);
+
+        // Два разных спрайта — два разных тайла одного атласа
+        Texture2D tex2 = tsprite_get(&bank, "sprite_herb_2", "assets");
+        CHECK(tex2.id == tex.id);              // текстура одна (атлас)
+        CHECK(bank.count == 2);
+        CHECK(bank.list[1].segment == 1);
+
+        // Повторный запрос не создаёт новую запись
+        tsprite_get(&bank, "sprite_herb_1", "assets");
+        CHECK(bank.count == 2);
+
+        // Номер сегмента ищется по текстуре
+        CHECK(tsprite_segment(&bank, bank.atlas) == 0);
+
+        tsprite_shutdown(&bank);
+        CHECK(bank.count == 0);
+        CHECK(bank.atlas.id == 0);
+    }
+
+    // ---- Рамка: появление и звук наведения --------------------------------
+    {
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+        tinter_add(in, THING_CHEST, (Vector3){ 0, 0, 1.2f }, "монеты", 3);
+
+        Camera3D cam = test_aim_camera(0, 0);
+        cam.position.y = 0.2f;      // камера у пола: сундук низкий
+
+        // Смотрим на сундук — рамка должна появиться и «проявиться» за ~0.12 с
+        tinter_update(in, cam, 0.016f);
+        CHECK(in->frame_index == 0);
+        CHECK(in->frame_appear < 1.0f);        // только начали
+
+        for (int i = 0; i < 20; i++) tinter_update(in, cam, 0.016f);
+        CHECK(in->frame_appear >= 1.0f);        // полностью проявилась
+
+        // Ушли взглядом — рамки нет
+        Camera3D away = test_aim_camera(0, 0);
+        away.target = (Vector3){ 0, 1.6f, -10.0f };
+        in->frame_timer = 0.0f;
+        for (int i = 0; i < 5; i++) tinter_update(in, away, 0.016f);
+        CHECK(in->frame_index == -1);
+    }
+
     // ---- Скрытое содержимое сундуков ----------------------------------------
     {
         TInteract *in = &shared_inter_storage;

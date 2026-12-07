@@ -120,6 +120,8 @@ typedef struct TInteract {
     char     box_toast[128];
 
     int   frame_index;         // -1 — рамки нет
+    float frame_appear;        // 0..1 — рамка «проявляется» углами
+    int   frame_sound_lock;    // 1 — звук наведения уже сыгран на этот объект
     float frame_timer;         // сколько ещё держать после действия
     char  frame_message[128];  // «взял: полынь» — под рамкой
     float frame_msg_alpha;
@@ -183,7 +185,14 @@ void tinter_draw(const TInteract *in, Vector3 player_pos);
 
 // Текстура для травы (рисуется двумя плейнами крест-накрест).
 // Вызывается один раз при загрузке: tinter_set_herb_texture(tsprite_get(...)).
-void tinter_set_herb_texture(Texture2D tex);
+void tinter_set_herb_texture(Texture2D tex, int segment);
+
+// Яркость травы (обычно то же значение, что render.ambient из конфига).
+void tinter_set_herb_lighting(float ambient);
+
+// Отдельный проход отрисовки травы: внутри BeginMode3D, после мешей мира.
+// time — секунды с начала игры (для покачивания на ветру).
+void tinter_draw_plants(const TInteract *in, Camera3D cam, float time);
 
 // Прицел + подсказка "[E] …". Вызывать ВНЕ BeginMode3D (в конце кадра).
 void tinter_draw_hud(const TInteract *in);

@@ -188,10 +188,11 @@ static bool engine_init(TEngine *e)
 
     // Спрайт травы: assets/textures/sprite_herb_1.png, а если файла нет —
     // нарисуем пучок сами. Дальше трава в мире рисуется двумя плоскостями
-    // крест-накрест (см. draw_herb_cross в t_interact.c).
+    // крест-накрест (см. herb_draw_one в t_interact.c).
     {
         Texture2D herb = tsprite_get(&e->sprites, "sprite_herb_1", assets_dir);
-        tinter_set_herb_texture(herb);
+        tinter_set_herb_texture(herb, tsprite_segment(&e->sprites, herb));
+        tinter_set_herb_lighting(e->cfg.ambient);
     }
 
     // ---- Уровень --------------------------------------------------------
@@ -856,6 +857,21 @@ static void engine_frame(TEngine *e)
             tinter_update(&e->interact, aim_cam, dt);
         }
 
+        // Тихий «затвор камеры» в момент, когда прицел впервые цепляет
+        // объект. В Deus Ex наведение всегда отзывалось звуком — без него
+        // рамка появляется «молча» и её легко не заметить.
+        if (!e->freelook && e->interact.focused >= 0 &&
+            e->interact.frame_sound_lock == 0)
+        {
+            e->interact.frame_sound_lock = 1;
+
+            // Щелчок + очень тихий второй слой: вместе похоже на затвор.
+            if (!taudio_play_named(&e->audio, "buttons/click", 1.45f, 0.32f))
+                taudio_play(&e->audio, TSND_PICKUP, 1.6f);
+
+            taudio_play_named(&e->audio, "physics/thud_soft", 2.0f, 0.12f);
+        }
+
         if (!e->freelook)
         {
             if (e->from_qmap)
@@ -981,6 +997,12 @@ static void engine_frame(TEngine *e)
     BeginMode3D(cam);
 
     tworld_draw(&e->world);
+
+    // Трава — свой проход: свой шейдер (альфа != тень), отключённая запись
+    // глубины и discard прозрачных пикселей. Рисуем ПОСЛЕ мира, иначе трава
+    // за стеной проступит сквозь неё.
+    tinter_draw_plants(&e->interact, cam, e->play_time);
+
     tinter_draw(&e->interact, e->player.position);
     tasset_draw(&e->assets);
 

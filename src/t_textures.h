@@ -32,19 +32,38 @@ typedef enum {
 
 // Спрайты для «крестов» в мире (трава, кусты): 4 вида, рисуются двумя
 // плоскостями крест-накрест. Свои картинки — assets/textures/sprite_herb_1.png
-#define TSPRITE_MAX 8
+// ВСЕ спрайты травы живут в одном атласе 512x512, по 6 тайлов 3x2.
+// Зачем именно атлас: соседние кустики травы накладываются друг на друга,
+// и в обычном альфа-смешивании точки соприкосновения становятся ВИДИМО
+// темнее (альфа двух спрайтов складывается дважды — известная беда
+// полупрозрачных плоскостей). Если всё в одной текстуре, рисуем её первым
+// проходом без записи в буфер глубины — и наложение перестаёт темнить.
+#define TSPRITE_TILE     170
+#define TSPRITE_ATLAS    512
+#define TSPRITE_COLS     3
+#define TSPRITE_ROWS     2
+#define TSPRITE_SEGMENTS (TSPRITE_COLS*TSPRITE_ROWS)
+#define TSPRITE_MAX      8
 #define TSPRITE_NAME_MAX 40
 
 typedef struct TSprite {
-    Texture2D tex;
+    Texture2D tex;        // у сгенерированных — общий атлас
+    int       segment;    // какой тайл атласа (0..5), 0 — обычная текстура
     char      name[TSPRITE_NAME_MAX];
     bool      used;
 } TSprite;
 
 typedef struct TSpriteBank {
-    TSprite list[TSPRITE_MAX];
-    int     count;
+    TSprite   list[TSPRITE_MAX];
+    int       count;
+
+    Texture2D atlas;      // 512x512 с прозрачностью
+    unsigned char *atlas_px;   // CPU-копия пикселей, пока заполняем
+    bool      atlas_ready;
 } TSpriteBank;
+
+// Номер тайла атласа для этой текстуры (0 — обычная текстура, не атлас).
+int tsprite_segment(const TSpriteBank *bank, Texture2D tex);
 
 // Загрузить спрайт по имени (assets/textures/<name>.png), если ещё не загружен.
 // Нет файла — нарисуем процедурную траву нужного вида.
