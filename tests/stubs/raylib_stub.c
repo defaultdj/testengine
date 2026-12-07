@@ -738,8 +738,41 @@ void SetTextLineSpacing(int spacing) { (void)spacing; }
 bool IsKeyDown(int key) { (void)key; return false; }
 bool IsKeyPressed(int key) { (void)key; return false; }
 bool IsKeyReleased(int key) { (void)key; return false; }
-bool IsMouseButtonDown(int button) { (void)button; return false; }
-bool IsMouseButtonPressed(int button) { (void)button; return false; }
+// Управляемая мышь для тестов: позиция и кнопки. По умолчанию — как раньше,
+// «мышь в центре, ничего не нажато», поэтому старые тесты не меняются.
+static Vector2 g_mouse_pos = { 640.0f, 360.0f };
+static bool    g_mouse_down[3] = { false, false, false };
+static bool    g_mouse_pressed[3] = { false, false, false };
+static bool    g_mouse_released[3] = { false, false, false };
+
+void stub_mouse_set(float x, float y) { g_mouse_pos = (Vector2){ x, y }; }
+void stub_mouse_button(int button, bool down)
+{
+    if (button < 0 || button > 2) return;
+
+    if (down && !g_mouse_down[button]) g_mouse_pressed[button] = true;
+    if (!down && g_mouse_down[button]) g_mouse_released[button] = true;
+
+    g_mouse_down[button] = down;
+}
+
+// Вызывается тестовым каркасом в конце кадра: снимает «нажали/отпустили».
+void stub_mouse_end_frame(void)
+{
+    for (int i = 0; i < 3; i++) { g_mouse_pressed[i] = false; g_mouse_released[i] = false; }
+}
+
+bool IsMouseButtonDown(int button)
+{
+    if (button < 0 || button > 2) return false;
+    return g_mouse_down[button];
+}
+
+bool IsMouseButtonPressed(int button)
+{
+    if (button < 0 || button > 2) return false;
+    return g_mouse_pressed[button];
+}
 
 void DrawCircle(int centerX, int centerY, float radius, Color color)
 {
@@ -846,7 +879,11 @@ bool CheckCollisionPointRec(Vector2 point, Rectangle rec)
     return point.x >= rec.x && point.y >= rec.y
         && point.x < rec.x + rec.width && point.y < rec.y + rec.height;
 }
-bool IsMouseButtonReleased(int button) { (void)button; return false; }
+bool IsMouseButtonReleased(int button)
+{
+    if (button < 0 || button > 2) return false;
+    return g_mouse_released[button];
+}
 
 // Настоящая перспективная проекция: та же математика, что в raylib,
 // только без GL. Нужна тестам прицела — раньше здесь был грубый
@@ -896,7 +933,7 @@ Vector2 GetWorldToScreen(Vector3 position, Camera3D camera)
     return (Vector2){ sx, sy };
 }
 
-Vector2 GetMousePosition(void) { return (Vector2){ 640.0f, 360.0f }; }
+Vector2 GetMousePosition(void) { return g_mouse_pos; }
 Vector2 GetMouseDelta(void) { return (Vector2){ 0.0f, 0.0f }; }
 void SetMousePosition(int x, int y) { (void)x; (void)y; }
 void DisableCursor(void) { bump("DisableCursor"); }

@@ -49,6 +49,7 @@ static int g_fail = 0;
 } while (0)
 
 static TInteract shared_inter_storage;
+static TInventory shared_bag_storage;
 
 static Camera3D test_aim_camera(float x, float z);
 
@@ -1644,6 +1645,177 @@ static void test_audio(void)
         // В следующий раз товар копится: ресурс не тупик, но и не бесконечен
         CHECK(ttrade_restock_if(tr, 3));
         CHECK(ttrade_stock_at(tr, 0)->count == 8);
+    }
+
+    // ---- Сумка: окно в духе Win95 -------------------------------------------
+    {
+        // Окно должно быть настоящим: заголовок, крестик, два столбика
+        // слотов, отдельные деньги и мусорка внизу.
+        TInventory *inv = &shared_bag_storage;
+        tinv_init(inv);
+        tinv_init_defs();
+
+        CHECK(inv->win_x < 0.0f);          // ещё не поставлено
+
+        tinv_open(inv);
+        CHECK(inv->win_x >= 0.0f);         // встало по центру
+
+        Rectangle w = tinv_window_rect(inv);
+        CHECK(w.width > 100.0f);
+        CHECK(w.height > 200.0f);
+
+        // Крестик — внутри заголовка, справа
+        Rectangle c = tinv_close_rect(inv);
+        Rectangle t = tinv_title_rect(inv);
+        CHECK(c.x > w.x + w.width*0.5f);
+        CHECK(c.y >= w.y && c.y + c.height <= w.y + t.height);
+
+        // 12 слотов = 2 столбика по 6: второй столбик правее первого,
+        // седьмой слот — верх второго столбика.
+        Rectangle s0 = tinv_slot_rect(inv, 0);
+        Rectangle s5 = tinv_slot_rect(inv, 5);
+        Rectangle s6 = tinv_slot_rect(inv, 6);
+
+        CHECK(s6.x > s0.x);                     // второй столбик правее
+        CHECK(fabsf(s6.y - s0.y) < 0.01f);      // начинается с той же высоты
+        CHECK(s5.y > s0.y);                     // в столбике — вниз
+
+        // Деньги и мусорка — НИЖЕ сетки, рядом друг с другом
+        Rectangle money = tinv_money_rect(inv);
+        Rectangle trash = tinv_trash_rect(inv);
+
+        CHECK(money.y > s5.y);
+        CHECK(trash.y == money.y);
+        CHECK(trash.x > money.x);
+
+        // Попадание мышью совпадает с картинкой
+        Vector2 in_slot = { s0.x + s0.width*0.5f, s0.y + s0.height*0.5f };
+        CHECK(tinv_hit_slot(inv, in_slot) == 0);
+
+        Vector2 in_money = { money.x + 2.0f, money.y + 2.0f };
+        CHECK(tinv_hit_slot(inv, in_money) == TINV_HIT_MONEY);
+
+        Vector2 in_trash = { trash.x + 2.0f, trash.y + 2.0f };
+        CHECK(tinv_hit_slot(inv, in_trash) == TINV_HIT_TRASH);
+
+        // Клик мимо окна ни во что не попадает
+        CHECK(tinv_hit_slot(inv, (Vector2){ 5.0f, 5.0f }) == -1);
+    }
+
+    // ---- Сумка: перетаскивание предметов ------------------------------------
+    {
+        TInventory *inv = &shared_bag_storage;
+        tinv_init(inv);
+        tinv_open(inv);
+
+        tinv_add(inv, "трава", 3);
+        tinv_add(inv, "бинт", 2);
+
+        CHECK(!strcmp(inv->slots[0].name, "трава"));
+        CHECK(inv->slots[0].count == 3);
+
+        // Поменять местами два слота
+        CHECK(tinv_swap_slots(inv, 0, 1));
+        CHECK(!strcmp(inv->slots[0].name, "бинт"));
+        CHECK(!strcmp(inv->slots[1].name, "трава"));
+
+        // Один и тот же слот — не ошибка, просто ничего не делаем
+        CHECK(!tinv_swap_slots(inv, 0, 0));
+
+        // Мусорка: выбрасывает ОДИН предмет, а не всю стопку
+        CHECK(tinv_drop_slot(inv, 1));
+        CHECK(inv->slots[1].count == 2);
+
+        CHECK(tinv_drop_slot(inv, 1));
+        CHECK(tinv_drop_slot(inv, 1));
+        CHECK(inv->slots[1].count == 0);
+        CHECK(inv->slots[1].name[0] == '\0');   // слот чистый, не «призрак»
+
+        // Из пустого слота ничего не выбросить
+        CHECK(!tinv_drop_slot(inv, 1));
+    }
+
+    // ---- Сумка: перетаскивание мышью и перетаскивание окна ------------------
+    {
+        TInventory *inv = &shared_bag_storage;
+        tinv_init(inv);
+        tinv_open(inv);
+
+        tinv_add(inv, "трава", 2);
+        tinv_add(inv, "монеты", 5);
+
+        // --- Перетащили окно за заголовок ---
+        Rectangle before = tinv_window_rect(inv);
+        Rectangle title = tinv_title_rect(inv);
+
+        // Сначала «конец кадра» — он гасит прошлые нажатия, потом жмём.
+        stub_mouse_end_frame();
+        stub_mouse_set(title.x + 40.0f, title.y + 8.0f);
+        stub_mouse_button(MOUSE_BUTTON_LEFT, true);
+
+        CHECK(tinv_input(inv, NULL));           // схватили за заголовок
+        CHECK(inv->dragging);
+
+        // Тащим в сторону и отпускаем
+        stub_mouse_set(title.x + 140.0f, title.y + 68.0f);
+        CHECK(tinv_input(inv, NULL));
+
+        stub_mouse_button(MOUSE_BUTTON_LEFT, false);
+        CHECK(tinv_input(inv, NULL));
+        stub_mouse_end_frame();
+
+        Rectangle after = tinv_window_rect(inv);
+        CHECK(after.x > before.x + 50.0f);      // окно уехало за мышью
+        CHECK(after.y > before.y + 30.0f);
+        CHECK(!inv->dragging);
+
+        // --- Перетащили предмет из слота 0 на мусорку ---
+        tinv_init(inv);
+        tinv_open(inv);
+        tinv_add(inv, "трава", 2);
+
+        Rectangle s0 = tinv_slot_rect(inv, 0);
+        Rectangle tr = tinv_trash_rect(inv);
+
+        stub_mouse_end_frame();
+        stub_mouse_set(s0.x + s0.width*0.5f, s0.y + s0.height*0.5f);
+        stub_mouse_button(MOUSE_BUTTON_LEFT, true);
+
+        CHECK(tinv_input(inv, NULL));
+        CHECK(inv->drag_slot == 0);             // взяли предмет
+
+        stub_mouse_end_frame();
+        stub_mouse_set(tr.x + tr.width*0.5f, tr.y + tr.height*0.5f);
+        stub_mouse_button(MOUSE_BUTTON_LEFT, false);
+        CHECK(tinv_input(inv, NULL));
+        stub_mouse_end_frame();
+
+        CHECK(inv->drag_slot == -1);
+        CHECK(tinv_count(inv, "трава") == 1);   // один выбросили, один остался
+    }
+
+    // ---- Сумка: крестик закрывает -------------------------------------------
+    {
+        TInventory *inv = &shared_bag_storage;
+        tinv_init(inv);
+        tinv_open(inv);
+        CHECK(inv->open);
+
+        Rectangle c = tinv_close_rect(inv);
+        stub_mouse_set(c.x + c.width*0.5f, c.y + c.height*0.5f);
+
+        // Нажали и отпустили над крестиком
+        stub_mouse_end_frame();
+        stub_mouse_button(MOUSE_BUTTON_LEFT, true);
+        CHECK(tinv_input(inv, NULL));
+        stub_mouse_button(MOUSE_BUTTON_LEFT, false);
+
+        CHECK(!tinv_input(inv, NULL));          // вернул false = закрылась
+        CHECK(!inv->open);
+        stub_mouse_end_frame();
+
+        // Мышь вернули на место, чтобы не влиять на другие тесты
+        stub_mouse_set(640.0f, 360.0f);
     }
 
     // ---- Трава: атлас и спрайты ---------------------------------------------

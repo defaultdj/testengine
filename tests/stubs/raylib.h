@@ -389,6 +389,13 @@ bool IsKeyReleased(int key);
 bool IsMouseButtonDown(int button);
 Vector2 GetWorldToScreen(Vector3 position, Camera3D camera);
 Vector2 GetMousePosition(void);
+
+// ---- Управляемая мышь для тестов -------------------------------------------
+// Настоящий raylib такого не умеет: это только для заглушки. Тесты ставят
+// курсор в точку и «нажимают» кнопку, чтобы проверить интерфейс.
+void stub_mouse_set(float x, float y);
+void stub_mouse_button(int button, bool down);
+void stub_mouse_end_frame(void);
 bool IsMouseButtonPressed(int button);
 bool CheckCollisionPointRec(Vector2 point, Rectangle rec);
 

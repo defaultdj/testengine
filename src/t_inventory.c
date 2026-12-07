@@ -4,6 +4,7 @@
 #include "t_inventory.h"
 #include "t_health.h"
 #include "t_hud.h"
+#include "t_ui.h"
 #include "t_log.h"
 
 // -----------------------------------------------------------------------------
@@ -179,6 +180,12 @@ void tinv_init(TInventory *inv)
     inv->hovered = -1;
     inv->holding = -1;
     inv->menu_slot = -1;
+
+    // Окно ещё не поставлено: -1 значит «поставить по центру при открытии».
+    inv->win_x = -1.0f;
+    inv->win_y = -1.0f;
+    inv->drag_slot = -1;
+    inv->hover_trash = 0;
 }
 
 static void recount(TInventory *inv)
@@ -472,6 +479,13 @@ void tinv_open(TInventory *inv)
     inv->menu_slot = -1;
     inv->holding = -1;
     inv->hovered = -1;
+    inv->drag_slot = -1;
+    inv->dragging = false;
+    inv->hover_trash = 0;
+
+    // Первое открытие — окно по центру. Дальше оно остаётся там, куда его
+    // перетащили: игрок сам выбрал место.
+    if (inv->win_x < 0.0f || inv->win_y < 0.0f) tinv_center_window(inv);
 }
 
 void tinv_close(TInventory *inv)
@@ -480,81 +494,197 @@ void tinv_close(TInventory *inv)
     inv->open = false;
     inv->menu_mode = TINV_MENU_NONE;
     inv->holding = -1;
+    inv->drag_slot = -1;
+    inv->dragging = false;
 }
 
 // -----------------------------------------------------------------------------
-//  Геометрия экрана — одна функция на всех, чтобы клик и отрисовка совпадали
+//  Геометрия окна
 // -----------------------------------------------------------------------------
-//  Слоты идут колонкой у правого края: 2 колонки по 6 слотов — компактно и
-//  не закрывает середину экрана. Снизу отдельный слот денег.
-typedef struct TInvLayout {
-    int   cols, rows;
-    float cell, gap;
-    float x, y;            // левый верхний угол сетки
-    float money_y;
-    Rectangle rects[TINV_SLOTS];
-    Rectangle money_rect;
-    Rectangle menu_rect[3];
-    int       menu_items;      // 2 или 3 — сколько пунктов реально в меню
-} TInvLayout;
+//  Окно — настоящий прямоугольник с заголовком, а не «панель у края».
+//  Размеры считаем ОТ содержимого и держим в одном месте: клик и отрисовка
+//  обязаны видеть одно и то же, иначе после перетаскивания нажатия уезжают.
+//
+//  Сетка: 2 столбика по 6 слотов. Два столбика — это 12 слотов ровно, и
+//  так сумка не растягивается в длинную ленту через пол-экрана.
+#define TINV_COLS      2
+#define TINV_ROWS      6
+#define TINV_CELL      48.0f
+#define TINV_GAP       4.0f
+#define TINV_PAD       10.0f
+#define TINV_TITLE     22.0f
 
-static void layout_build(TInvLayout *L, int sw, int sh, bool menu_open, int menu_slot,
-                         int menu_items)
+static void layout_build(Rectangle win, Rectangle *rects, Rectangle *money,
+                         Rectangle *trash)
 {
-    memset(L, 0, sizeof(*L));
-
-    L->cols = 2;
-    L->rows = (TINV_SLOTS + 1)/2;      // 6 строк на 12 слотов
-    L->cell = 54.0f;
-    L->gap = 6.0f;
-
-    float grid_w = L->cols*L->cell + (L->cols - 1)*L->gap;
-    float grid_h = L->rows*L->cell + (L->rows - 1)*L->gap;
-
-    L->x = (float)sw - grid_w - 18.0f;
-    L->y = ((float)sh - grid_h)*0.5f - 30.0f;
-    if (L->y < 16.0f) L->y = 16.0f;
+    // Внутренняя область: отступ на фаску + место под заголовок
+    float x0 = win.x + TINV_PAD;
+    float y0 = win.y + TINV_TITLE + TINV_PAD;
 
     for (int i = 0; i < TINV_SLOTS; i++)
     {
-        int col = i % L->cols;
-        int row = i / L->cols;
+        int col = i / TINV_ROWS;          // сначала заполняем первый столбик
+        int row = i % TINV_ROWS;
 
-        Rectangle r;
-        r.x = L->x + col*(L->cell + L->gap);
-        r.y = L->y + row*(L->cell + L->gap);
-        r.width = L->cell;
-        r.height = L->cell;
-        L->rects[i] = r;
+        rects[i].x = x0 + col*(TINV_CELL + TINV_GAP);
+        rects[i].y = y0 + row*(TINV_CELL + TINV_GAP);
+        rects[i].width = TINV_CELL;
+        rects[i].height = TINV_CELL;
     }
 
-    // Слот денег — под сеткой, на всю ширину
-    L->money_rect.x = L->x;
-    L->money_rect.y = L->y + grid_h + 10.0f;
-    L->money_rect.width = grid_w;
-    L->money_rect.height = 46.0f;
+    // Нижний ряд: слот денег слева, мусорка справа. Один и тот же размер,
+    // чтобы сумка не выглядела собранной из разных деталей.
+    float bottom_y = y0 + TINV_ROWS*(TINV_CELL + TINV_GAP) + TINV_GAP + 2.0f;
 
-    // Меню по ПКМ — слева от слота
-    if (menu_open && menu_slot >= 0)
+    money->x = x0;
+    money->y = bottom_y;
+    money->width = TINV_CELL*1.6f;
+    money->height = 40.0f;
+
+    trash->x = x0 + money->width + TINV_GAP;
+    trash->y = bottom_y;
+    trash->width = TINV_CELL*1.4f;
+    trash->height = 40.0f;
+}
+
+// Размер окна выводим из сетки, чтобы ничего не задавать дважды.
+static void window_size(float *w, float *h)
+{
+    float grid_w = TINV_COLS*TINV_CELL + (TINV_COLS - 1)*TINV_GAP;
+    float grid_h = TINV_ROWS*TINV_CELL + (TINV_ROWS - 1)*TINV_GAP;
+
+    *w = grid_w + TINV_PAD*2;
+    *h = TINV_TITLE + TINV_PAD*2 + grid_h + TINV_GAP + 2.0f + 40.0f + TINV_PAD;
+}
+
+void tinv_center_window(TInventory *inv)
+{
+    if (!inv) return;
+
+    float w, h;
+    window_size(&w, &h);
+
+    inv->win_x = ((float)GetScreenWidth() - w)*0.5f;
+    inv->win_y = ((float)GetScreenHeight() - h)*0.5f;
+
+    if (inv->win_x < 4.0f) inv->win_x = 4.0f;
+    if (inv->win_y < 4.0f) inv->win_y = 4.0f;
+}
+
+Rectangle tinv_window_rect(TInventory *inv)
+{
+    Rectangle r = { 0 };
+
+    if (!inv) return r;
+
+    // Ещё не ставили (или открыли впервые в этом запуске) — по центру.
+    if (inv->win_x < 0.0f || inv->win_y < 0.0f) tinv_center_window(inv);
+
+    float w, h;
+    window_size(&w, &h);
+
+    r.x = inv->win_x;
+    r.y = inv->win_y;
+    r.width = w;
+    r.height = h;
+
+    // Не даём утащить окно за пределы экрана: заголовок всегда остаётся
+    // доступен, иначе окно «теряется» и его невозможно вернуть.
+    float sw = (float)GetScreenWidth(), sh = (float)GetScreenHeight();
+    if (r.x > sw - 60.0f) r.x = sw - 60.0f;
+    if (r.y > sh - 30.0f) r.y = sh - 30.0f;
+    if (r.x < -r.width + 60.0f) r.x = -r.width + 60.0f;
+    if (r.y < 0.0f) r.y = 0.0f;
+
+    return r;
+}
+
+Rectangle tinv_title_rect(TInventory *inv)
+{
+    Rectangle w = tinv_window_rect(inv);
+
+    Rectangle t = { w.x, w.y, w.width, TINV_TITLE };
+    return t;
+}
+
+Rectangle tinv_close_rect(TInventory *inv)
+{
+    Rectangle w = tinv_window_rect(inv);
+
+    Rectangle c = { w.x + w.width - 19.0f, w.y + 3.0f, 16.0f, 16.0f };
+    return c;
+}
+
+Rectangle tinv_slot_rect(TInventory *inv, int slot)
+{
+    Rectangle rects[TINV_SLOTS], money, trash;
+    layout_build(tinv_window_rect(inv), rects, &money, &trash);
+
+    if (slot < 0 || slot >= TINV_SLOTS) return (Rectangle){ 0 };
+    return rects[slot];
+}
+
+Rectangle tinv_money_rect(TInventory *inv)
+{
+    Rectangle rects[TINV_SLOTS], money, trash;
+    layout_build(tinv_window_rect(inv), rects, &money, &trash);
+    return money;
+}
+
+Rectangle tinv_trash_rect(TInventory *inv)
+{
+    Rectangle rects[TINV_SLOTS], money, trash;
+    layout_build(tinv_window_rect(inv), rects, &money, &trash);
+    return trash;
+}
+
+int tinv_hit_slot(TInventory *inv, Vector2 point)
+{
+    Rectangle rects[TINV_SLOTS], money, trash;
+    layout_build(tinv_window_rect(inv), rects, &money, &trash);
+
+    for (int i = 0; i < TINV_SLOTS; i++)
+        if (CheckCollisionPointRec(point, rects[i])) return i;
+
+    if (CheckCollisionPointRec(point, money)) return TINV_HIT_MONEY;
+    if (CheckCollisionPointRec(point, trash)) return TINV_HIT_TRASH;
+
+    return -1;
+}
+
+// -----------------------------------------------------------------------------
+//  Перетаскивание предметов
+// -----------------------------------------------------------------------------
+bool tinv_swap_slots(TInventory *inv, int a, int b)
+{
+    if (!inv) return false;
+    if (a < 0 || a >= TINV_SLOTS || b < 0 || b >= TINV_SLOTS) return false;
+    if (a == b) return false;
+
+    TInvSlot tmp = inv->slots[a];
+    inv->slots[a] = inv->slots[b];
+    inv->slots[b] = tmp;
+
+    return true;
+}
+
+bool tinv_drop_slot(TInventory *inv, int slot)
+{
+    if (!inv) return false;
+    if (slot < 0 || slot >= TINV_SLOTS) return false;
+    if (inv->slots[slot].count <= 0) return false;
+
+    inv->slots[slot].count--;
+
+    // Слот опустел — чистим имя, иначе останется «призрак» предмета.
+    if (inv->slots[slot].count <= 0)
     {
-        Rectangle s = L->rects[menu_slot];
-        float mw = 150.0f, mh = 26.0f;
-        L->menu_items = menu_items;
-
-        for (int i = 0; i < 3; i++)
-        {
-            Rectangle m;
-            m.x = s.x - mw - 8.0f;
-            m.y = s.y + i*(mh + 2.0f);
-            m.width = mw;
-            m.height = mh;
-
-            // Не вылезаем за левый край
-            if (m.x < 8.0f) m.x = s.x + s.width + 8.0f;
-
-            L->menu_rect[i] = m;
-        }
+        inv->slots[slot].count = 0;
+        inv->slots[slot].name[0] = '\0';
     }
+
+    tinv_compact(inv);
+    return true;
 }
 
 // -----------------------------------------------------------------------------
@@ -575,12 +705,6 @@ static void say(TInventory *inv, const char *text)
 {
     snprintf(inv->message, sizeof(inv->message), "%s", text);
     inv->message_timer = 2.5f;
-}
-
-static void transfer_money_to_stash(TInventory *inv)
-{
-    // Заглушка на будущее: обмен/торговля.
-    T_UNUSED(inv);
 }
 
 static void use_item(TInventory *inv, int slot, THealth *health)
@@ -657,24 +781,40 @@ static void use_item(TInventory *inv, int slot, THealth *health)
     say(inv, def->use_text[0] ? def->use_text : "использовано");
 }
 
+// Меню по правой кнопке: сколько в нём пунктов.
+static int menu_item_count(TInventory *inv)
+{
+    if (inv->menu_mode != TINV_MENU_ITEM) return 0;
+    if (inv->menu_slot < 0 || inv->menu_slot >= TINV_SLOTS) return 0;
+
+    return item_actionable(inv->slots[inv->menu_slot].name) ? 3 : 2;
+}
+
+static Rectangle menu_rect(TInventory *inv, int index)
+{
+    Rectangle s = tinv_slot_rect(inv, inv->menu_slot);
+
+    float mw = 150.0f, mh = 24.0f;
+
+    Rectangle m;
+    m.x = s.x + s.width + 6.0f;
+    m.y = s.y + index*(mh + 2.0f);
+    m.width = mw;
+    m.height = mh;
+
+    // У правого края экрана меню развернётся влево, чтобы не уехать за край
+    if (m.x + mw > (float)GetScreenWidth() - 4.0f)
+        m.x = s.x - mw - 6.0f;
+
+    return m;
+}
+
 bool tinv_input(TInventory *inv, THealth *health)
 {
     if (!inv || !inv->open) return false;
 
-    int sw = GetScreenWidth();
-    int sh = GetScreenHeight();
-
-    // Сколько пунктов в меню: у несъедобных предметов нет «использовать».
-    int menu_items = 3;
-    if (inv->menu_mode == TINV_MENU_ITEM && inv->menu_slot >= 0 &&
-        inv->menu_slot < TINV_SLOTS &&
-        !item_actionable(inv->slots[inv->menu_slot].name))
-        menu_items = 2;
-
-    TInvLayout L;
-    layout_build(&L, sw, sh, inv->menu_mode != TINV_MENU_NONE, inv->menu_slot, menu_items);
-
     Vector2 mouse = GetMousePosition();
+    Rectangle win = tinv_window_rect(inv);
 
     // ---- Закрыть -------------------------------------------------------------
     if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_I) || IsKeyPressed(KEY_TAB))
@@ -695,19 +835,56 @@ bool tinv_input(TInventory *inv, THealth *health)
         return false;
     }
 
+    // ---- Крестик в заголовке -------------------------------------------------
+    if (CheckCollisionPointRec(mouse, tinv_close_rect(inv)) &&
+        IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
+    {
+        tinv_close(inv);
+        return false;
+    }
+
     if (inv->message_timer > 0.0f) inv->message_timer -= GetFrameTime();
 
+    // Сдвиг окна, если его тащат за заголовок
+    inv->win_x = win.x;
+    inv->win_y = win.y;
+
+    // ---- Перетаскивание окна за заголовок ------------------------------------
+    if (inv->dragging)
+    {
+        inv->win_x = mouse.x - inv->drag_dx;
+        inv->win_y = mouse.y - inv->drag_dy;
+
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) inv->dragging = false;
+
+        // Пока тащим окно, со слотами ничего не делаем
+        return true;
+    }
+
+    if (CheckCollisionPointRec(mouse, tinv_title_rect(inv)) &&
+        !CheckCollisionPointRec(mouse, tinv_close_rect(inv)) &&
+        IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+    {
+        inv->dragging = true;
+        inv->drag_dx = mouse.x - inv->win_x;
+        inv->drag_dy = mouse.y - inv->win_y;
+        return true;
+    }
+
     // ---- Наведение -----------------------------------------------------------
-    inv->hovered = -1;
-    for (int i = 0; i < TINV_SLOTS; i++)
-        if (CheckCollisionPointRec(mouse, L.rects[i])) { inv->hovered = i; break; }
+    int hit = tinv_hit_slot(inv, mouse);
+
+    inv->hovered = (hit >= 0) ? hit : -1;
+    inv->hover_trash = (hit == TINV_HIT_TRASH) ? 1 : 0;
 
     // ---- Меню по правой кнопке ----------------------------------------------
     if (inv->menu_mode == TINV_MENU_ITEM)
     {
-        for (int i = 0; i < L.menu_items; i++)
+        int items = menu_item_count(inv);
+
+        for (int i = 0; i < items; i++)
         {
-            if (!CheckCollisionPointRec(mouse, L.menu_rect[i])) continue;
+            if (!CheckCollisionPointRec(mouse, menu_rect(inv, i))) continue;
             inv->menu_choice = i;
             break;
         }
@@ -722,7 +899,6 @@ bool tinv_input(TInventory *inv, THealth *health)
 
             if (slot >= 0 && slot < TINV_SLOTS && inv->slots[slot].count > 0)
             {
-                // Если «использовать» скрыт, нулевой пункт — уже «совместить».
                 bool can_use = item_actionable(inv->slots[slot].name);
                 int kind = can_use ? choice : choice + 1;
 
@@ -732,7 +908,6 @@ bool tinv_input(TInventory *inv, THealth *health)
                 }
                 else if (kind == 1)
                 {
-                    // «Совместить»: берём предмет в руку
                     inv->holding = slot;
                     snprintf(inv->message, sizeof(inv->message),
                              "%s в руке — кликни второй предмет", inv->slots[slot].name);
@@ -740,11 +915,9 @@ bool tinv_input(TInventory *inv, THealth *health)
                 }
                 else
                 {
-                    // «Выкинуть»
                     char nm[TINV_NAME_MAX];
                     snprintf(nm, sizeof(nm), "%s", inv->slots[slot].name);
-                    inv->slots[slot].count--;
-                    tinv_compact(inv);
+                    tinv_drop_slot(inv, slot);
                     snprintf(inv->message, sizeof(inv->message), "выкинул: %s", nm);
                     inv->message_timer = 2.5f;
                 }
@@ -752,8 +925,11 @@ bool tinv_input(TInventory *inv, THealth *health)
             return true;
         }
 
-        // Клик мимо меню — закрыть его
-        if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) { inv->menu_mode = TINV_MENU_NONE; inv->menu_slot = -1; }
+        if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))
+        {
+            inv->menu_mode = TINV_MENU_NONE;
+            inv->menu_slot = -1;
+        }
         return true;
     }
 
@@ -764,56 +940,88 @@ bool tinv_input(TInventory *inv, THealth *health)
         {
             inv->menu_mode = TINV_MENU_ITEM;
             inv->menu_slot = inv->hovered;
-
-            // Курсор ставим на первый реально доступный пункт, иначе
-            // подсветка окажется на скрытом «использовать».
-            inv->menu_choice = item_actionable(inv->slots[inv->hovered].name) ? 0 : 0;
+            inv->menu_choice = 0;
         }
         return true;
     }
 
-    // ---- ЛКМ: выбрать / совместить ------------------------------------------
+    // ---- Перетаскивание предмета --------------------------------------------
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
     {
-        // Деньги — отдельный слот
-        if (CheckCollisionPointRec(mouse, L.money_rect))
+        // Потащили предмет из слота
+        if (inv->hovered >= 0 && inv->slots[inv->hovered].count > 0)
+        {
+            inv->drag_slot = inv->hovered;
+            inv->drag_from = mouse;
+            inv->selected = inv->hovered;
+            return true;
+        }
+
+        if (hit == TINV_HIT_MONEY)
         {
             inv->selected = -1;
-            transfer_money_to_stash(inv);
             say(inv, "это все твои деньги");
             return true;
         }
 
-        if (inv->hovered < 0) { inv->selected = -1; return true; }
+        // Клик по пустому месту окна — снять выбор
+        if (CheckCollisionPointRec(mouse, win)) { inv->selected = -1; return true; }
 
-        int slot = inv->hovered;
-
-        if (inv->holding >= 0 && inv->holding != slot)
-        {
-            // Попытка крафта: то, что в руке + то, что кликнули
-            char a[TINV_NAME_MAX], b[TINV_NAME_MAX];
-            snprintf(a, sizeof(a), "%s", inv->slots[inv->holding].name);
-            snprintf(b, sizeof(b), "%s", inv->slots[slot].name);
-
-            char result[TINV_NAME_MAX];
-            if (tinv_craft(inv, a, b, result, sizeof(result)))
-            {
-                char m[160];
-                snprintf(m, sizeof(m), "%s + %s = %s", a, b, result);
-                say(inv, m);
-            }
-            else
-            {
-                say(inv, "не совмещается");
-            }
-            inv->holding = -1;
-            return true;
-        }
-
-        inv->selected = slot;
         return true;
     }
 
+    // ---- Отпустили кнопку: куда положили предмет ----------------------------
+    if (inv->drag_slot >= 0 && IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
+    {
+        int from = inv->drag_slot;
+        inv->drag_slot = -1;
+
+        int to = tinv_hit_slot(inv, mouse);
+
+        if (to == from) return true;          // щелчок без переноса
+
+        if (to == TINV_HIT_TRASH)
+        {
+            char nm[TINV_NAME_MAX];
+            snprintf(nm, sizeof(nm), "%s", inv->slots[from].name);
+            tinv_drop_slot(inv, from);
+            snprintf(inv->message, sizeof(inv->message), "выбросил: %s", nm);
+            inv->message_timer = 2.5f;
+            return true;
+        }
+
+        if (to >= 0 && to < TINV_SLOTS)
+        {
+            // На слот с тем же предметом и есть место в стопке — ссыпаем.
+            const char *a = inv->slots[from].name;
+            const char *b = inv->slots[to].name;
+
+            if (b[0] && !strcmp(a, b) && inv->slots[to].count < TINV_STACK)
+            {
+                int room = TINV_STACK - inv->slots[to].count;
+                int move = (inv->slots[from].count < room) ? inv->slots[from].count : room;
+
+                inv->slots[to].count += move;
+                inv->slots[from].count -= move;
+                if (inv->slots[from].count <= 0)
+                {
+                    inv->slots[from].count = 0;
+                    inv->slots[from].name[0] = '\0';
+                }
+                tinv_compact(inv);
+                return true;
+            }
+
+            tinv_swap_slots(inv, from, to);
+            return true;
+        }
+
+        // Отпустили мимо слотов — предмет остаётся, где был (не теряем вещи
+        // от случайного движения мыши).
+        return true;
+    }
+
+    // ---- E: использовать выбранное ------------------------------------------
     if (IsKeyPressed(KEY_E) || IsKeyPressed(KEY_ENTER))
     {
         int slot = (inv->selected >= 0) ? inv->selected : inv->hovered;
@@ -845,214 +1053,202 @@ static Color slot_icon_color(const TItemDef *def)
     }
 }
 
+// Значок предмета внутри прямоугольника: спрайт из атласа, иначе цветной
+// прямоугольник. Одна функция на слоты и на «предмет под курсором».
+static void draw_item_icon(const char *name, Rectangle box)
+{
+    if (!name || !name[0]) return;
+
+    const TItemDef *def = tinv_def(name);
+
+    Texture2D atlas = thud_item_atlas();
+    int seg = thud_item_segment(name);
+
+    if (atlas.id > 0 && seg >= 0)
+    {
+        float side = (box.width < box.height) ? box.width : box.height;
+        side *= 0.92f;
+
+        Rectangle dst = { box.x + (box.width - side)*0.5f,
+                          box.y + (box.height - side)*0.5f,
+                          side, side };
+
+        DrawTexturePro(atlas, thud_atlas_tile(atlas, seg), dst,
+                       (Vector2){ 0, 0 }, 0.0f, WHITE);
+        return;
+    }
+
+    Rectangle ic = { box.x + 4.0f, box.y + 4.0f, box.width - 8.0f, box.height - 8.0f };
+    DrawRectangleRec(ic, slot_icon_color(def));
+    tui_border(ic, (Color){ 20, 18, 16, 220 });
+}
+
 void tinv_draw(TInventory *inv)
 {
     if (!inv || !inv->open) return;
     if (!thud_font_ready()) return;
 
-    int sw = GetScreenWidth();
-    int sh = GetScreenHeight();
+    const TUiTheme *t = tui_theme();
 
-    // Сумка НЕ затемняет всю игру: она висит справа, как на референсе.
-    // Лёгкая полоса затемнения только под панелью, чтобы читался текст.
-    int menu_items = 3;
-    if (inv->menu_mode == TINV_MENU_ITEM && inv->menu_slot >= 0 &&
-        inv->menu_slot < TINV_SLOTS &&
-        !item_actionable(inv->slots[inv->menu_slot].name))
-        menu_items = 2;
+    Rectangle win = tinv_window_rect(inv);
 
-    TInvLayout L;
-    layout_build(&L, sw, sh, inv->menu_mode != TINV_MENU_NONE, inv->menu_slot, menu_items);
+    // ---- Окно ---------------------------------------------------------------
+    TUiWindow W = tui_window(win, "СУМКА", true);
+    tui_close_hover(W);
 
-    float panel_w = L.money_rect.width + 22.0f;
-    float panel_x = L.x - 11.0f;
-    float panel_y = L.y - 34.0f;
-    float panel_h = (L.money_rect.y + L.money_rect.height) - panel_y + 10.0f;
-
-    DrawRectangle((int)panel_x, (int)panel_y, (int)panel_w, (int)panel_h,
-                  (Color){ 10, 9, 11, 200 });
-    DrawRectangleLines((int)panel_x, (int)panel_y, (int)panel_w, (int)panel_h,
-                       (Color){ 96, 86, 66, 220 });
-
-    thud_draw_text("СУМКА", (Vector2){ panel_x + 10.0f, panel_y + 8.0f }, 17.0f,
-                   (Color){ 206, 178, 120, 255 });
+    Rectangle rects[TINV_SLOTS], money, trash;
+    layout_build(win, rects, &money, &trash);
 
     // ---- Слоты ---------------------------------------------------------------
     for (int i = 0; i < TINV_SLOTS; i++)
     {
-        Rectangle r = L.rects[i];
+        Rectangle r = rects[i];
+
+        tui_sunken(r);
+
         bool hover = (i == inv->hovered);
         bool selected = (i == inv->selected);
-        bool holding = (i == inv->holding);
 
-        Color bg = (Color){ 18, 17, 20, 225 };
-        if (hover) bg = (Color){ 34, 31, 26, 235 };
-        if (selected) bg = (Color){ 44, 39, 28, 240 };
-
-        DrawRectangleRec(r, bg);
-
-        Color border = (Color){ 74, 68, 56, 220 };
-        if (hover) border = (Color){ 150, 132, 96, 255 };
-        if (selected) border = (Color){ 214, 178, 110, 255 };
-        if (holding) border = (Color){ 120, 180, 120, 255 };
-
-        DrawRectangleLinesEx(r, (holding || selected) ? 2.0f : 1.0f, border);
+        // Подсветка: выбранный слот горит янтарным, подсвеченный — тускло.
+        if (selected)
+            tui_border(r, t->accent);
+        else if (hover)
+            tui_border(r, (Color){ 120, 106, 78, 255 });
 
         const TInvSlot *s = &inv->slots[i];
-        if (s->count <= 0) continue;
 
-        const TItemDef *def = tinv_def(s->name);
-        Color icon = slot_icon_color(def);
+        // Пока предмет тащат, в его слоте ничего не рисуем — он «в руке».
+        if (s->count <= 0 || i == inv->drag_slot) continue;
 
-        // Значок. Если есть спрайт предмета — рисуем его (тем же атласом,
-        // что и трава в мире); иначе остаётся цветной прямоугольник, чтобы
-        // предмет без картинки всё равно был виден.
-        Rectangle ic = { r.x + 12.0f, r.y + 8.0f, r.width - 24.0f, r.height - 26.0f };
+        Rectangle box = { r.x + 4.0f, r.y + 4.0f, r.width - 8.0f, r.height - 18.0f };
+        draw_item_icon(s->name, box);
 
-        Texture2D atlas = thud_item_atlas();
-        int seg = thud_item_segment(s->name);
+        // Название мелко снизу, как подпись под значком в 95-й.
+        // В слот 48 точек длинные названия не влезают, поэтому подпись
+        // показываем только когда есть место: цельную картину даёт
+        // панель описания под курсором.
+        Vector2 nm = MeasureTextEx(thud_font(), s->name, 10.0f, 1.0f);
+        if (nm.x <= r.width - 6.0f)
+            tui_text(s->name,
+                     (Vector2){ r.x + (r.width - nm.x)*0.5f, r.y + r.height - 13.0f },
+                     10.0f, (Color){ 190, 182, 164, 255 });
 
-        if (atlas.id > 0 && seg >= 0)
-        {
-            // Сначала тёмная подложка: светлый пучок на тёмном фоне читается
-            DrawRectangleRec(ic, (Color){ 26, 26, 22, 210 });
-
-            Rectangle src = thud_atlas_tile(atlas, seg);
-
-            // Вписываем спрайт в слот, сохраняя пропорции тайла (он квадратный)
-            float side = (ic.width < ic.height) ? ic.width : ic.height;
-            side *= 0.92f;
-
-            Rectangle dst = { ic.x + (ic.width - side)*0.5f,
-                              ic.y + (ic.height - side)*0.5f,
-                              side, side };
-
-            DrawTexturePro(atlas, src, dst, (Vector2){ 0, 0 }, 0.0f, WHITE);
-            DrawRectangleLinesEx(ic, 1.0f, (Color){ 20, 18, 16, 200 });
-        }
-        else
-        {
-            DrawRectangleRec(ic, icon);
-            DrawRectangleLinesEx(ic, 1.0f, (Color){ 20, 18, 16, 200 });
-        }
-
-        // Название — мелко снизу
-        Vector2 nm = MeasureTextEx(thud_font(), s->name, 11.0f, 1.0f);
-        thud_draw_text(s->name, (Vector2){ r.x + (r.width - nm.x)*0.5f, r.y + r.height - 14.0f },
-                       11.0f, (Color){ 208, 200, 180, 255 });
-
-        // Количество — в левом верхнем углу, как в старых играх
+        // Количество — в правом нижнем углу, как счётчик
         if (s->count > 1)
         {
             char cnt[16];
             snprintf(cnt, sizeof(cnt), "%d", s->count);
-            thud_draw_text(cnt, (Vector2){ r.x + 3.0f, r.y + 1.0f }, 14.0f,
-                           (Color){ 240, 224, 168, 255 });
+            Vector2 cm = MeasureTextEx(thud_font(), cnt, 12.0f, 1.0f);
+
+            tui_text(cnt, (Vector2){ r.x + r.width - cm.x - 3.0f, r.y + 2.0f },
+                     12.0f, (Color){ 240, 224, 168, 255 });
         }
     }
 
-    // ---- Деньги --------------------------------------------------------------
-    //  Отдельный слот, но с количеством крупно: иначе непонятно, сколько у
-    //  тебя денег вообще.
-    Rectangle mr = L.money_rect;
-    DrawRectangleRec(mr, (Color){ 30, 26, 16, 230 });
-    DrawRectangleLinesEx(mr, 1.0f, (Color){ 168, 138, 70, 235 });
+    // ---- Деньги -------------------------------------------------------------
+    tui_sunken(money);
+    tui_border(money, (Color){ 96, 82, 46, 255 });
 
-    {
-        Texture2D atlas = thud_item_atlas();
-        int seg = thud_item_segment("монеты");
-        Rectangle ic = { mr.x + 10.0f, mr.y + 11.0f, 24.0f, 24.0f };
+    draw_item_icon("монеты", (Rectangle){ money.x + 5.0f, money.y + 5.0f, 30.0f, 30.0f });
 
-        if (atlas.id > 0 && seg >= 0)
-            DrawTexturePro(atlas, thud_atlas_tile(atlas, seg), ic, (Vector2){ 0, 0 }, 0.0f, WHITE);
-        else
-        {
-            DrawRectangle((int)ic.x, (int)ic.y, 24, 24, (Color){ 222, 190, 80, 255 });
-            DrawRectangleLines((int)ic.x, (int)ic.y, 24, 24, (Color){ 90, 74, 30, 255 });
-        }
-    }
-
-    thud_draw_text("монеты", (Vector2){ mr.x + 44.0f, mr.y + 6.0f }, 15.0f,
-                   (Color){ 186, 170, 130, 255 });
-
-    // Количество — крупно справа
     {
         char amount[32];
         snprintf(amount, sizeof(amount), "%d", inv->money);
-        Vector2 am = MeasureTextEx(thud_font(), amount, 24.0f, 1.0f);
-        thud_draw_text(amount, (Vector2){ mr.x + mr.width - am.x - 12.0f, mr.y + 10.0f },
-                       24.0f, (Color){ 244, 220, 140, 255 });
+
+        Vector2 am = MeasureTextEx(thud_font(), amount, 20.0f, 1.0f);
+        tui_text(amount,
+                 (Vector2){ money.x + money.width - am.x - 6.0f,
+                            money.y + (money.height - am.y)*0.5f },
+                 20.0f, (Color){ 236, 210, 132, 255 });
     }
 
-    // ---- Меню по правой кнопке ----------------------------------------------
-    if (inv->menu_mode == TINV_MENU_ITEM)
+    // ---- Мусорка ------------------------------------------------------------
+    tui_sunken(trash);
+
+    if (inv->hover_trash) tui_border(trash, (Color){ 168, 86, 64, 255 });
+
     {
-        bool can_use = (inv->menu_slot >= 0 && inv->menu_slot < TINV_SLOTS)
-                     && item_actionable(inv->slots[inv->menu_slot].name);
+        // Значок мусорки: три вертикальные полоски и крышка. Рисуем кодом,
+        // чтобы не тянуть ещё один PNG ради двадцати пикселей.
+        Color c = inv->hover_trash ? (Color){ 196, 108, 80, 255 }
+                                   : (Color){ 118, 110, 96, 255 };
 
-        const char *labels[3] = { "использовать", "совместить", "выкинуть" };
+        float bx = trash.x + trash.width*0.5f - 9.0f;
+        float by = trash.y + 12.0f;
 
-        for (int i = 0; i < L.menu_items; i++)
-        {
-            // Если «использовать» нет — сдвигаем подписи
-            const char *label = can_use ? labels[i] : labels[i + 1];
-            Rectangle m = L.menu_rect[i];
+        DrawRectangle((int)bx, (int)(by - 3), 18, 2, c);        // крышка
+        DrawRectangle((int)bx + 6, (int)(by - 6), 6, 2, c);     // ручка
 
-            Color bg = (i == inv->menu_choice) ? (Color){ 52, 46, 32, 245 }
-                                               : (Color){ 20, 18, 20, 240 };
-            DrawRectangleRec(m, bg);
-            DrawRectangleLinesEx(m, 1.0f, (Color){ 130, 116, 84, 230 });
+        for (int i = 0; i < 3; i++)
+            DrawRectangle((int)bx + 2 + i*6, (int)by, 3, 13, c);
 
-            thud_draw_text(label, (Vector2){ m.x + 10.0f, m.y + 5.0f }, 17.0f,
-                           (Color){ 214, 204, 178, 255 });
-        }
+        Vector2 lm = MeasureTextEx(thud_font(), "мусор", 10.0f, 1.0f);
+        tui_text("мусор",
+                 (Vector2){ trash.x + (trash.width - lm.x)*0.5f, trash.y + trash.height - 13.0f },
+                 10.0f, (Color){ 168, 158, 140, 255 });
+    }
+
+    // ---- Предмет под курсором (тащим) ---------------------------------------
+    if (inv->drag_slot >= 0 && inv->drag_slot < TINV_SLOTS &&
+        inv->slots[inv->drag_slot].count > 0)
+    {
+        Vector2 m = GetMousePosition();
+
+        // Полупрозрачный значок — видно, что это «в руке», а не лежит в слоте
+        Rectangle box = { m.x - 17.0f, m.y - 17.0f, 34.0f, 34.0f };
+        draw_item_icon(inv->slots[inv->drag_slot].name, box);
+
+        DrawRectangleLinesEx(box, 1.0f, (Color){ 220, 190, 120, 180 });
     }
 
     // ---- Описание предмета ---------------------------------------------------
-    //  Заказчик: «нет описания предметов». Панель висит слева от сумки и
-    //  показывает то, на что наведена мышь (или выбранный слот).
+    //  Заказчик: «у каждого предмета должно быть описание». Панель висит
+    //  СЛЕВА от окна и показывает то, на что наведена мышь (или выбранный
+    //  слот). В слот 48 точек описание не влезет, поэтому оно всегда рядом.
     {
-        int show = (inv->hovered >= 0) ? inv->hovered : inv->selected;
+        int show = (inv->drag_slot >= 0) ? inv->drag_slot
+                 : (inv->hovered >= 0) ? inv->hovered : inv->selected;
 
         if (show >= 0 && show < TINV_SLOTS && inv->slots[show].count > 0)
         {
             const TInvSlot *s2 = &inv->slots[show];
             const TItemDef *def = tinv_def(s2->name);
 
-            float dw = 260.0f;
-            float dx = panel_x - dw - 10.0f;
-            float dy = L.y - 6.0f;
-            if (dx < 10.0f) dx = 10.0f;
+            float dw = 250.0f, dh = 170.0f;
+            float dx = win.x - dw - 6.0f;
+            float dy = win.y + 22.0f;
 
-            float dh = 176.0f;
+            // Слева не влезло — встаём справа от окна
+            if (dx < 4.0f) dx = win.x + win.width + 6.0f;
+            if (dx + dw > (float)GetScreenWidth() - 4.0f)
+                dx = (float)GetScreenWidth() - dw - 4.0f;
 
-            DrawRectangle((int)dx, (int)dy, (int)dw, (int)dh, (Color){ 10, 9, 11, 214 });
-            DrawRectangleLines((int)dx, (int)dy, (int)dw, (int)dh,
-                               (Color){ 96, 86, 66, 220 });
+            Rectangle pane = { dx, dy, dw, dh };
+            tui_window(pane, "ОПИСАНИЕ", false);
 
-            // Название
-            thud_draw_text(s2->name, (Vector2){ dx + 12.0f, dy + 10.0f }, 20.0f,
-                           (Color){ 236, 224, 186, 255 });
+            tui_text(s2->name, (Vector2){ dx + 10.0f, dy + 30.0f }, 17.0f,
+                     (Color){ 236, 224, 186, 255 });
 
-            // Категория и количество
-            char meta[96];
             if (def)
             {
-                snprintf(meta, sizeof(meta), "%s   x%d", tinv_cat_name(def->cat), s2->count);
-                thud_draw_text(meta, (Vector2){ dx + 12.0f, dy + 38.0f }, 15.0f,
-                               (Color){ 168, 158, 136, 255 });
+                char meta[96];
+                snprintf(meta, sizeof(meta), "%s, %d шт.", tinv_cat_name(def->cat), s2->count);
+
+                tui_text(meta, (Vector2){ dx + 10.0f, dy + 52.0f }, 12.0f,
+                         (Color){ 164, 154, 132, 255 });
             }
 
             // Описание с переносом по словам
-            float ty = dy + 62.0f;
-            const char *text = def ? def->desc : "Обычный предмет. Ничего особенного.";
+            float ty = dy + 74.0f;
+            const char *text = (def && def->desc[0]) ? def->desc
+                                                     : "Обычный предмет. Ничего особенного.";
 
-            char line[64];
+            char line[80];
             int rows = 0;
-            while (*text && rows < 5)
+            while (*text && rows < 4)
             {
                 int n = 0, last_space = -1;
-                while (*text && n < 40)
+                while (*text && n < 38)
                 {
                     if (*text == ' ') last_space = n;
                     line[n++] = *text++;
@@ -1060,50 +1256,63 @@ void tinv_draw(TInventory *inv)
                 if (*text && last_space > 8) { text -= (n - last_space); n = last_space; }
                 line[n] = '\0';
 
-                thud_draw_text(line, (Vector2){ dx + 12.0f, ty }, 15.0f,
-                               (Color){ 206, 198, 178, 255 });
-                ty += 21.0f;
+                tui_text(line, (Vector2){ dx + 10.0f, ty }, 12.0f,
+                         (Color){ 200, 192, 174, 255 });
+                ty += 16.0f;
                 rows++;
                 while (*text == ' ') text++;
             }
 
-            // Строка про эффект
+            // Строка про эффект — внизу панели, отдельной строкой
+            const char *eff = NULL;
+            char eff_buf[96];
+
             if (def && def->usable)
             {
-                char eff[96];
-                if (def->heal > 0.0f)      snprintf(eff, sizeof(eff), "лечит +%.0f", def->heal);
-                else if (def->heal < 0.0f) snprintf(eff, sizeof(eff), "вредит %.0f здоровья", def->heal);
-                else                        snprintf(eff, sizeof(eff), "эффекта нет");
+                if (def->heal > 0.0f)      snprintf(eff_buf, sizeof(eff_buf), "лечит +%.0f", def->heal);
+                else if (def->heal < 0.0f) snprintf(eff_buf, sizeof(eff_buf), "вредит %.0f здоровья", def->heal);
+                else                       snprintf(eff_buf, sizeof(eff_buf), "сразу не лечит");
 
-                if (def->cure) strncat(eff, ", снимает гной", sizeof(eff) - strlen(eff) - 1);
-
-                thud_draw_text(eff, (Vector2){ dx + 12.0f, dy + dh - 30.0f }, 15.0f,
-                               (Color){ 200, 170, 110, 255 });
+                if (def->cure) strncat(eff_buf, ", снимает гной", sizeof(eff_buf) - strlen(eff_buf) - 1);
+                eff = eff_buf;
             }
             else if (!strcmp(s2->name, "бинт"))
             {
-                thud_draw_text("перевязывает раны, не лечит",
-                               (Vector2){ dx + 12.0f, dy + dh - 30.0f }, 15.0f,
-                               (Color){ 200, 170, 110, 255 });
+                eff = "перевязывает раны, не лечит";
             }
+
+            if (eff)
+                tui_text(eff, (Vector2){ dx + 10.0f, dy + dh - 22.0f }, 12.0f,
+                         (Color){ 206, 176, 112, 255 });
         }
     }
 
-    // ---- Подсказка внизу -----------------------------------------------------
-    const char *hint = (inv->holding >= 0)
-        ? "клик по второму предмету — совместить    Esc — отпустить"
-        : "ПКМ — меню    E — использовать    I — закрыть";
+    // ---- Меню по правой кнопке ----------------------------------------------
+    if (inv->menu_mode == TINV_MENU_ITEM)
+    {
+        bool can_use = item_actionable(inv->slots[inv->menu_slot].name);
+        const char *labels[3] = { "использовать", "совместить", "выкинуть" };
+        int items = menu_item_count(inv);
 
-    Vector2 hm = MeasureTextEx(thud_font(), hint, 15.0f, 1.0f);
-    thud_draw_text(hint, (Vector2){ (float)sw - hm.x - 22.0f, (float)sh - 28.0f },
-                   15.0f, (Color){ 140, 132, 114, 255 });
+        for (int i = 0; i < items; i++)
+        {
+            const char *label = can_use ? labels[i] : labels[i + 1];
+            Rectangle m = menu_rect(inv, i);
 
-    // ---- Сообщение (что получилось / не вышло) -------------------------------
+            tui_raised(m);
+
+            if (i == inv->menu_choice)
+                DrawRectangleRec((Rectangle){ m.x + 2, m.y + 2, m.width - 4, m.height - 4 },
+                                 (Color){ 84, 70, 46, 255 });
+
+            tui_text(label, (Vector2){ m.x + 8.0f, m.y + 4.0f }, 13.0f, t->text);
+        }
+    }
+
+    // ---- Сообщение внизу окна -----------------------------------------------
     if (inv->message_timer > 0.0f && inv->message[0])
     {
-        Vector2 m = MeasureTextEx(thud_font(), inv->message, 17.0f, 1.0f);
-        thud_draw_text(inv->message,
-                       (Vector2){ (float)sw - m.x - 22.0f, (float)sh - 50.0f },
-                       17.0f, (Color){ 234, 206, 150, 255 });
+        Rectangle msg = { win.x + 4.0f, win.y + win.height - 18.0f, win.width - 8.0f, 14.0f };
+        tui_text_center(inv->message, msg, 11.0f, (Color){ 214, 178, 110, 255 });
     }
 }
