@@ -1728,7 +1728,9 @@ static void test_audio(void)
 
         tinter_set_herb_texture(bank.atlas, 0);
         CHECK(tinter_herb_mesh_ready());
-        CHECK(tinter_herb_mesh_triangles() == 8);   // 2 плоскости x 2 стороны
+        // 3 плоскости через 60° x 2 стороны. Две плоскости под 90° давали
+        // «одну плоскую карточку»: их силуэты совпадали с любого ракурса.
+        CHECK(tinter_herb_mesh_triangles() == 12);
 
         tsprite_shutdown(&bank);
         CHECK(bank.count == 0);

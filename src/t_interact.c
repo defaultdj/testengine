@@ -807,27 +807,54 @@ static int herb_variant_of(const TInterObject *o)
     return (int)(h % (unsigned)g_herb_variants);
 }
 
-// Сетка: две плоскости крест-накрест. Треугольники заданы в обе стороны,
-// чтобы куст был виден с любой стороны даже при включённом отсечении.
+// Сетка куста: ТРИ плоскости через 60° вокруг вертикали.
+//
+// Раньше было две плоскости строго крест-накрест под 90°. Проблема не в
+// том, что их мало, а в том, что они одинаковые: под каким углом ни
+// смотри, их силуэты почти полностью накладываются друг на друга, и куст
+// читается как ОДНА плоская карточка. Особенно когда смотришь примерно
+// вдоль одной из плоскостей — вторая видна почти целиком, но с тем же
+// рисунком поверх.
+//
+// Три плоскости через 60° дают «звёздочку»: с любого угла видно как
+// минимум две под разными ракурсами, и объём читается. Так делали
+// растительность в играх 2000-х — это дёшево (12 треугольников) и не
+// требует прозрачной сортировки.
+//
+// Плюс у средней плоскости картинка отражена по горизонтали, а все три
+// чуть разной яркости — чтобы листья не совпадали точка в точку.
 static void herb_mesh_build(void)
 {
     if (g_herb_mesh_ready) return;
 
-    const float h = 0.5f;
+    const float h = 0.5f;          // половина ширины плоскости
+    const int   planes = 3;
 
-    float pos[8*3];
-    float uv[8*2];
-    unsigned short idx[24];
-    int v = 0;
+    float pos[planes*4*3];
+    float uv[planes*4*2];
+    unsigned char col[planes*4*4];
+    unsigned short idx[planes*4*3];
+    int v = 0, i = 0;
 
-    for (int plane = 0; plane < 2; plane++)
+    const float ang[3] = { 0.0f, 60.0f, 120.0f };
+
+    for (int p = 0; p < planes; p++)
     {
-        float ax = (plane == 0) ? h : 0.0f;
-        float az = (plane == 0) ? 0.0f : h;
+        float a = ang[p] * 3.14159265f/180.0f;
+        float dx = cosf(a)*h;      // половина ширины вдоль плоскости
+        float dz = sinf(a)*h;
 
-        float xs[4] = { -ax,  ax,  ax, -ax };
-        float zs[4] = { -az, -az,  az,  az };
-        float ys[4] = {  0.0f, 0.0f, 1.0f, 1.0f };
+        // Локальные оси плоскости: слева-направо и снизу-вверх
+        float xs[4] = { -dx,  dx,  dx, -dx };
+        float zs[4] = { -dz, -dz,  dz,  dz };
+        float ys[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+
+        int base = v;
+
+        // Плоскости чуть разной яркости. Если все три одинаковые, они
+        // сливаются в одно плоское пятно — глаз не различает, какая из
+        // них ближе. Разница в 8-10% уже читается как объём.
+        unsigned char shade = (unsigned char)(255 - p*22);
 
         for (int k = 0; k < 4; k++)
         {
@@ -835,25 +862,32 @@ static void herb_mesh_build(void)
             pos[v*3 + 1] = ys[k];
             pos[v*3 + 2] = zs[k];
 
-            // v=0 сверху картинки, v=1 у корней
-            uv[v*2 + 0] = (k == 1 || k == 2) ? 1.0f : 0.0f;
+            // v=0 сверху картинки, v=1 у корней.
+            // Нечётные плоскости отражаем по горизонтали.
+            bool mirror = (p == 1);
+            uv[v*2 + 0] = ((k == 1 || k == 2) ? 1.0f : 0.0f);
+            if (mirror) uv[v*2 + 0] = 1.0f - uv[v*2 + 0];
             uv[v*2 + 1] = (k >= 2) ? 0.0f : 1.0f;
+
+            col[v*4 + 0] = shade;
+            col[v*4 + 1] = shade;
+            col[v*4 + 2] = shade;
+            col[v*4 + 3] = 255;
+
             v++;
         }
+
+        // Обе стороны одной плоскости: куст виден с любой стороны.
+        unsigned short tri[6]  = { (unsigned short)base,     (unsigned short)(base+1), (unsigned short)(base+2),
+                                   (unsigned short)base,     (unsigned short)(base+2), (unsigned short)(base+3) };
+        unsigned short tri2[6] = { (unsigned short)base,     (unsigned short)(base+2), (unsigned short)(base+1),
+                                   (unsigned short)base,     (unsigned short)(base+3), (unsigned short)(base+2) };
+
+        for (int k = 0; k < 6; k++) idx[i++] = tri[k];
+        for (int k = 0; k < 6; k++) idx[i++] = tri2[k];
     }
 
-    int i = 0;
-    unsigned short a[6]  = { 0, 1, 2, 0, 2, 3 };
-    unsigned short a2[6] = { 0, 2, 1, 0, 3, 2 };
-    unsigned short b[6]  = { 4, 5, 6, 4, 6, 7 };
-    unsigned short b2[6] = { 4, 6, 5, 4, 7, 6 };
-
-    for (int k = 0; k < 6; k++) idx[i++] = a[k];
-    for (int k = 0; k < 6; k++) idx[i++] = a2[k];
-    for (int k = 0; k < 6; k++) idx[i++] = b[k];
-    for (int k = 0; k < 6; k++) idx[i++] = b2[k];
-
-    g_herb_mesh = tmesh_upload(pos, uv, NULL, NULL, 8, idx, i);
+    g_herb_mesh = tmesh_upload(pos, uv, NULL, col, v, idx, i);
     g_herb_mesh_ready = (g_herb_mesh.vao != 0);
 
     if (!g_herb_mesh_ready) TLOG_WARN("сетка травы не загрузилась");
