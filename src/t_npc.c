@@ -185,6 +185,60 @@ static Texture2D cloth_texture(void)
     return cached;
 }
 
+// -----------------------------------------------------------------------------
+//  Выкинуть то, что висит в воздухе
+// -----------------------------------------------------------------------------
+//  В наборах к телу часто приложен реквизит: меч, посох, лук. Он лежит
+//  отдельным узлом и НЕ привязан к скелету — поэтому, когда человек
+//  анимируется, реквизит остаётся на месте, а тело уезжает из-под него.
+//  На экране это выглядит как меч, летящий рядом с человеком.
+//
+//  Правило простое и работает для любого набора, без знания имён узлов:
+//  привязан к скелету — часть тела, не привязан — реквизит. У этих моделей
+//  всё тело на скелете (у меча из Medieval ноль костей, у тела — 20).
+//
+//  Защита: если в модели нет НИ ОДНОГО меша на скелете (человек без
+//  анимаций), не трогаем ничего — иначе останется пустой файл.
+//
+//  Меши копируются в начало массива, и вместе с ними — meshMaterial
+//  (это НОМЕР материала для меша, а не узел). Выброшенные меши освобождаем.
+static int drop_loose_meshes(Model *model)
+{
+    if (!model || model->meshCount <= 1) return 0;
+
+    int skinned = 0;
+    for (int i = 0; i < model->meshCount; i++)
+        if (model->meshes[i].boneCount > 0) skinned++;
+
+    if (skinned == 0) return 0;     // анимаций нет — оставляем как есть
+
+    int keep = 0, dropped = 0;
+
+    for (int i = 0; i < model->meshCount; i++)
+    {
+        if (model->meshes[i].boneCount <= 0)
+        {
+            UnloadMesh(model->meshes[i]);
+            dropped++;
+            continue;
+        }
+
+        if (keep != i)
+        {
+            model->meshes[keep] = model->meshes[i];
+            if (model->meshMaterial) model->meshMaterial[keep] = model->meshMaterial[i];
+        }
+
+        keep++;
+    }
+
+    // Выброшенные ячейки в конце массива нельзя освобождать повторно:
+    // мы уже сделали UnloadMesh, обнуляем счётчик мешей.
+    model->meshCount = keep;
+
+    return dropped;
+}
+
 static void load_role(TNpcSet *set, int slot, const char *file)
 {
     TNpcModel *m = &set->roles[slot];
@@ -230,6 +284,15 @@ static void load_role(TNpcSet *set, int slot, const char *file)
     }
 
     m->loaded = true;
+
+    // Реквизит (меч, посох) не привязан к скелету и «летает» рядом —
+    // выбрасываем до того, как считать габариты.
+    {
+        int dropped = drop_loose_meshes(&m->model);
+
+        if (dropped)
+            TLOG_INFO("NPC '%s': выброшено узлов вне скелета: %d", file, dropped);
+    }
 
     // Материалы без текстуры получают тканевую заглушку, иначе человек
     // белый: наш шейдер умножает цвет на текстуру, а «нет текстуры» —
