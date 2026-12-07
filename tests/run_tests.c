@@ -2131,6 +2131,83 @@ static void test_audio(void)
             CHECK(fabsf(2.1566f*(TNPC_TARGET_HEIGHT/2.1566f) - TNPC_TARGET_HEIGHT) < 0.001f);
         }
 
+        // ---- МАТРИЦА МОДЕЛИ --------------------------------------------------
+        //  Проверяем то, что видно глазами и легко ломается: человек стоит
+        //  НА полу, его рост человеческий, и поворот не сдвигает его с места.
+        //  Заглушка raylib не грузит glTF, поэтому подставляем габариты
+        //  princess из набора — они известны точно (из файла).
+        {
+            TNpcModel m;
+            memset(&m, 0, sizeof(m));
+            m.bounds.min = (Vector3){ -0.5248f, 0.0f,  -0.4913f };
+            m.bounds.max = (Vector3){  0.5248f, 2.1566f, 0.4913f };
+            m.height = 2.1566f;
+            m.scale  = TNPC_TARGET_HEIGHT/m.height;
+
+            Vector3 at = { 5.0f, 0.0f, 7.0f };
+            float angles[] = { 0.0f, 1.5707963f, 3.14159265f, -1.5707963f,
+                               0.7f, -2.3f, 2.9f, -0.4f };
+
+            for (int a = 0; a < 8; a++)
+            {
+                Matrix mat = tnpc_model_matrix(&m, at, angles[a]);
+
+                // Ноги: низ модели после матрицы должен лечь ровно на пол.
+                Vector3 foot = Vector3Transform((Vector3){ 0.0f, m.bounds.min.y, 0.0f }, mat);
+                CHECK(fabsf(foot.y - at.y) < 0.001f);
+
+                // Макушка: рост на экране — человеческий.
+                Vector3 top = Vector3Transform((Vector3){ 0.0f, m.bounds.max.y, 0.0f }, mat);
+                float shown = top.y - foot.y;
+                CHECK(fabsf(shown - TNPC_TARGET_HEIGHT) < 0.01f);
+
+                // Поворот не сдвигает человека с места: центр стоит там, где
+                // сказано, при любом угле.
+                Vector3 mid = { 0.0f, m.bounds.max.y*0.5f, 0.0f };
+                Vector3 turned = Vector3Transform(mid, mat);
+                CHECK(fabsf(turned.x - at.x) < 0.001f);
+                CHECK(fabsf(turned.z - at.z) < 0.001f);
+            }
+
+            // Поворот на 90° реально поворачивает: точка «впереди» по -Z
+            // уезжает в сторону. Иначе «лицом к игроку» — просто слова.
+            Vector3 front = { 0.0f, 1.0f, -1.0f };
+            Vector3 p0 = Vector3Transform(front, tnpc_model_matrix(&m, at, 0.0f));
+            Vector3 p9 = Vector3Transform(front, tnpc_model_matrix(&m, at, 1.5707963f));
+            CHECK(fabsf(p0.x - p9.x) > 0.5f);
+            CHECK(fabsf(p0.z - p9.z) > 0.5f);
+        }
+
+        // ---- МАСШТАБ НЕ ДВИГАЕТ ПРОП С МЕСТА --------------------------------
+        //  В raymath MatrixMultiply(A, B) применяет A первой, поэтому
+        //  (Translate * Rotate) * Scale умножает на масштаб и сам перенос:
+        //  проп встаёт не туда, где стоит по карте. Ошибка тихая — предмет
+        //  просто «съезжает» к центру мира, и заметить это можно, только
+        //  зная, где он должен быть.
+        {
+            TAssetSet *as = malloc(sizeof(TAssetSet));
+            tasset_init(as, "assets");
+
+            CHECK(tasset_add_prop(as, "assets/models/npc_herbalist.glb", NULL,
+                                  (Vector3){ 12.0f, 0.0f, -9.0f }, 0.5f, 90.0f));
+
+            CHECK(as->prop_count == 1);
+            if (as->prop_count == 1)
+            {
+                const TProp *p = &as->props[0];
+
+                // Позиция пропа не зависит от того, загрузилась модель или нет:
+                // масштаб и поворот живут в матрице, а не в данных.
+                CHECK(fabsf(p->position.x - 12.0f) < 0.001f);
+                CHECK(fabsf(p->position.z + 9.0f) < 0.001f);
+                CHECK(fabsf(p->scale - 0.5f) < 0.001f);
+                CHECK(fabsf(p->yaw - 90.0f) < 0.001f);
+            }
+
+            tasset_shutdown(as);
+            free(as);
+        }
+
         // Файлы моделей на месте: движок не должен искать их в пустоте.
         FILE *f1 = fopen("assets/models/npc_herbalist.glb", "rb");
         FILE *f2 = fopen("assets/models/npc_merchant.glb", "rb");

@@ -247,6 +247,33 @@ static void draw_fallback_person(Vector3 pos, float yaw, Color cloth, Color skin
     DrawCube(nose, 0.08f, 0.08f, 0.10f, skin);
 }
 
+Matrix tnpc_model_matrix(const TNpcModel *role, Vector3 position, float yaw)
+{
+    if (!role) return MatrixIdentity();
+
+    float sc = role->scale > 0.01f ? role->scale : 1.0f;
+
+    // Сжимаем ВОКРУГ НОГ, а не вокруг нуля модели: низ модели при масштабе
+    // уехал бы вниз тем сильнее, чем больше масштаб, и человек оказался бы
+    // по колено в полу. Поэтому поднимаем на -min.y*scale ДО сжатия —
+    // тогда ноги остаются на нуле и сжатие их не трогает.
+    float lift = -role->bounds.min.y*sc;
+
+    // ВНИМАНИЕ НА ПОРЯДОК. В raymath матрицы умножены как «строка на
+    // матрицу»: MatrixMultiply(A, B) применяет СНАЧАЛА A, потом B.
+    // Значит «масштаб, поворот, перенос» пишется как (Scale * Rotate) * Translate.
+    //
+    // Если написать наоборот, привычным для OpenGL способом
+    // (Translate * Rotate) * Scale, то перенос ТОЖЕ умножится на масштаб:
+    // NPC с масштабом 0.83 встанет не там, где стоит по карте, а ближе к
+    // началу координат. Ошибка тихая — видна только по «человек не на
+    // своём месте», и то не всегда.
+    return MatrixMultiply(
+        MatrixMultiply(MatrixScale(sc, sc, sc),
+                       MatrixRotateY(yaw)),
+        MatrixTranslate(position.x, position.y + lift, position.z));
+}
+
 void tnpc_draw(TNpcSet *set, const TNpcModel *role,
                Vector3 position, float yaw, Color cloth, Color skin)
 {
@@ -258,19 +285,7 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
         return;
     }
 
-    // Порядок важен: сначала масштаб, потом поворот, потом перенос.
-    //
-    // Сжимаем ВОКРУГ НОГ, а не вокруг нуля модели: низ модели при масштабе
-    // уехал бы вниз тем сильнее, чем больше масштаб, и человек оказался бы
-    // по колено в полу. Сдвигаем на -min.y*scale ДО сжатия — тогда ноги
-    // остаются на нуле и сжатие их не трогает.
-    float sc    = role->scale > 0.01f ? role->scale : 1.0f;
-    float lift  = -role->bounds.min.y*sc;
-
-    Matrix mat = MatrixMultiply(
-        MatrixMultiply(MatrixTranslate(position.x, position.y + lift, position.z),
-                       MatrixRotateY(yaw)),
-        MatrixScale(sc, sc, sc));
+    Matrix mat = tnpc_model_matrix(role, position, yaw);
 
     // Модель у всех экземпляров роли одна и та же: рисуем её N раз, меняя
     // только матрицу модели. Никакого копирования мешей на каждого человека.

@@ -183,10 +183,15 @@ void tasset_draw(const TAssetSet *set)
         // поднимаем/опускаем так, чтобы низ оказался на y = 0.
         float lift = -p->bounds.min.y*p->scale;
 
+        // Порядок важен: в raymath MatrixMultiply(A, B) применяет A первой.
+        // Значит «масштаб, поворот, перенос» — это (Scale * Rotate) * Translate.
+        // Наоборот (Translate * Rotate) * Scale умножило бы и сам перенос на
+        // масштаб, и проп с масштабом 0.5 встал бы вдвое ближе к началу
+        // координат, чем стоит по карте.
         Matrix mat = MatrixMultiply(
-            MatrixMultiply(MatrixTranslate(p->position.x, p->position.y + lift, p->position.z),
+            MatrixMultiply(MatrixScale(p->scale, p->scale, p->scale),
                            MatrixRotateY(p->yaw*DEG2RAD)),
-            MatrixScale(p->scale, p->scale, p->scale));
+            MatrixTranslate(p->position.x, p->position.y + lift, p->position.z));
 
         for (int m = 0; m < p->model.meshCount; m++)
         {
