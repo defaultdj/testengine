@@ -178,7 +178,14 @@ static void load_role(TNpcSet *set, int slot, const char *file)
 
     if (m->model.meshCount <= 0)
     {
+        // В тестах raylib — заглушка: она glTF не читает ВООБЩЕ и всегда
+        // отдаёт пустую модель. Кричать ERROR тут — обманывать себя:
+        // настоящая ли это поломка, по тестам не видно.
+#if defined(TENGINE_STUB_GL)
+        TLOG_INFO("NPC '%s': в тестах модель не читается (заглушка raylib)", path);
+#else
         TLOG_ERROR("модель NPC '%s' не разобралась", path);
+#endif
         m->bounds.min = (Vector3){ -0.3f, 0.0f, -0.25f };
         m->bounds.max = (Vector3){  0.3f, 1.75f, 0.25f };
         m->height = 1.75f;
@@ -282,8 +289,13 @@ void tnpc_init(TNpcSet *set, const char *asset_dir)
     TLOG_INFO("NPC: ролей %d, моделей загружено %d, треугольников %d",
               set->count, loaded, tnpc_triangle_count(set));
 
+#if defined(TENGINE_STUB_GL)
+    // В тестах модели не читаются по определению — не пугаем красным.
+    if (loaded == 0) TLOG_INFO("NPC: в тестах модели не читаются (заглушка raylib)");
+#else
     if (loaded == 0)
         TLOG_ERROR("ни одна модель NPC не загрузилась — люди будут из кубиков");
+#endif
 }
 
 // -----------------------------------------------------------------------------

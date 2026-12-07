@@ -167,3 +167,15 @@ setup:
 
 clean:
 	rm -rf build
+
+# --- Проверка модели без запуска игры ----------------------------------------
+# Что в .glb: рост, треугольники, скелет, анимации, куда смотрит лицо.
+# Нужно потому, что игру без монитора не запустить, а «модель нормальная?» —
+# вопрос, который возникает постоянно. Только cgltf, без raylib и OpenGL.
+model-info: build/tools/glb_info
+	@for f in assets/models/*.glb; do ./build/tools/glb_info $$f; echo; done
+
+build/tools/glb_info: tools/glb_info.c | dirs
+	@mkdir -p build/tools
+	$(CC) $(CSTD) -O1 -g -Ithird_party/raylib/src/external \
+	    tools/glb_info.c -o $@ -lm
