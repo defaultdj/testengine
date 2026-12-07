@@ -19,6 +19,7 @@
 #include "t_asset.h"
 #include "t_hud.h"
 #include "t_save.h"
+#include "t_uistate.h"
 #include "t_props.h"
 #include "t_qmap.h"
 #include "t_interact.h"
@@ -327,6 +328,15 @@ static bool engine_init(TEngine *e)
     // Сохранение
     snprintf(e->save_path, sizeof(e->save_path), "%s/saves/quicksave.json", e->root_dir);
     TSaveData save;
+    // Память о положении окон интерфейса. Лежит рядом с сохранением игры,
+    // но это отдельная мелочь: если файла нет — окна встанут по центру.
+    tuistate_init(tuistate());
+
+    char ui_path[1200];
+    snprintf(ui_path, sizeof(ui_path), "%s/saves/ui.json", e->root_dir);
+    snprintf(e->interact.bag.ui_state_path, sizeof(e->interact.bag.ui_state_path), "%s", ui_path);
+    tuistate_load(tuistate(), ui_path);
+
     if (tsave_read(e->save_path, &save) && !e->cfg.debug_camera_start)
     {
         // Стартуем с сохранения, но не в стене

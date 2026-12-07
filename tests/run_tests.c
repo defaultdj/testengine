@@ -29,6 +29,7 @@
 #include "t_trade.h"
 #include "t_audio.h"
 #include "t_hud.h"
+#include "t_uistate.h"
 #include "t_textures.h"
 
 #include <stdio.h>
@@ -1645,6 +1646,106 @@ static void test_audio(void)
         // В следующий раз товар копится: ресурс не тупик, но и не бесконечен
         CHECK(ttrade_restock_if(tr, 3));
         CHECK(ttrade_stock_at(tr, 0)->count == 8);
+    }
+
+    // ---- Память окон: где стояла сумка --------------------------------------
+    {
+        TUiState st;
+        tuistate_init(&st);
+
+        float x = 0, y = 0;
+        CHECK(!tuistate_get(&st, TUI_WIN_BAG, &x, &y));   // пусто
+
+        tuistate_set(&st, TUI_WIN_BAG, 640.0f, 200.0f);
+        CHECK(tuistate_get(&st, TUI_WIN_BAG, &x, &y));
+        CHECK(x == 640.0f && y == 200.0f);
+
+        // Запись/чтение через текст — ровно то, что уходит в ui.json
+        char buf[2048];
+        CHECK(tuistate_format(&st, buf, (int)sizeof(buf)) > 0);
+        CHECK(strstr(buf, "bag") != NULL);
+
+        TUiState back;
+        CHECK(tuistate_parse(&back, buf));
+        CHECK(tuistate_get(&back, TUI_WIN_BAG, &x, &y));
+        CHECK(x == 640.0f && y == 200.0f);
+    }
+
+    // ---- Память окон: мусор в файле не утаскивает окно за край --------------
+    {
+        TUiState st;
+        CHECK(tuistate_parse(&st,
+              "{ \"bag\": { \"x\": 9999999, \"y\": 200 } }"));
+
+        float x = 0, y = 0;
+        CHECK(!tuistate_get(&st, TUI_WIN_BAG, &x, &y));   // отказались
+
+        // Битый json — не падаем, просто «памяти нет»
+        CHECK(!tuistate_parse(&st, "это не json {"));
+        CHECK(!tuistate_get(&st, TUI_WIN_BAG, &x, &y));
+    }
+
+    // ---- Сумка: позиция окна живёт между запусками ---------------------------
+    {
+        TInventory *inv = &shared_bag_storage;
+        const char *path = "build/tests/ui_state_test.json";
+        remove(path);
+
+        // Чистая память: окно встаёт по центру
+        tuistate_init(tuistate());
+        tinv_init(inv);
+        snprintf(inv->ui_state_path, sizeof(inv->ui_state_path), "%s", path);
+        tinv_open(inv);
+
+        Rectangle center = tinv_window_rect(inv);
+
+        // Перетащили окно и отпустили — позиция запоминается
+        Rectangle t = tinv_title_rect(inv);
+        stub_mouse_end_frame();
+        stub_mouse_set(t.x + 30.0f, t.y + 8.0f);
+        stub_mouse_button(MOUSE_BUTTON_LEFT, true);
+        tinv_input(inv, NULL);
+
+        stub_mouse_end_frame();
+        stub_mouse_set(t.x + 230.0f, t.y + 108.0f);
+        tinv_input(inv, NULL);
+
+        stub_mouse_end_frame();
+        stub_mouse_button(MOUSE_BUTTON_LEFT, false);
+        tinv_input(inv, NULL);
+        stub_mouse_end_frame();
+
+        Rectangle moved = tinv_window_rect(inv);
+        CHECK(moved.x > center.x + 100.0f);
+
+        // Закрыли — позиция на диске
+        tinv_close(inv);
+        CHECK(FileExists(path));
+
+        // «Новый запуск»: память читаем с нуля, сумка новая
+        TUiState fresh;
+        CHECK(tuistate_load(&fresh, path));
+
+        float sx = 0, sy = 0;
+        CHECK(tuistate_get(&fresh, TUI_WIN_BAG, &sx, &sy));
+        CHECK(fabsf(sx - moved.x) < 1.0f);
+        CHECK(fabsf(sy - moved.y) < 1.0f);
+
+        // И сумка после создания встаёт туда же, а не по центру
+        tuistate_init(tuistate());
+        tuistate_load(tuistate(), path);
+
+        TInventory inv2;
+        tinv_init(&inv2);
+        snprintf(inv2.ui_state_path, sizeof(inv2.ui_state_path), "%s", path);
+        tinv_open(&inv2);
+
+        Rectangle restored = tinv_window_rect(&inv2);
+        CHECK(fabsf(restored.x - moved.x) < 1.0f);
+        CHECK(fabsf(restored.y - moved.y) < 1.0f);
+
+        remove(path);
+        tuistate_init(tuistate());
     }
 
     // ---- Сумка: окно в духе Win95 -------------------------------------------

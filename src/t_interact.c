@@ -48,6 +48,7 @@ void tinter_init(TInteract *in)
     in->last_action = -1;
     in->frame_index = -1;
     tinv_init(&in->bag);
+    in->bag.ui_state_path[0] = '\0';   // тесты и «без файлов» — не пишем
 }
 
 const char *tinter_kind_name(TThingKind kind)

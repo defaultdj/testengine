@@ -5,6 +5,7 @@
 #include "t_health.h"
 #include "t_hud.h"
 #include "t_ui.h"
+#include "t_uistate.h"
 #include "t_log.h"
 
 // -----------------------------------------------------------------------------
@@ -469,6 +470,30 @@ bool tinv_craft(TInventory *inv, const char *a, const char *b,
 // -----------------------------------------------------------------------------
 //  Открыть / закрыть
 // -----------------------------------------------------------------------------
+// Запомнить позицию окна: и в памяти интерфейса (её сохранят на диск при
+// закрытии окна и при выходе), и в самой сумке.
+static void remember_position(TInventory *inv, float x, float y)
+{
+    if (!inv) return;
+
+    inv->win_x = x;
+    inv->win_y = y;
+
+    tuistate_set(tuistate(), TUI_WIN_BAG, x, y);
+}
+
+// Вернуть окно туда, где оно стояло в прошлый раз.
+// Возвращает false, если памяти нет.
+static bool restore_position(TInventory *inv)
+{
+    float x, y;
+    if (!tuistate_get(tuistate(), TUI_WIN_BAG, &x, &y)) return false;
+
+    inv->win_x = x;
+    inv->win_y = y;
+    return true;
+}
+
 void tinv_open(TInventory *inv)
 {
     if (!inv) return;
@@ -484,9 +509,9 @@ void tinv_open(TInventory *inv)
     inv->hover_trash = 0;
     inv->close_armed = false;
 
-    // Первое открытие — окно по центру. Дальше оно остаётся там, куда его
-    // перетащили: игрок сам выбрал место.
-    if (inv->win_x < 0.0f || inv->win_y < 0.0f)
+    // Где стоять: сначала память интерфейса (её пишем на диск), потом —
+    // по центру. Позиция не сбрасывается между запусками игры.
+    if (!restore_position(inv) && (inv->win_x < 0.0f || inv->win_y < 0.0f))
     {
         inv->win_x = 0.0f;
         inv->win_y = 0.0f;
@@ -512,6 +537,12 @@ void tinv_open(TInventory *inv)
 void tinv_close(TInventory *inv)
 {
     if (!inv) return;
+
+    // «Сохранение позиции окна после закрытия»: пишем на диск сразу, а не
+    // при выходе из игры. Если игру закроют крестиком — позиция уже цела.
+    tuistate_set(tuistate(), TUI_WIN_BAG, inv->win_x, inv->win_y);
+    tuistate_save(tuistate(), inv->ui_state_path);
+
     inv->open = false;
     inv->menu_mode = TINV_MENU_NONE;
     inv->holding = -1;
@@ -939,10 +970,15 @@ bool tinv_input(TInventory *inv, THealth *health)
     // ---- Перетаскивание окна за заголовок ------------------------------------
     if (inv->dragging)
     {
-        inv->win_x = mouse.x - inv->drag_dx;
-        inv->win_y = mouse.y - inv->drag_dy;
+        remember_position(inv, mouse.x - inv->drag_dx, mouse.y - inv->drag_dy);
 
-        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) inv->dragging = false;
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+        {
+            inv->dragging = false;
+
+            // Отпустили окно — сразу записали, где оно теперь.
+            tuistate_save(tuistate(), inv->ui_state_path);
+        }
 
         // Пока тащим окно, со слотами ничего не делаем
         return true;
