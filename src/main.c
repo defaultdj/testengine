@@ -74,6 +74,12 @@ typedef struct TEngine {
     // true — уровень построен из карты TrenchBroom (.map).
     // Тогда столкновения считаются по брашам, а не по сетке клеток.
     bool        from_qmap;
+
+    // Люди как препятствия: сквозь человека не проходят. Радиус записи и
+    // радиус касания. Второй меньше — иначе к NPC нельзя подойти близко
+    // настолько, чтобы прицел попал в него и загорелась подсказка.
+    float       npc_block_radius;
+    float       npc_touch_radius;
 } TEngine;
 
 // Ищем папку с данными: рядом с бинарником (в build/), и на уровень выше
@@ -152,6 +158,39 @@ static void make_fallback_level(TLevel *lvl)
 static bool collide_world(const void *ctx, Vector3 pos, float radius)
 {
     return tworld_point_free((const TWorld *)ctx, pos, radius);
+}
+
+// --- Люди как препятствия -----------------------------------------------------
+//  Без этого можно войти внутрь человека и смотреть из его головы. Но и
+//  сделать его «стеной» нельзя: если не подпускать близко, прицел никогда
+//  не попадёт в NPC и подсказка «[E] поговорить» не загорится.
+//
+//  Поэтому два радиуса: до первого игрока не пускаем, второй — «касание»,
+//  при котором уже можно разговаривать. Разница в 10 см — незаметна,
+//  а прицел её перекрывает с запасом.
+#define NPC_BLOCK_RADIUS 0.38f
+#define NPC_TOUCH_RADIUS 0.28f
+
+// Пересекается ли круг игрока с человеком (люди — вертикальные цилиндры).
+static bool npc_hits(const TEngine *e, Vector3 pos, float radius)
+{
+    for (int i = 0; i < e->interact.object_count; i++)
+    {
+        const TInterObject *o = &e->interact.objects[i];
+        if (o->kind != THING_NPC) continue;
+
+        float dx = pos.x - o->position.x;
+        float dz = pos.z - o->position.z;
+
+        // По высоте: если игрок стоит на балконе над головой — не мешаем.
+        if (pos.y > o->position.y + 1.9f) continue;
+        if (pos.y + 1.8f < o->position.y) continue;
+
+        float r = radius + NPC_BLOCK_RADIUS;
+        if (dx*dx + dz*dz < r*r) return true;
+    }
+
+    return false;
 }
 
 // --- Инициализация -----------------------------------------------------------
@@ -1126,8 +1165,39 @@ static void engine_frame(TEngine *e)
         if (!e->freelook)
         {
             if (e->from_qmap)
+            {
+                // Запоминаем, где были: если шаг упёрся в человека —
+                // откатываем. Для стен так делать не нужно (там своя
+                // логика скольжения), а для цилиндра человека — просто
+                // и надёжно: пройти сквозь него нельзя ни на бегу, ни
+                // наискосок.
+                Vector3 before = e->player.position;
+
                 tplayer_update_with(&e->player, collide_world, &e->world, move,
                                     IsKeyDown(KEY_LEFT_SHIFT), dt);
+
+                // ТЕЛЕПОРТ НЕ БЛОКИРУЕМ. Если игрока перенесло далеко
+                // (подъём по лестнице, загрузка сохранения), откат вернул
+                // бы его на полкарты назад. Такое «упёрся» — не шаг в
+                // человека, а прыжок через полкомнаты.
+                float moved = Vector3Distance(before, e->player.position);
+
+                if (moved < 0.75f && npc_hits(e, e->player.position, NPC_TOUCH_RADIUS))
+                {
+                    // Пробуем «скользить» вдоль человека: сначала только
+                    // по X, потом только по Z. Иначе человек превращается
+                    // в стену, которую надо обходить по дуге.
+                    Vector3 try_x = { e->player.position.x, before.y, before.z };
+                    Vector3 try_z = { before.x, before.y, e->player.position.z };
+
+                    if (!npc_hits(e, try_x, NPC_TOUCH_RADIUS))
+                        e->player.position = try_x;
+                    else if (!npc_hits(e, try_z, NPC_TOUCH_RADIUS))
+                        e->player.position = try_z;
+                    else
+                        e->player.position = before;
+                }
+            }
             else
                 tplayer_update(&e->player, &e->level, move, IsKeyDown(KEY_LEFT_SHIFT), dt);
         }
