@@ -778,6 +778,36 @@ static const char *npc_first_step(const TEngine *e, const char *dialog_id)
     return "начать";
 }
 
+// Найти человека по id его разговора: «торговец» -> объект на карте.
+// Нужно, когда разговор уже закрыт и прицел пуст.
+static const TInterObject *npc_find_by_talk(const TEngine *e, const char *talk_id)
+{
+    if (!talk_id || !talk_id[0]) return NULL;
+
+    for (int i = 0; i < e->interact.object_count; i++)
+    {
+        const TInterObject *o = &e->interact.objects[i];
+        if (o->kind == THING_NPC && !strcmp(o->dialog, talk_id)) return o;
+    }
+
+    return NULL;
+}
+
+// Открыть прилавок того, с кем только что говорили.
+//
+// Две копии этого кода (ответ цифрой и досмотр по E) — уже повод для
+// расхождения: в одной правку забудут, в другой нет. Поэтому одна функция.
+static void open_trade_for_talker(TEngine *e)
+{
+    e->dialog.want_trade = false;
+
+    const TInterObject *who = npc_find_by_talk(e, e->dialog.owner);
+
+    snprintf(e->trade.title, sizeof(e->trade.title), "%s",
+             (who && who->name[0]) ? who->name : "Торговец");
+    ttrade_open(&e->trade);
+}
+
 static void handle_input(TEngine *e)
 {
     if (IsKeyPressed(KEY_ESCAPE))
@@ -849,15 +879,7 @@ static void handle_input(TEngine *e)
                     // Ответ мог попросить прилавок («действие торговать»):
                     // тогда разговор закрылся сам, а товар открываем здесь —
                     // диалог про торговлю ничего не знает.
-                    if (e->dialog.want_trade)
-                    {
-                        e->dialog.want_trade = false;
-
-                        const TInterObject *who = tinter_focused(&e->interact);
-                        snprintf(e->trade.title, sizeof(e->trade.title), "%s",
-                                 (who && who->name[0]) ? who->name : "Торговец");
-                        ttrade_open(&e->trade);
-                    }
+                    if (e->dialog.want_trade) open_trade_for_talker(e);
                     break;
                 }
             }
@@ -866,6 +888,11 @@ static void handle_input(TEngine *e)
             {
                 tdialog_advance(&e->dialog, &e->quests, &e->interact, msg, sizeof(msg));
                 if (msg[0]) thud_message(&e->hud, "%s", msg);
+
+                // Тот же прилавок, но если реплику досмотрели по E, а не
+                // выбрали ответ цифрой. Без этого «покажи полки» по Enter
+                // закрывал разговор и ничего не открывал.
+                if (e->dialog.want_trade) open_trade_for_talker(e);
             }
         }
         return;   // остальные клавиши в разговоре не работают
