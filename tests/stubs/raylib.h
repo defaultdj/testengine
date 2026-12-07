@@ -378,6 +378,21 @@ Model LoadModelFromMesh(Mesh mesh);
 void UnloadModel(Model model);
 BoundingBox GetModelBoundingBox(Model model);
 
+// --- Скелетная анимация моделей (glTF) ---
+// Нужны для NPC: у моделей из CC0-набора есть анимация «idle», и человек
+// должен дышать, а не стоять статуей. У настоящего raylib эти функции
+// объявлены в raylib.h; в заглушке они просто возвращают «нечего играть»,
+// и NPC рисуется статично — на то и заглушка.
+typedef struct ModelAnimation {
+    int boneCount;
+    int frameCount;
+    char name[32];
+} ModelAnimation;
+
+ModelAnimation *LoadModelAnimations(const char *fileName, int *animCount);
+void UpdateModelAnimation(Model model, ModelAnimation anim, float frame);
+void UnloadModelAnimations(ModelAnimation *animations, int animCount);
+
 // --- Шрифты ---
 Font LoadFontEx(const char *fileName, int fontSize, int *codepoints, int codepointCount);
 Font GetFontDefault(void);

@@ -103,6 +103,10 @@ typedef struct TInterObject {
 
     // Если задано — вместо разговора открывается прилавок с этим названием.
     char   shop[48];
+
+    // Роль для модели: "herbalist", "merchant", "guard" — какая модель
+    // рисуется на месте этого человека. Пусто — стражник по умолчанию.
+    char   npc_role[24];
 } TInterObject;
 
 typedef struct TInteract {
@@ -189,6 +193,12 @@ const char *tinter_kind_name(TThingKind kind);
 // нет, так лучше видно, что объект существует и где он стоит.
 // Вызывать ВНУТРИ BeginMode3D, после мира.
 void tinter_draw(const TInteract *in, Vector3 player_pos);
+
+// Люди (THING_NPC) рисуются отдельно от коробок: им нужна модель.
+// set — загруженные модели ролей, player_pos — чтобы человек повернулся
+// лицом к тому, с кем говорит.
+struct TNpcSet;
+void tinter_draw_people(const TInteract *in, struct TNpcSet *set, Vector3 player_pos, float dt);
 
 // Текстура для травы (рисуется двумя плейнами крест-накрест).
 // Вызывается один раз при загрузке: tinter_set_herb_texture(tsprite_get(...)).

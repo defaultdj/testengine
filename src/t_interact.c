@@ -2,6 +2,7 @@
 //  t_interact.c — объекты взаимодействия: поиск в прицеле, действие по E
 // =============================================================================
 #include "t_interact.h"
+#include "t_npc.h"
 #include "t_math.h"
 #include "t_log.h"
 #include "t_hud.h"
@@ -1185,25 +1186,9 @@ void tinter_draw(const TInteract *in, Vector3 player_pos)
             continue;
         }
 
-        // Человек — не ящик: фигурка из трёх частей
-        if (o->kind == THING_NPC)
-        {
-            Color cloth = look.body;
-            Color skin  = (Color){ 196, 162, 128, 255 };
-
-            Vector3 feet = o->position;  feet.y += 0.45f;
-            draw_box(feet, (Vector3){ 0.34f, 0.90f, 0.28f },
-                     (Color){ cloth.r*7/10, cloth.g*7/10, cloth.b*7/10, 255 });
-
-            Vector3 torso = o->position; torso.y += 1.22f;
-            draw_box(torso, (Vector3){ 0.46f, 0.62f, 0.30f }, cloth);
-
-            Vector3 head = o->position; head.y += 1.66f;
-            draw_box(head, (Vector3){ 0.24f, 0.26f, 0.24f }, skin);
-
-            T_UNUSED(player_pos);
-            continue;
-        }
+        // Человек. Рисуется отдельным проходом (см. tinter_draw_people):
+        // там нужен целый Model, а не коробка.
+        if (o->kind == THING_NPC) continue;
 
         draw_box(center, o->size, look.body);
 
@@ -1277,6 +1262,59 @@ void tinter_draw_plants(const TInteract *in, Camera3D cam, float time)
     rlEnableBackfaceCulling();
 
     T_UNUSED(cam);
+}
+
+// -----------------------------------------------------------------------------
+//  Люди в мире
+// -----------------------------------------------------------------------------
+//  Отдельный проход, потому что человек — это Model, а не DrawCube, и ему
+//  нужен угол поворота к игроку. Считаем его здесь, а не в tinter_draw:
+//  там нет ни времени кадра, ни доступа к моделям.
+//
+//  ПОЧЕМУ НЕ АНИМАЦИЯ НА КАЖДОГО: клипы idle у всех травниц одни и те же
+//  (одна модель на роль). Обновляем скелет ОДИН раз за кадр в tnpc_update,
+//  а здесь только ставим матрицу. Восемь человек — одна работа.
+void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, float dt)
+{
+    if (!in || !set) return;
+
+    // Плавный поворот: храним текущий угол на объект и подтягиваем к
+    // нужному. Без этого человек дёргается на каждый шаг игрока.
+    static float face[TINTER_MAX_OBJECTS];
+
+    tnpc_update(set, dt);
+
+    for (int i = 0; i < in->object_count; i++)
+    {
+        const TInterObject *o = &in->objects[i];
+        if (o->kind != THING_NPC) continue;
+
+        const TNpcModel *role = tnpc_role_model(set, o->npc_role);
+
+        // Куда смотреть: на игрока, если он рядом. Если игрок далеко —
+        // человек смотрит туда, куда повёрнут по карте (o->yaw).
+        Vector3 pos = o->position;
+        float dx = player_pos.x - pos.x;
+        float dz = player_pos.z - pos.z;
+
+        float want = o->yaw;
+
+        if (dx*dx + dz*dz < 8.0f*8.0f)
+            want = tnpc_yaw_towards(pos, player_pos);
+
+        // Угол «через -π» не должен крутить человека полным оборотом.
+        float d = want - face[i];
+        while (d >  3.14159265f) d -= 6.28318531f;
+        while (d < -3.14159265f) d += 6.28318531f;
+
+        face[i] += d * (dt > 0.0f ? (dt*6.0f > 1.0f ? 1.0f : dt*6.0f) : 0.0f);
+
+        Color cloth = o->shop[0] ? (Color){ 96, 82, 58, 255 }     // торговец: бурый
+                                   : (Color){ 74, 96, 70, 255 };  // травница: зелёный
+        Color skin  = (Color){ 198, 164, 130, 255 };
+
+        tnpc_draw(set, role, pos, face[i], cloth, skin);
+    }
 }
 
 void tinter_draw_hud(const TInteract *in)

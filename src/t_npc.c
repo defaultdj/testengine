@@ -1,0 +1,330 @@
+// =============================================================================
+//  t_npc.c — модели людей: загрузка, стойка на полу, поворот к игроку
+// =============================================================================
+#include "t_npc.h"
+#include "t_log.h"
+#include "t_math.h"
+
+#include <string.h>
+
+// -----------------------------------------------------------------------------
+//  Роли -> имена файлов
+// -----------------------------------------------------------------------------
+//  Имя файла — это РОЛЬ, а не конкретный человек: две травницы в разных
+//  комнатах рисуются одной моделью. Добавили третьего торговца в карту —
+//  ничего не грузится заново.
+static const struct { TNpcRole role; const char *id; const char *file; } g_roles[] = {
+    { TNPC_HERBALIST, "травница",  "npc_herbalist" },
+    { TNPC_MERCHANT,  "торговец",  "npc_merchant"  },
+    { TNPC_GUARD,     "стражник",  "npc_guard"     },
+};
+
+static const int g_role_count = (int)(sizeof(g_roles)/sizeof(g_roles[0]));
+
+// -----------------------------------------------------------------------------
+//  Мелочи
+// -----------------------------------------------------------------------------
+static bool file_exists(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    fclose(f);
+    return true;
+}
+
+// Проверка «похоже на glTF-контейнер»: первые четыре байта — "glTF".
+// Настоящий raylib на битом файле вернёт пустую модель и напишет в лог; нам
+// достаточно не звать его вовсе, чтобы лог не пугался зря.
+static bool looks_like_glb(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+
+    unsigned char magic[4] = { 0 };
+    size_t got = fread(magic, 1, 4, f);
+    fclose(f);
+
+    return got == 4 && magic[0] == 'g' && magic[1] == 'l' && magic[2] == 'T' && magic[3] == 'F';
+}
+
+// -----------------------------------------------------------------------------
+//  Загрузка одной роли
+// -----------------------------------------------------------------------------
+static void load_role(TNpcSet *set, int slot, TNpcRole role, const char *file)
+{
+    TNpcModel *m = &set->roles[slot];
+
+    memset(m, 0, sizeof(*m));
+    m->idle_index = -1;
+
+    snprintf(m->role_name, sizeof(m->role_name), "%s", file);
+
+    char path[900];
+    snprintf(path, sizeof(path), "%s/models/%s.glb", set->asset_dir, file);
+
+    if (!file_exists(path) || !looks_like_glb(path))
+    {
+        // Файла нет — НЕ ошибка. Игра запустится, NPC нарисуется кубиками.
+        TLOG_WARN("модель NPC '%s' не найдена — рисую фигуру из кубиков", path);
+        m->bounds.min = (Vector3){ -0.3f, 0.0f, -0.25f };
+        m->bounds.max = (Vector3){  0.3f, 1.75f, 0.25f };
+        m->height = 1.75f;
+        return;
+    }
+
+    m->model = LoadModel(path);
+
+    if (m->model.meshCount <= 0)
+    {
+        TLOG_ERROR("модель NPC '%s' не разобралась", path);
+        m->bounds.min = (Vector3){ -0.3f, 0.0f, -0.25f };
+        m->bounds.max = (Vector3){  0.3f, 1.75f, 0.25f };
+        m->height = 1.75f;
+        return;
+    }
+
+    m->loaded = true;
+
+    // Габариты нужны, чтобы поставить человека НА ПОЛ, а не подвесить в
+    // воздухе: у моделей из разных наборов ноль модели где-то в середине.
+    m->bounds = GetModelBoundingBox(m->model);
+    m->height = m->bounds.max.y - m->bounds.min.y;
+    if (m->height < 0.2f) m->height = 1.75f;      // защита от пустых габаритов
+
+    // Анимация «стоять». Ищем по имени: в CC0-наборе она называется idle,
+    // но у других моделей может быть Idle или character_idle — не угадываем,
+    // а ищем подстроку без учёта регистра.
+    int count = 0;
+    ModelAnimation *anims = LoadModelAnimations(path, &count);
+
+    if (anims && count > 0)
+    {
+        m->has_anim = true;
+
+        for (int i = 0; i < count; i++)
+        {
+            char lower[32];
+            int n = 0;
+            for (const char *c = anims[i].name; *c && n < 31; c++)
+                lower[n++] = (char)((*c >= 'A' && *c <= 'Z') ? *c + 32 : *c);
+            lower[n] = '\0';
+
+            if (strstr(lower, "idle") || strstr(lower, "stand"))
+            {
+                m->idle_index = i;
+                break;
+            }
+        }
+
+        if (m->idle_index < 0) m->idle_index = 0;   // нет idle — берём первую
+
+        m->anim_count = count;
+        m->anims = anims;
+
+        TLOG_INFO("NPC '%s': анимаций %d, играю «%s»", file, count,
+                  anims[m->idle_index].name);
+    }
+    else
+    {
+        // Анимаций нет — и это нормально. Модель просто стоит.
+        TLOG_INFO("NPC '%s': без анимаций, стоит неподвижно", file);
+    }
+
+    TLOG_INFO("NPC '%s': рост %.2f, мешей %d", file, (double)m->height, m->model.meshCount);
+}
+
+// -----------------------------------------------------------------------------
+//  Инициализация
+// -----------------------------------------------------------------------------
+void tnpc_init(TNpcSet *set, const char *asset_dir)
+{
+    if (!set) return;
+
+    memset(set, 0, sizeof(*set));
+
+    if (asset_dir) snprintf(set->asset_dir, sizeof(set->asset_dir), "%s", asset_dir);
+
+    int loaded = 0;
+
+    for (int i = 0; i < g_role_count && i < TNPC_MAX_ROLES; i++)
+    {
+        load_role(set, i, g_roles[i].role, g_roles[i].file);
+        set->count++;
+        if (set->roles[i].loaded) loaded++;
+    }
+
+    TLOG_INFO("NPC: ролей %d, моделей загружено %d, треугольников %d",
+              set->count, loaded, tnpc_triangle_count(set));
+}
+
+// -----------------------------------------------------------------------------
+//  Анимация и поворот
+// -----------------------------------------------------------------------------
+void tnpc_update(TNpcSet *set, float dt)
+{
+    if (!set) return;
+
+    set->time += dt;
+
+    for (int i = 0; i < set->count; i++)
+    {
+        TNpcModel *m = &set->roles[i];
+        if (!m->loaded || !m->has_anim) continue;
+        if (!m->anims || m->idle_index < 0 || m->idle_index >= m->anim_count) continue;
+
+        ModelAnimation *a = &m->anims[m->idle_index];
+
+        // Ноль кадров бывает у битых клипов — делить на него нельзя.
+        int frames = (a->frameCount > 1) ? a->frameCount : 1;
+
+        m->anim_time += dt * 24.0f;                   // клипы записаны в 24 к/с
+
+        while (m->anim_time >= (float)frames) m->anim_time -= (float)frames;
+        if (m->anim_time < 0.0f) m->anim_time = 0.0f;
+
+        // Анимации у всех экземпляров одной модели общие: обновляем модель
+        // ОДИН раз на роль, а не на каждого NPC. Восемь травниц — одно
+        // обновление скелета за кадр, а не восемь.
+        UpdateModelAnimation(m->model, *a, m->anim_time);
+    }
+}
+
+// Куда смотреть, чтобы глядеть на игрока.
+//
+// raylib поворачивает модель вокруг Y так, что «вперёд» у неё -Z (как у
+// камеры). Значит нужен угол, при котором -Z смотрит на игрока:
+//     dx = player.x - npc.x, dz = player.z - npc.z
+//     yaw = atan2(dx, -dz)
+// Проверка: игрок строго впереди по -Z (dz < 0, dx = 0) -> atan2(0, +) = 0,
+// поворота нет, NPC и так смотрит на него. Игрок справа (dx > 0) -> угол
+// растёт, модель доворачивается вправо. Именно это и нужно.
+float tnpc_yaw_towards(Vector3 npc_pos, Vector3 player_pos)
+{
+    float dx = player_pos.x - npc_pos.x;
+    float dz = player_pos.z - npc_pos.z;
+
+    // Игрок стоит ровно на месте NPC (бывает при телепорте): любое
+    // направление даст мусор, angle 0 — безопасный выбор.
+    if (fabsf(dx) < 1e-5f && fabsf(dz) < 1e-5f) return 0.0f;
+
+    return atan2f(dx, -dz);
+}
+
+// -----------------------------------------------------------------------------
+//  Рисование
+// -----------------------------------------------------------------------------
+static void draw_fallback_person(Vector3 pos, float yaw, Color cloth, Color skin)
+{
+    // Заглушка тех же габаритов, что и настоящая модель: ноги, туловище,
+    // голова. Поворот учитываем вручную — кубики рисуются осевыми, и без
+    // этого человек всегда смотрел бы в одну сторону.
+    float s = sinf(yaw), c = cosf(yaw);
+
+    // «Вперёд» у человека: (s, -c) при нулевом повороте даёт (0, -1) = -Z.
+    float fx = s, fz = -c;
+
+    Vector3 legs  = { pos.x, pos.y + 0.45f, pos.z };
+    Vector3 torso = { pos.x, pos.y + 1.20f, pos.z };
+    Vector3 head  = { pos.x, pos.y + 1.62f, pos.z };
+
+    // Нос — короткий кубик вперёд: видно, куда человек смотрит.
+    Vector3 nose = { pos.x + fx*0.17f, pos.y + 1.62f, pos.z + fz*0.17f };
+
+    DrawCube(legs, 0.36f, 0.90f, 0.30f,
+             (Color){ cloth.r*7/10, cloth.g*7/10, cloth.b*7/10, 255 });
+    DrawCube(torso, 0.50f, 0.66f, 0.32f, cloth);
+    DrawCube(head, 0.28f, 0.28f, 0.28f, skin);
+    DrawCube(nose, 0.08f, 0.08f, 0.10f, skin);
+}
+
+void tnpc_draw(TNpcSet *set, const TNpcModel *role,
+               Vector3 position, float yaw, Color cloth, Color skin)
+{
+    if (!set) return;
+
+    if (!role || !role->loaded)
+    {
+        draw_fallback_person(position, yaw, cloth, skin);
+        return;
+    }
+
+    // Ставим низ модели на пол: у разных моделей ноль не там, где ноги.
+    float lift = -role->bounds.min.y;
+
+    Matrix mat = MatrixMultiply(
+        MatrixMultiply(MatrixTranslate(position.x, position.y + lift, position.z),
+                       MatrixRotateY(yaw)),
+        MatrixScale(1.0f, 1.0f, 1.0f));
+
+    // Модель у всех экземпляров роли одна и та же: рисуем её N раз, меняя
+    // только матрицу модели. Никакого копирования мешей на каждого человека.
+    for (int m = 0; m < role->model.meshCount; m++)
+    {
+        int mi = role->model.meshMaterial ? role->model.meshMaterial[m] : 0;
+        Material material = role->model.materials[mi];
+
+        DrawMesh(role->model.meshes[m], material, mat);
+    }
+}
+
+// -----------------------------------------------------------------------------
+//  Служебное
+// -----------------------------------------------------------------------------
+const TNpcModel *tnpc_role_model(const TNpcSet *set, const char *role_name)
+{
+    if (!set || !role_name) return NULL;
+
+    for (int i = 0; i < set->count; i++)
+    {
+        if (!strcmp(set->roles[i].role_name, role_name)) return &set->roles[i];
+    }
+
+    return NULL;
+}
+
+const char *tnpc_role_from_id(const char *id)
+{
+    if (!id || !id[0]) return "травница";
+
+    for (int i = 0; i < g_role_count; i++)
+        if (!strcmp(g_roles[i].id, id)) return g_roles[i].id;
+
+    return "травница";   // незнакомый id — самый безобидный вариант
+}
+
+int tnpc_triangle_count(const TNpcSet *set)
+{
+    if (!set) return 0;
+
+    int total = 0;
+
+    for (int i = 0; i < set->count; i++)
+    {
+        const TNpcModel *m = &set->roles[i];
+        if (!m->loaded) continue;
+
+        for (int k = 0; k < m->model.meshCount; k++)
+            total += m->model.meshes[k].triangleCount;
+    }
+
+    return total;
+}
+
+void tnpc_shutdown(TNpcSet *set)
+{
+    if (!set) return;
+
+    for (int i = 0; i < set->count; i++)
+    {
+        TNpcModel *m = &set->roles[i];
+
+        if (m->anims && m->anim_count > 0) UnloadModelAnimations(m->anims, m->anim_count);
+        m->anims = NULL;
+        m->anim_count = 0;
+
+        if (m->loaded) UnloadModel(m->model);
+        m->loaded = false;
+    }
+
+    set->count = 0;
+}

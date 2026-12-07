@@ -32,6 +32,7 @@
 #include "t_uistate.h"
 #include "t_ui.h"
 #include "t_textures.h"
+#include "t_npc.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -2044,6 +2045,80 @@ static void test_audio(void)
             CHECK(has_mmd);       // компилятор пишет .d со списком заголовков
             CHECK(has_include);   // и мы их подключаем
         }
+    }
+
+    // ---- NPC: модели, рост, поворот к игроку --------------------------------
+    {
+        TNpcSet set;
+        tnpc_init(&set, "assets");
+
+        // Роли заведены все три, даже если файлов на них нет.
+        CHECK(set.count >= 2);
+
+        // Модели травницы и торговца лежат в репозитории (CC0).
+        const TNpcModel *herb = tnpc_role_model(&set, "npc_herbalist");
+        const TNpcModel *shop = tnpc_role_model(&set, "npc_merchant");
+        CHECK(herb != NULL);
+        CHECK(shop != NULL);
+
+        // В заглушке raylib glTF не разбирается, поэтому проверяем не
+        // загрузку, а ЧЕСТНЫЕ ГАБАРИТЫ ЗАГЛУШКИ: рост должен быть
+        // человеческим, иначе человек окажется по колено в полу или
+        // повиснет в воздухе.
+        if (herb)
+        {
+            CHECK(herb->height > 1.2f && herb->height < 2.4f);
+            CHECK(herb->bounds.min.y <= 0.01f);      // низ на полу
+        }
+
+        // Файлы моделей на месте: движок не должен искать их в пустоте.
+        FILE *f1 = fopen("assets/models/npc_herbalist.glb", "rb");
+        FILE *f2 = fopen("assets/models/npc_merchant.glb", "rb");
+        CHECK(f1 != NULL);
+        CHECK(f2 != NULL);
+        if (f1) fclose(f1);
+        if (f2) fclose(f2);
+
+        // ---- ПОВОРОТ К ИГРОКУ ------------------------------------------------
+        // Это самое лёгкое место, чтобы ошибиться на 90° и получить человека,
+        // который смотрит в стену рядом с вами.
+        Vector3 npc = { 0.0f, 0.0f, 0.0f };
+
+        // Игрок строго впереди по -Z: поворачивать не нужно.
+        float yaw = tnpc_yaw_towards(npc, (Vector3){ 0.0f, 0.0f, -3.0f });
+        CHECK(fabsf(yaw) < 0.001f);
+
+        // Игрок строго позади (+Z): разворот на 180°.
+        yaw = tnpc_yaw_towards(npc, (Vector3){ 0.0f, 0.0f, 3.0f });
+        CHECK(fabsf(fabsf(yaw) - 3.14159265f) < 0.01f);
+
+        // Игрок справа (+X): четверть оборота.
+        yaw = tnpc_yaw_towards(npc, (Vector3){ 3.0f, 0.0f, 0.0f });
+        CHECK(fabsf(yaw - 1.5707963f) < 0.01f);
+
+        // Игрок слева (-X): минус четверть.
+        yaw = tnpc_yaw_towards(npc, (Vector3){ -3.0f, 0.0f, 0.0f });
+        CHECK(fabsf(yaw + 1.5707963f) < 0.01f);
+
+        // Игрок стоит на месте NPC: не должно быть NaN.
+        yaw = tnpc_yaw_towards(npc, npc);
+        CHECK(yaw == 0.0f);
+
+        // ---- Анимация: тикает и не уходит в бесконечность ----------------
+        for (int i = 0; i < 500; i++) tnpc_update(&set, 0.033f);
+        CHECK(set.time > 1.0f);
+
+        // Роль по id разговора: в карте пишут по-русски.
+        CHECK(!strcmp(tnpc_role_from_id("травница"), "травница"));
+        CHECK(!strcmp(tnpc_role_from_id("торговец"), "торговец"));
+        CHECK(!strcmp(tnpc_role_from_id(""), "травница"));           // мусор — безобидный выбор
+
+        // Без загруженных моделей функция не падает
+        CHECK(tnpc_triangle_count(&set) >= 0);
+        CHECK(tnpc_role_model(&set, "нет-такой") == NULL);
+
+        tnpc_shutdown(&set);
+        CHECK(set.count == 0);
     }
 
     // ---- Атлас: поля вокруг картинки, чтобы не подмешивался сосед -----------

@@ -23,6 +23,7 @@
 #include "t_props.h"
 #include "t_qmap.h"
 #include "t_interact.h"
+#include "t_npc.h"
 #include "t_dialog.h"
 #include "t_inventory.h"
 #include "t_health.h"
@@ -44,6 +45,7 @@ typedef struct TEngine {
     TPlayer     player;
     TAssetSet   assets;
     TSpriteBank sprites;          // спрайты травы ("кресты")
+    TNpcSet     npcs;             // модели людей: травница, торговец
     TInteract   interact;
     TQuests     quests;
     TDialogBank dialogs;
@@ -309,6 +311,12 @@ static bool engine_init(TEngine *e)
         TLOG_INFO("иконок предметов: %d из %d", icons, tinv_def_count());
     }
 
+    // ---- Люди ------------------------------------------------------------
+    //  Модели загружаются по РОЛЯМ, а не по каждому человеку: две травницы
+    //  в разных концах зала — одна модель. Если файлов нет, tnpc_init не
+    //  падает, а рисует фигурки из кубиков.
+    tnpc_init(&e->npcs, assets_dir);
+
     // ---- Уровень --------------------------------------------------------
     //  Два формата:
     //    assets/levels/level1.map  — карта TrenchBroom (Quake .map), основной
@@ -447,11 +455,13 @@ static bool engine_init(TEngine *e)
                 const char *cls = NULL;
                 const char *item = NULL;
                 const char *count_s = NULL;
+                const char *angle_s = NULL;
                 for (int k = 0; k < ent->prop_count; k++)
                 {
                     if (!strcmp(ent->props[k].key, "classname")) cls = ent->props[k].value;
                     if (!strcmp(ent->props[k].key, "item"))      item = ent->props[k].value;
                     if (!strcmp(ent->props[k].key, "count"))     count_s = ent->props[k].value;
+                    if (!strcmp(ent->props[k].key, "angle"))     angle_s = ent->props[k].value;
                 }
                 if (!cls) continue;
 
@@ -493,6 +503,23 @@ static bool engine_init(TEngine *e)
                              sizeof(e->interact.objects[idx].name), "%.47s", nm);
                     snprintf(e->interact.objects[idx].dialog,
                              sizeof(e->interact.objects[idx].dialog), "%.47s", dg);
+
+                    // Какая модель: у лавочника — торговец, у остальных —
+                    // травница. Явно задать можно свойством "role".
+                    const char *rl = sh[0] ? "merchant" : "herbalist";
+                    for (int k = 0; k < ent->prop_count; k++)
+                        if (!strcmp(ent->props[k].key, "role")) rl = ent->props[k].value;
+
+                    snprintf(e->interact.objects[idx].npc_role,
+                             sizeof(e->interact.objects[idx].npc_role), "%.23s", rl);
+
+                    // Поворот из карты: "angle" в TrenchBroom — это градусы,
+                    // 0 смотрит в +X. Переводим в радианы для MatrixRotateY.
+                    if (angle_s)
+                    {
+                        float deg = (float)atof(angle_s);
+                        e->interact.objects[idx].yaw = deg * 3.14159265f/180.0f;
+                    }
                 }
                 if (idx >= 0 && kind == THING_NOTE)
                     snprintf(e->interact.objects[idx].text,
@@ -605,6 +632,7 @@ static void engine_shutdown(TEngine *e)
 {
     EnableCursor();
     taudio_shutdown(&e->audio);
+    tnpc_shutdown(&e->npcs);
     tasset_shutdown(&e->assets);
     thud_shutdown(&e->hud);
     tworld_shutdown(&e->world);
@@ -1187,6 +1215,11 @@ static void engine_frame(TEngine *e)
     tinter_draw_plants(&e->interact, cam, e->play_time);
 
     tinter_draw(&e->interact, e->player.position);
+
+    // Люди. Отдельный проход: человек — это Model, ему нужен поворот лицом
+    // к игроку. dt нужен для плавного доворота, а не мгновенного щелчка.
+    tinter_draw_people(&e->interact, &e->npcs, e->player.position, GetFrameTime());
+
     tasset_draw(&e->assets);
 
     if (e->freelook) DrawGrid(40, 1.0f);

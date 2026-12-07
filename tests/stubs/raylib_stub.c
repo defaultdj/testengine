@@ -685,6 +685,28 @@ Model LoadModel(const char *fileName)
     return m;
 }
 
+// --- Скелетная анимация: в тестах «анимаций нет» ---------------------------
+// Это честно: заглушка не разбирает glTF. Проверяем мы не картинку, а логику
+// NPC (рост, поворот, посадка на пол), и она от анимаций не зависит.
+ModelAnimation *LoadModelAnimations(const char *fileName, int *animCount)
+{
+    bump("LoadModelAnimations");
+    (void)fileName;
+    if (animCount) *animCount = 0;
+    return NULL;
+}
+
+void UpdateModelAnimation(Model model, ModelAnimation anim, float frame)
+{
+    bump("UpdateModelAnimation");
+    (void)model; (void)anim; (void)frame;
+}
+
+void UnloadModelAnimations(ModelAnimation *animations, int animCount)
+{
+    (void)animations; (void)animCount;
+}
+
 Model LoadModelFromMesh(Mesh mesh)
 {
     Model m = { 0 };
