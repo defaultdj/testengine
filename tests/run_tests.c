@@ -1684,9 +1684,18 @@ static void test_audio(void)
         Rectangle money = tinv_money_rect(inv);
         Rectangle trash = tinv_trash_rect(inv);
 
-        CHECK(money.y > s5.y);
-        CHECK(trash.y == money.y);
-        CHECK(trash.x > money.x);
+        CHECK(money.y < s0.y);              // деньги выше сетки
+        CHECK(trash.y > s5.y);              // мусорка ниже сетки
+
+        // И обе полосы не выходят за пределы окна — это и было «мусорка
+        // выходит за пределы».
+        CHECK(money.x >= w.x && money.x + money.width <= w.x + w.width);
+        CHECK(trash.x >= w.x && trash.x + trash.width <= w.x + w.width);
+        CHECK(trash.y + trash.height <= w.y + w.height);
+
+        // Мусорка ниже денег и шире половины окна — она во всю ширину
+        CHECK(trash.y > money.y);
+        CHECK(trash.width > w.width*0.5f);
 
         // Попадание мышью совпадает с картинкой
         Vector2 in_slot = { s0.x + s0.width*0.5f, s0.y + s0.height*0.5f };
@@ -1792,6 +1801,57 @@ static void test_audio(void)
 
         CHECK(inv->drag_slot == -1);
         CHECK(tinv_count(inv, "трава") == 1);   // один выбросили, один остался
+    }
+
+    // ---- Сумка: окно не теряется за краем экрана ---------------------------
+    {
+        // Жалоба: «подвигал сумку, закрыл, открыл — окно пропало».
+        // Окно можно было утащить почти целиком за край, и при следующем
+        // открытии оно оставалось там же, за экраном.
+        TInventory *inv = &shared_bag_storage;
+        tinv_init(inv);
+        tinv_open(inv);
+
+        Rectangle t = tinv_title_rect(inv);
+
+        stub_mouse_end_frame();
+        stub_mouse_set(t.x + 40.0f, t.y + 8.0f);
+        stub_mouse_button(MOUSE_BUTTON_LEFT, true);
+        tinv_input(inv, NULL);
+
+        // Утаскиваем далеко за правый нижний угол экрана
+        stub_mouse_end_frame();
+        stub_mouse_set((float)GetScreenWidth() + 600.0f,
+                       (float)GetScreenHeight() + 600.0f);
+        tinv_input(inv, NULL);
+
+        stub_mouse_end_frame();
+        stub_mouse_button(MOUSE_BUTTON_LEFT, false);
+        tinv_input(inv, NULL);
+        stub_mouse_end_frame();
+
+        // Окно осталось на экране целиком
+        Rectangle r = tinv_window_rect(inv);
+        float sw = (float)GetScreenWidth(), sh = (float)GetScreenHeight();
+
+        CHECK(r.x >= 0.0f && r.y >= 0.0f);
+        CHECK(r.x + r.width <= sw + 0.01f);
+        CHECK(r.y + r.height <= sh + 0.01f);
+
+        // Закрыли и открыли снова — окно всё там же, на экране, не «пусто»
+        tinv_close(inv);
+        tinv_open(inv);
+
+        Rectangle r2 = tinv_window_rect(inv);
+        CHECK(r2.x >= 0.0f && r2.y >= 0.0f);
+        CHECK(r2.x == r.x);
+        CHECK(r2.y == r.y);
+
+        // И слоты на месте: попадание мышью работает
+        Rectangle s0 = tinv_slot_rect(inv, 0);
+        CHECK(tinv_hit_slot(inv, (Vector2){ s0.x + 4.0f, s0.y + 4.0f }) == 0);
+
+        stub_mouse_set(640.0f, 360.0f);
     }
 
     // ---- Сумка: крестик закрывает -------------------------------------------

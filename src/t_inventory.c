@@ -513,13 +513,32 @@ void tinv_close(TInventory *inv)
 #define TINV_GAP       4.0f
 #define TINV_PAD       10.0f
 #define TINV_TITLE     22.0f
+#define TINV_MONEY_H   28.0f
+#define TINV_TRASH_H   34.0f
 
+//  Раскладка сверху вниз:
+//     заголовок
+//     полоса денег  — на всю ширину, сразу под заголовком
+//     сетка 2x6
+//     мусорка       — на всю ширину, в самом низу
+//
+//  Раньше деньги и мусорка стояли РЯДОМ в нижнем ряду, и вдвоём не влезали
+//  в ширину окна: мусорка вылезала за правый край. Теперь каждый занимает
+//  всю ширину, и вопрос «кто шире» исчез.
 static void layout_build(Rectangle win, Rectangle *rects, Rectangle *money,
                          Rectangle *trash)
 {
-    // Внутренняя область: отступ на фаску + место под заголовок
     float x0 = win.x + TINV_PAD;
-    float y0 = win.y + TINV_TITLE + TINV_PAD;
+    float inner_w = TINV_COLS*TINV_CELL + (TINV_COLS - 1)*TINV_GAP;
+
+    // --- Деньги: полоса под заголовком ---
+    money->x = x0;
+    money->y = win.y + TINV_TITLE + TINV_PAD;
+    money->width = inner_w;
+    money->height = TINV_MONEY_H;
+
+    // --- Сетка слотов ---
+    float y0 = money->y + TINV_MONEY_H + TINV_GAP;
 
     for (int i = 0; i < TINV_SLOTS; i++)
     {
@@ -532,19 +551,13 @@ static void layout_build(Rectangle win, Rectangle *rects, Rectangle *money,
         rects[i].height = TINV_CELL;
     }
 
-    // Нижний ряд: слот денег слева, мусорка справа. Один и тот же размер,
-    // чтобы сумка не выглядела собранной из разных деталей.
-    float bottom_y = y0 + TINV_ROWS*(TINV_CELL + TINV_GAP) + TINV_GAP + 2.0f;
+    float grid_h = TINV_ROWS*TINV_CELL + (TINV_ROWS - 1)*TINV_GAP;
 
-    money->x = x0;
-    money->y = bottom_y;
-    money->width = TINV_CELL*1.6f;
-    money->height = 40.0f;
-
-    trash->x = x0 + money->width + TINV_GAP;
-    trash->y = bottom_y;
-    trash->width = TINV_CELL*1.4f;
-    trash->height = 40.0f;
+    // --- Мусорка: полоса в самом низу окна ---
+    trash->x = x0;
+    trash->y = y0 + grid_h + TINV_GAP;
+    trash->width = inner_w;
+    trash->height = TINV_TRASH_H;
 }
 
 // Размер окна выводим из сетки, чтобы ничего не задавать дважды.
@@ -554,7 +567,10 @@ static void window_size(float *w, float *h)
     float grid_h = TINV_ROWS*TINV_CELL + (TINV_ROWS - 1)*TINV_GAP;
 
     *w = grid_w + TINV_PAD*2;
-    *h = TINV_TITLE + TINV_PAD*2 + grid_h + TINV_GAP + 2.0f + 40.0f + TINV_PAD;
+    *h = TINV_TITLE + TINV_PAD                       // верх
+       + TINV_MONEY_H + TINV_GAP                     // деньги
+       + grid_h + TINV_GAP                           // сетка
+       + TINV_TRASH_H + TINV_PAD;                    // мусорка
 }
 
 void tinv_center_window(TInventory *inv)
@@ -588,13 +604,25 @@ Rectangle tinv_window_rect(TInventory *inv)
     r.width = w;
     r.height = h;
 
-    // Не даём утащить окно за пределы экрана: заголовок всегда остаётся
-    // доступен, иначе окно «теряется» и его невозможно вернуть.
+    // Окно держим на экране ЦЕЛИКОМ.
+    //
+    // Раньше проверялось только «заголовок не ушёл», и окно можно было
+    // утащить так, что на экране оставалась одна полоска. Закрыл-открыл —
+    // и оно «пропало»: открывалось там же, за краем.
     float sw = (float)GetScreenWidth(), sh = (float)GetScreenHeight();
-    if (r.x > sw - 60.0f) r.x = sw - 60.0f;
-    if (r.y > sh - 30.0f) r.y = sh - 30.0f;
-    if (r.x < -r.width + 60.0f) r.x = -r.width + 60.0f;
+
+    if (r.width  > sw) r.width  = sw;     // окно шире экрана — прижимаем
+    if (r.height > sh) r.height = sh;
+
+    if (r.x + r.width  > sw) r.x = sw - r.width;
+    if (r.y + r.height > sh) r.y = sh - r.height;
+    if (r.x < 0.0f) r.x = 0.0f;
     if (r.y < 0.0f) r.y = 0.0f;
+
+    // Запоминаем подправленное положение, иначе окно будет каждый кадр
+    // прилипать к краю и «дрожать».
+    inv->win_x = r.x;
+    inv->win_y = r.y;
 
     return r;
 }
@@ -1145,35 +1173,39 @@ void tinv_draw(TInventory *inv)
         }
     }
 
-    // ---- Деньги -------------------------------------------------------------
+    // ---- Деньги: полоса под заголовком --------------------------------------
     tui_sunken(money);
     tui_border(money, (Color){ 96, 82, 46, 255 });
 
-    draw_item_icon("монеты", (Rectangle){ money.x + 5.0f, money.y + 5.0f, 30.0f, 30.0f });
+    draw_item_icon("монеты", (Rectangle){ money.x + 4.0f, money.y + 4.0f, 20.0f, 20.0f });
+
+    tui_text("монеты", (Vector2){ money.x + 28.0f, money.y + 7.0f }, 12.0f,
+             (Color){ 168, 158, 138, 255 });
 
     {
         char amount[32];
         snprintf(amount, sizeof(amount), "%d", inv->money);
 
-        Vector2 am = MeasureTextEx(thud_font(), amount, 20.0f, 1.0f);
+        Vector2 am = MeasureTextEx(thud_font(), amount, 16.0f, 1.0f);
         tui_text(amount,
                  (Vector2){ money.x + money.width - am.x - 6.0f,
                             money.y + (money.height - am.y)*0.5f },
-                 20.0f, (Color){ 236, 210, 132, 255 });
+                 16.0f, (Color){ 236, 210, 132, 255 });
     }
 
-    // ---- Мусорка ------------------------------------------------------------
+    // ---- Мусорка: полоса в самом низу ---------------------------------------
     tui_sunken(trash);
 
     if (inv->hover_trash) tui_border(trash, (Color){ 168, 86, 64, 255 });
 
     {
-        // Значок мусорки: три вертикальные полоски и крышка. Рисуем кодом,
-        // чтобы не тянуть ещё один PNG ради двадцати пикселей.
+        // Значок мусорки: три полоски и крышка. Рисуем кодом, чтобы не
+        // тянуть ещё один PNG ради двадцати пикселей. Значок слева,
+        // подпись справа — полоса во всю ширину окна, ничего не вылезает.
         Color c = inv->hover_trash ? (Color){ 196, 108, 80, 255 }
                                    : (Color){ 118, 110, 96, 255 };
 
-        float bx = trash.x + trash.width*0.5f - 9.0f;
+        float bx = trash.x + 7.0f;
         float by = trash.y + 12.0f;
 
         DrawRectangle((int)bx, (int)(by - 3), 18, 2, c);        // крышка
@@ -1182,10 +1214,9 @@ void tinv_draw(TInventory *inv)
         for (int i = 0; i < 3; i++)
             DrawRectangle((int)bx + 2 + i*6, (int)by, 3, 13, c);
 
-        Vector2 lm = MeasureTextEx(thud_font(), "мусор", 10.0f, 1.0f);
-        tui_text("мусор",
-                 (Vector2){ trash.x + (trash.width - lm.x)*0.5f, trash.y + trash.height - 13.0f },
-                 10.0f, (Color){ 168, 158, 140, 255 });
+        tui_text("мусорка", (Vector2){ trash.x + 32.0f, trash.y + 8.0f }, 12.0f,
+                 inv->hover_trash ? (Color){ 208, 150, 120, 255 }
+                                  : (Color){ 168, 158, 140, 255 });
     }
 
     // ---- Предмет под курсором (тащим) ---------------------------------------
