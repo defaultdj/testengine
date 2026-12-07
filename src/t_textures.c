@@ -371,3 +371,119 @@ void ttex_shutdown(TTextureBank *bank)
     }
     memset(bank, 0, sizeof(*bank));
 }
+
+// -----------------------------------------------------------------------------
+//  Спрайты: трава «крестом»
+// -----------------------------------------------------------------------------
+//  Моделей нет, поэтому трава — это два плоских прямоугольника, поставленных
+//  крест-накрест, с картинкой травы и прозрачным фоном. Приём ровно из
+//  2004 года (так делали кусты и траву в Far Cry и Source).
+//
+//  Своя картинка: assets/textures/<имя>.png — например sprite_herb_1.png.
+//  Нет файла — нарисуем пучок травы на прозрачном фоне кодом.
+// -----------------------------------------------------------------------------
+static Image gen_herb_sprite(int size, uint32_t seed)
+{
+    Image img = GenImageColor(size, size, (Color){ 0, 0, 0, 0 });
+
+    TMRng rng;
+    tm_rng_seed(&rng, seed);
+
+    // 14 стеблей из одной точки у корней, каждый чуть наклонён
+    for (int b = 0; b < 14; b++)
+    {
+        float bx = size*0.5f + (tm_rng_float(&rng)*2.0f - 1.0f)*size*0.16f;
+        float by = size*0.97f;
+
+        float lean = (tm_rng_float(&rng)*2.0f - 1.0f)*size*0.30f;
+        float h = size*(0.45f + tm_rng_float(&rng)*0.50f);
+
+        float tx = bx + lean;
+        float ty = by - h;
+
+        // стебель
+        for (float k = 0.0f; k <= 1.0f; k += 0.02f)
+        {
+            int x = (int)(bx + (tx - bx)*k);
+            int y = (int)(by + (ty - by)*k);
+
+            Color c = { (unsigned char)(58 + 40*k), (unsigned char)(92 + 50*k), 46, 255 };
+
+            int w = (k < 0.5f) ? 2 : 1;
+            for (int d = -w; d <= w; d++)
+                ImageDrawPixel(&img, x + d, y, c);
+        }
+
+        // листик у верхушки
+        int lw = (int)(size*0.06f);
+        for (int d = 0; d < lw; d++)
+        {
+            Color c = { 96, 140, 62, 255 };
+            ImageDrawPixel(&img, (int)tx + d, (int)ty + d/2, c);
+            ImageDrawPixel(&img, (int)tx - d, (int)ty + d/2, c);
+        }
+    }
+
+    return img;
+}
+
+void tsprite_shutdown(TSpriteBank *bank)
+{
+    if (!bank) return;
+
+    for (int i = 0; i < bank->count; i++)
+        if (bank->list[i].tex.id > 0) UnloadTexture(bank->list[i].tex);
+
+    bank->count = 0;
+}
+
+Texture2D tsprite_get(TSpriteBank *bank, const char *name, const char *asset_dir)
+{
+    Texture2D none = { 0 };
+    if (!bank || !name || !name[0]) return none;
+
+    for (int i = 0; i < bank->count; i++)
+        if (!strcmp(bank->list[i].name, name)) return bank->list[i].tex;
+
+    if (bank->count >= TSPRITE_MAX) return none;
+
+    Texture2D tex = { 0 };
+
+    // 1) своя картинка
+    if (asset_dir && asset_dir[0])
+    {
+        char path[700];
+        snprintf(path, sizeof(path), "%s/textures/%s.png", asset_dir, name);
+
+        if (FileExists(path))
+        {
+            tex = LoadTexture(path);
+            if (tex.id > 0) TLOG_INFO("спрайт '%s' взят из файла", name);
+        }
+    }
+
+    // 2) нарисовали сами
+    if (tex.id == 0)
+    {
+        uint32_t seed = 0;
+        for (const char *c = name; *c; c++) seed = seed*131u + (unsigned char)*c;
+
+        Image img = gen_herb_sprite(96, seed ? seed : 1u);
+        tex = LoadTextureFromImage(img);
+        UnloadImage(img);
+    }
+
+    if (tex.id == 0) return none;
+
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_BILINEAR);
+    SetTextureWrap(tex, TEXTURE_WRAP_CLAMP);
+
+    TSprite *sp = &bank->list[bank->count++];
+    sp->tex = tex;
+    sp->used = true;
+    snprintf(sp->name, sizeof(sp->name), "%s", name);
+
+    return tex;
+}
+

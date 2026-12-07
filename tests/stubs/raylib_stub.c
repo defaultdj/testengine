@@ -125,6 +125,26 @@ Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing
 void DrawRectangle(int x, int y, int w, int h, Color color) { (void)x;(void)y;(void)w;(void)h;(void)color; }
 void DrawRectangleLines(int x, int y, int w, int h, Color color) { (void)x;(void)y;(void)w;(void)h;(void)color; }
 void DrawLine3D(Vector3 a, Vector3 b, Color c) { (void)a;(void)b;(void)c; }
+void DrawLineEx(Vector2 a, Vector2 b, float thick, Color color)
+{ (void)a; (void)b; (void)thick; (void)color; }
+
+void DrawRing(Vector2 c, float ri, float ro, float a0, float a1, int seg, Color color)
+{ (void)c; (void)ri; (void)ro; (void)a0; (void)a1; (void)seg; (void)color; }
+
+void rlSetTexture(unsigned int id) { (void)id; }
+void rlBegin(int mode) { (void)mode; }
+void rlEnd(void) {}
+void rlVertex3f(float x, float y, float z) { (void)x; (void)y; (void)z; }
+void rlTexCoord2f(float x, float y) { (void)x; (void)y; }
+void rlColor4ub(unsigned char r, unsigned char g, unsigned char b, unsigned char a)
+{ (void)r; (void)g; (void)b; (void)a; }
+void rlNormal3f(float x, float y, float z) { (void)x; (void)y; (void)z; }
+
+void rlPushMatrix(void) {}
+void rlPopMatrix(void) {}
+void rlTranslatef(float x, float y, float z) { (void)x; (void)y; (void)z; }
+void rlRotatef(float angle, float x, float y, float z) { (void)angle; (void)x; (void)y; (void)z; }
+
 void rlDisableBackfaceCulling(void) { bump("rlDisableBackfaceCulling"); }
 void rlEnableBackfaceCulling(void) { bump("rlEnableBackfaceCulling"); }
 

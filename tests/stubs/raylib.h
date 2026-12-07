@@ -234,10 +234,27 @@ void DrawRectangleLinesEx(Rectangle rec, float thick, Color color);
 void DrawLine3D(Vector3 a, Vector3 b, Color c);
 void DrawCube(Vector3 position, float width, float height, float depth, Color color);
 void DrawCubeWires(Vector3 position, float width, float height, float depth, Color color);
+void DrawLineEx(Vector2 startPos, Vector2 endPos, float thick, Color color);
+void DrawRing(Vector2 center, float innerRadius, float outerRadius,
+              float startAngle, float endAngle, int segments, Color color);
 
 // rlgl: отсечение задних граней (используется в t_world.c)
 void rlDisableBackfaceCulling(void);
 void rlEnableBackfaceCulling(void);
+
+// rlgl: матрицы (используются в t_interact.c для крышки сундука)
+void rlPushMatrix(void);
+void rlPopMatrix(void);
+void rlTranslatef(float x, float y, float z);
+void rlRotatef(float angle, float x, float y, float z);
+void rlSetTexture(unsigned int id);
+void rlBegin(int mode);
+void rlEnd(void);
+void rlVertex3f(float x, float y, float z);
+void rlTexCoord2f(float x, float y);
+void rlColor4ub(unsigned char r, unsigned char g, unsigned char b, unsigned char a);
+void rlNormal3f(float x, float y, float z);
+#define RL_QUADS 7
 
 // rlgl: загрузка мешей (используется в t_mesh.c).
 // ЗАЧЕМ СВОЙ СПИСОК: подключать настоящую rlgl.h в заглушку нельзя — она

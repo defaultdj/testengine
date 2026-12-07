@@ -42,6 +42,7 @@ typedef struct TEngine {
     TWorld      world;
     TPlayer     player;
     TAssetSet   assets;
+    TSpriteBank sprites;          // спрайты травы ("кресты")
     TInteract   interact;
     TQuests     quests;
     TDialogBank dialogs;
@@ -184,6 +185,14 @@ static bool engine_init(TEngine *e)
     char assets_dir[1100];
     snprintf(assets_dir, sizeof(assets_dir), "%s/assets", e->root_dir);
     ttex_init(&e->textures, assets_dir, e->cfg.textures_hidef);
+
+    // Спрайт травы: assets/textures/sprite_herb_1.png, а если файла нет —
+    // нарисуем пучок сами. Дальше трава в мире рисуется двумя плоскостями
+    // крест-накрест (см. draw_herb_cross в t_interact.c).
+    {
+        Texture2D herb = tsprite_get(&e->sprites, "sprite_herb_1", assets_dir);
+        tinter_set_herb_texture(herb);
+    }
 
     // ---- Уровень --------------------------------------------------------
     //  Два формата:
@@ -475,6 +484,7 @@ static void engine_shutdown(TEngine *e)
     tasset_shutdown(&e->assets);
     thud_shutdown(&e->hud);
     tworld_shutdown(&e->world);
+    tsprite_shutdown(&e->sprites);
     ttex_shutdown(&e->textures);
     trend_shutdown(&e->render);
     CloseWindow();
@@ -1018,6 +1028,10 @@ static void engine_frame(TEngine *e)
         // Только от первого лица: в свободной камере взаимодействия нет.
         if (!e->interact.bag.open && !e->trade.open && !e->paused)
             tinter_draw_focus_frame(&e->interact, cam);
+
+        // Летящие в сумку предметы и слайдеры «трава +1».
+        tinter_draw_pickup_fx(&e->interact, cam);
+        tinter_draw_sliders(&e->interact);
     }
 
     // Разговор перекрывает всё: пока он открыт, обычная подсказка не нужна.

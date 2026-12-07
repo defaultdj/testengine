@@ -30,6 +30,29 @@ typedef enum {
 // (stone_wall, brick_red, metal_plate...), и каждое превращается в текстуру.
 #define TTEX_MAX_EXTRA 32
 
+// Спрайты для «крестов» в мире (трава, кусты): 4 вида, рисуются двумя
+// плоскостями крест-накрест. Свои картинки — assets/textures/sprite_herb_1.png
+#define TSPRITE_MAX 8
+#define TSPRITE_NAME_MAX 40
+
+typedef struct TSprite {
+    Texture2D tex;
+    char      name[TSPRITE_NAME_MAX];
+    bool      used;
+} TSprite;
+
+typedef struct TSpriteBank {
+    TSprite list[TSPRITE_MAX];
+    int     count;
+} TSpriteBank;
+
+// Загрузить спрайт по имени (assets/textures/<name>.png), если ещё не загружен.
+// Нет файла — нарисуем процедурную траву нужного вида.
+Texture2D tsprite_get(TSpriteBank *bank, const char *name, const char *asset_dir);
+
+// Выгрузить все спрайты (на выходе из игры).
+void tsprite_shutdown(TSpriteBank *bank);
+
 typedef struct TTextureBank {
     Texture2D tex[TEX_INDEX_COUNT];
     bool      from_file[TEX_INDEX_COUNT];   // true, если подхватили PNG

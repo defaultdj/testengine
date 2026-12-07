@@ -46,6 +46,10 @@ static int g_fail = 0;
     else { g_fail++; fprintf(stderr, "  ПРОВАЛ: %s ~ %s (%.4f vs %.4f, %s:%d)\n", #a, #b, _a, _b, __FILE__, __LINE__); } \
 } while (0)
 
+static TInteract shared_inter_storage;
+
+static Camera3D test_aim_camera(float x, float z);
+
 // --- Математика --------------------------------------------------------------
 static void test_math(void)
 {
@@ -1636,6 +1640,76 @@ static void test_audio(void)
         CHECK(ttrade_stock_at(tr, 0)->count == 8);
     }
 
+    // ---- Скрытое содержимое сундуков ----------------------------------------
+    {
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        int idx = tinter_add(in, THING_CHEST, (Vector3){ 0, 0, 3 }, "монеты", 5);
+        CHECK(idx >= 0);
+
+        const TInterObject *o = &in->objects[idx];
+
+        // На рамке написано «Сундук», а не «Монеты»: добыча — сюрприз.
+        CHECK(!strcmp(o->title, "Сундук"));
+        CHECK(o->hidden);
+        CHECK(!strcmp(o->hidden_item, "монеты"));
+
+        // Открыли — скрытое раскрылось
+        in->focused = idx;
+        char msg[128];
+        CHECK(tinter_use(in, msg, sizeof(msg)));
+        CHECK(!in->objects[idx].hidden);
+    }
+
+    // ---- Анимация подбора ---------------------------------------------------
+    {
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        int idx = tinter_add(in, THING_PLANT, (Vector3){ 1, 0, 3 }, "полынь", 1);
+        CHECK(idx >= 0);
+
+        in->focused = idx;
+        char msg[128];
+        tinter_use(in, msg, sizeof(msg));
+
+        // Из сорванной травы вылетает пучок…
+        bool flying = false;
+        for (int i = 0; i < TINTER_MAX_PICKUPS; i++)
+            if (in->pickups[i].active) flying = true;
+        CHECK(flying);
+
+        // …и появляется слайдер «полынь +1»
+        CHECK(in->slider_count == 1);
+        CHECK(strstr(in->sliders[0].text, "полынь +1") != NULL);
+
+        // Крышка: у травы анимации нет, у сундука — есть
+        CHECK(tinter_open_anim(in, idx) == 0.0f);
+
+        int chest = tinter_add(in, THING_CHEST, (Vector3){ 0, 0, 4 }, "монеты", 3);
+        in->focused = chest;
+        tinter_use(in, msg, sizeof(msg));
+        CHECK(tinter_open_anim(in, chest) > 0.0f);
+
+        // Время идёт — предмет долетает и гаснет
+        in->focused = -1;
+        for (int i = 0; i < 200; i++) tinter_update(in, test_aim_camera(0, 0), 0.016f);
+
+        bool any = false;
+        for (int i = 0; i < TINTER_MAX_PICKUPS; i++)
+            if (in->pickups[i].active) any = true;
+        CHECK(!any);
+        CHECK(in->slider_count == 0);
+    }
+
+    // ---- Туман и камера для проекции ---------------------------------------
+    {
+        Camera3D cam = test_aim_camera(0, 0);
+        Vector2 p = GetWorldToScreen((Vector3){ 0, 0, 3 }, cam);
+        CHECK(p.x > -1000.0f);
+    }
+
     // ---- Пак с диска -------------------------------------------------------
     // Заглушка raylib читает настоящую папку, поэтому проверяем реальный пак.
     if (DirectoryExists("assets/audio/hl2like"))
@@ -1707,6 +1781,18 @@ static void test_engine_boot(void)
     // В этой папке лежат assets/ и config.ini, поэтому движок найдёт данные
     int rc = tengine_main();
     CHECK(rc == 0);
+}
+
+static TInteract shared_inter_storage;
+
+static Camera3D test_aim_camera(float x, float z)
+{
+    Camera3D c = { 0 };
+    c.position = (Vector3){ x, 1.6f, z };
+    c.target   = (Vector3){ x, 1.6f, z + 10.0f };
+    c.up       = (Vector3){ 0, 1, 0 };
+    c.fovy     = 60.0f;
+    return c;
 }
 
 int main(void)

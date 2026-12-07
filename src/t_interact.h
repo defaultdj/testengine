@@ -31,6 +31,29 @@
 #define TINTER_MAX_PITCH   0.90f     // ~52°: допуск вверх-вниз (всудук на полу)
 #define TINTER_MAX_STACK   99
 
+// Анимации подбора: сколько одновременно летящих предметов и слайдеров.
+#define TINTER_MAX_PICKUPS 8
+#define TINTER_MAX_SLIDERS 4
+
+// Летящий предмет: из открытого сундука или из сорванной травы в правый
+// край экрана, по дуге. t идёт 0..1.
+typedef struct TPickup {
+    bool    active;
+    float   t;             // 0..1
+    float   arc;           // высота дуги
+    Vector3 from;          // мировые координаты, откуда вылетело
+    Vector3 to;            // экранные координаты, куда летит
+    char    label[32];     // «полынь», «монеты»
+    int     count;
+    bool    money;
+} TPickup;
+
+// Слайдер: строка «трава +1» выезжает справа налево и уезжает.
+typedef struct TSlider {
+    float t;               // секунды с запуска
+    char  text[64];
+} TSlider;
+
 typedef enum {
     THING_CHEST = 0,     // сундук
     THING_CABINET,       // шкаф / полка
@@ -50,6 +73,12 @@ typedef struct TInterObject {
     float  yaw;                // поворот (для отрисовки)
 
     char   title[48];          // «Полынь» — что написано на рамке
+
+    // Что лежит внутри. Пока не открыли — игрок этого не знает: на рамке
+    // пишется «Сундук», а не «Монеты». Раскрывается при обыске.
+    bool   hidden;             // true — содержимое ещё не показывали
+    char   hidden_item[32];
+    int    hidden_count;
 
     bool   used;               // уже использован (сундук открыт, трава сорвана)
     float  regrow_timer;       // для растений: сколько ждать до нового урожая
@@ -82,10 +111,19 @@ typedef struct TInteract {
     char prompt[96];           // «[E] открыть сундук»
 
     // 2D-рамка: что показывали в прошлом кадре и что ответил мир.
+    // Анимации
+    float    open_anim[TINTER_MAX_OBJECTS];   // 0 — закрыто, 1 — крышка открыта
+    TPickup  pickups[TINTER_MAX_PICKUPS];
+    TSlider  sliders[TINTER_MAX_SLIDERS];
+    int      slider_count;
+    float    box_toast_timer;                 // «в сундуке: монеты ×5»
+    char     box_toast[128];
+
     int   frame_index;         // -1 — рамки нет
     float frame_timer;         // сколько ещё держать после действия
     char  frame_message[128];  // «взял: полынь» — под рамкой
     float frame_msg_alpha;
+    int   frame_msg_chars;     // сколько букв уже «напечатано»
 
     // Строка задания на экране: «Травница просит три пучка травы (2/3)».
     // Заполняется снаружи (main.c), чтобы взаимодействие не знало о заданиях.
@@ -115,6 +153,12 @@ void tinter_update(TInteract *in, Camera3D cam, float dt);
 // Нажали E. Что-то произошло? true — да (и сообщение в out_message).
 bool tinter_use(TInteract *in, char *out_message, int cap);
 
+// Запустить анимацию: предмет вылетает из объекта в сумку + слайдер.
+void tinter_spawn_pickup(TInteract *in, const TInterObject *o, bool money);
+
+// Насколько открыта крышка объекта (0..1) — для отрисовки.
+float tinter_open_anim(const TInteract *in, int index);
+
 // Что показать под 2D-рамкой после действия («сорвал: полынь»).
 void tinter_set_frame_message(TInteract *in, const char *text);
 const char *tinter_frame_message(const TInteract *in);
@@ -137,11 +181,21 @@ const char *tinter_kind_name(TThingKind kind);
 // Вызывать ВНУТРИ BeginMode3D, после мира.
 void tinter_draw(const TInteract *in, Vector3 player_pos);
 
+// Текстура для травы (рисуется двумя плейнами крест-накрест).
+// Вызывается один раз при загрузке: tinter_set_herb_texture(tsprite_get(...)).
+void tinter_set_herb_texture(Texture2D tex);
+
 // Прицел + подсказка "[E] …". Вызывать ВНЕ BeginMode3D (в конце кадра).
 void tinter_draw_hud(const TInteract *in);
 
 // 2D-рамка вокруг объекта в прицеле (Deus Ex style) + подпись под ней.
 // Рисовать в экранных координатах, ПОСЛЕ EndMode3D().
 void tinter_draw_focus_frame(const TInteract *in, Camera3D cam);
+
+// Летящие в сумку предметы (нужна камера: старт задан в мире).
+void tinter_draw_pickup_fx(const TInteract *in, Camera3D cam);
+
+// Слайдеры «трава +1» справа.
+void tinter_draw_sliders(const TInteract *in);
 
 #endif // T_INTERACT_H
