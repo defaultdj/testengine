@@ -202,6 +202,15 @@ static void load_role(TNpcSet *set, int slot, const char *file)
     // в tnpc_body_height).
     m->body_height = tnpc_body_height(m->model.meshes, m->model.meshCount, m->height);
     m->scale = TNPC_TARGET_HEIGHT/m->body_height;
+
+    // Одеваем модель в её собственную стойку СРАЗУ, до первого кадра.
+    //
+    // Зачем: копии вершин для скелетной анимации (animVertices) создаются
+    // только в первое обновление анимации. До этого на экране T-поза —
+    // человек с раскинутыми руками. Один кадр не виден, но в сохранённом
+    // скриншоте или при загрузке с паузой он есть.
+    if (m->has_anim && m->anims && m->idle_index >= 0)
+        UpdateModelAnimation(m->model, m->anims[m->idle_index], 0.0f);
     if (m->scale < 0.5f) m->scale = 0.5f;
     if (m->scale > 1.6f) m->scale = 1.6f;
 
