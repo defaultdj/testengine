@@ -5,6 +5,11 @@
 #include "t_cctv.h"
 #include "t_log.h"
 
+// rlSetUniform, SHADER_UNIFORM_* — это rlgl, а НЕ raylib.h. В тестах их
+// объявляет заглушка, поэтому без этого include тесты собирались, а
+// настоящая сборка падала на «неявной декларации».
+#include "rlgl.h"
+
 #include <math.h>
 #include <string.h>
 

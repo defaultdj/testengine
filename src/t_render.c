@@ -4,6 +4,10 @@
 #include "t_render.h"
 #include "t_log.h"
 
+// rlSetUniformMatrix — это rlgl, а не raylib.h. В тестах его объявляет
+// заглушка, поэтому пропущенный include виден только в настоящей сборке.
+#include "rlgl.h"
+
 extern const char *TR_WORLD_VS;
 extern const char *TR_WORLD_FS;
 

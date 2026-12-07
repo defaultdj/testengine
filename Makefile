@@ -5,7 +5,8 @@
 #      make run          — собрать и запустить демо
 #      make              — только собрать (build/testengine)
 #      make clean        — удалить артефакты сборки
-#      make check        — автотесты без окна и GPU (165 проверок)
+#      make check        — автотесты без окна и GPU (1690 проверок)
+#      make syntax       — синтаксис против НАСТОЯЩИХ заголовков raylib
 #      make editor-setup — подключить уровень к TrenchBroom
 #      make check-asan   — то же с проверкой памяти
 #      make setup        — скачать исходники raylib, если системной нет
@@ -93,7 +94,7 @@ DEP := $(OBJ:.o=.d)
 
 TARGET := build/testengine
 
-.PHONY: all run clean check check-asan setup dirs
+.PHONY: all run clean check check-asan setup dirs syntax
 
 all: $(TARGET)
 
@@ -138,6 +139,23 @@ run: $(TARGET)
 # Это то, что можно гонять в CI и просто на сервере без монитора.
 TEST_SRC  := $(wildcard tests/*.c)
 ENGINE_SRC := $(wildcard src/*.c)
+
+# --- Проверка синтаксиса против НАСТОЯЩЕГО raylib ---------------------------
+# Зачем отдельная цель: автотесты собираются с заглушкой tests/stubs, и
+# заглушка объявляет функции, которых в настоящем raylib.h нет (например
+# rlSetUniform — он живёт в rlgl.h). Пропущенный include поэтому не виден
+# тестам и всплывает только тогда, когда игру собирает человек.
+#
+# Эта цель компилирует каждый .c без объектников, против настоящих
+# заголовков third_party. Ни GPU, ни X11 для этого не нужны.
+syntax:
+	@fail=0; \
+	for f in $(ENGINE_SRC); do \
+	    $(CC) $(CSTD) $(WARN) -O0 -fsyntax-only -Isrc -Ithird_party/raylib/include $$f \
+	        || fail=1; \
+	done; \
+	if [ $$fail -ne 0 ]; then echo "СИНТАКСИС: есть ошибки (см. выше)"; exit 1; fi; \
+	echo "СИНТАКСИС: чисто (настоящие заголовки raylib)"
 
 check: | dirs
 	@mkdir -p build/tests
