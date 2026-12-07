@@ -55,10 +55,15 @@ void      thud_set_item_sprite(const char *item_name, int segment);
 Texture2D thud_item_atlas(void);
 int       thud_item_segment(const char *item_name);
 
-// Подпись под рамкой: название вещи и, ниже, что с ней можно сделать.
+// Подпись у рамки: название вещи и, ниже, что с ней можно сделать.
 // Возвращает высоту, которую заняла.
+//
+//   title_alpha / action_alpha — каскад: сначала название, через 0.12 с
+//   действия. Передаются отдельно, потому что появляться они должны НЕ
+//   одновременно, а по очереди (см. tinter_draw_focus_frame).
 float thud_draw_object_caption(Rectangle frame, const char *title,
-                               const char *action, const char *message, float msg_alpha);
+                               const char *action, const char *message,
+                               float msg_alpha, float title_alpha, float action_alpha);
 
 // Сообщение, привязанное к месту на экране (под рамкой), а не по центру.
 void thud_draw_anchored_message(const char *text, Vector2 anchor, float alpha);

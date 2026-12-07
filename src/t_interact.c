@@ -332,16 +332,63 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
 
     update_animations(in, dt);
 
-    // Появление рамки: 0.12 с — быстро, но заметно. Уголки «выдвигаются»
-    // из центра объекта к своим местам (см. tinter_draw_focus_frame).
-    if (in->frame_index >= 0)
+    // ---- Анимация рамки -----------------------------------------------------
+    //
+    //  Появление рамки — ПРУЖИНА, а не линейный рост. Пружина (позиция +
+    //  скорость, гасимая затуханием) даёт перелёт в 5-8%, и именно он
+    //  читается как «раскрылось», а не «дёрнулось».
+    //
+    //  Вход быстрый (~0.12 с), выход медленнее (~0.25 с): быстрый вход
+    //  ощущается отзывчивым, медленный выход — аккуратным.
     {
-        in->frame_appear += dt*8.0f;
-        if (in->frame_appear > 1.0f) in->frame_appear = 1.0f;
-    }
-    else
-    {
-        in->frame_appear = 0.0f;
+        static float spring_vel = 0.0f;
+
+        float target = (in->frame_index >= 0) ? 1.0f : 0.0f;
+
+        // Жёсткость и затухание. k=260, c=26 — перелёт около 6%: заметно,
+        // но не «прыгает».
+        const float k = 260.0f;
+        const float c = 26.0f;
+
+        float acc = (target - in->frame_spring)*k - spring_vel*c;
+
+        spring_vel += acc*dt;
+        in->frame_spring += spring_vel*dt;
+
+        // Не улетаем в минус: рамка, «сложившаяся наизнанку», выглядит
+        // как артефакт.
+        if (in->frame_spring < 0.0f) { in->frame_spring = 0.0f; spring_vel = 0.0f; }
+        if (in->frame_spring > 1.25f) in->frame_spring = 1.25f;
+
+        if (target == 0.0f && in->frame_spring < 0.01f)
+        {
+            in->frame_spring = 0.0f;
+            spring_vel = 0.0f;
+        }
+
+        in->frame_appear = in->frame_spring > 1.0f ? 1.0f : in->frame_spring;
+
+        // Каскад: контур сразу, название через 0.12 с, действия ещё через
+        // 0.08 с. Это те самые «100-150 мс», после которых интерфейс
+        // читается как сканирующий, а не как вывалившийся весь разом.
+        if (in->frame_index >= 0)
+        {
+            in->frame_info    += dt/0.12f;
+            in->frame_actions += dt/0.20f;
+
+            if (in->frame_info    > 1.0f) in->frame_info    = 1.0f;
+            if (in->frame_actions > 1.0f) in->frame_actions = 1.0f;
+        }
+        else
+        {
+            in->frame_info    = 0.0f;
+            in->frame_actions = 0.0f;
+        }
+
+        // Морфинг: за 0.16 с рамка переезжает на новую цель. Мгновенный
+        // перенос читается как «мигнуло», переезд — как «фокус переехал».
+        in->frame_morph += dt/0.16f;
+        if (in->frame_morph > 1.0f) in->frame_morph = 1.0f;
     }
 
     // «в сундуке: монеты ×5» — отдельная всплывающая строка, чтобы игрок
@@ -497,10 +544,18 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
     // держим рамку на нём ещё пару секунд.
     if (in->focused >= 0)
     {
-        // Рамка переехала на другой объект — проявляем заново.
         if (in->frame_index != in->focused)
         {
-            in->frame_appear = 0.0f;
+            // Новая цель: НЕ гаснем, а переезжаем из старого места.
+            // Позиция прошлого кадра уже посчитана и лежит в frame_prev.
+            in->frame_from = in->frame_prev;
+            in->frame_from_valid = (in->frame_prev.width > 1.0f);
+            in->frame_morph = 0.0f;
+
+            // Если переезжать неоткуда (первый раз) — раскрываемся пружиной
+            // из точки, как и раньше.
+            if (!in->frame_from_valid) in->frame_spring = 0.0f;
+
             in->frame_sound_lock = 0;
         }
 
@@ -1398,9 +1453,27 @@ void tinter_draw_hud(const TInteract *in)
 //  Так это выглядело в Deus Ex (2000): плоские уголки на экране, под ними
 //  название предмета, и только потом — что с ним можно сделать.
 //  Камера нужна, чтобы перевести мировые координаты в экранные.
+// -----------------------------------------------------------------------------
+//  Рамка выделения
+// -----------------------------------------------------------------------------
+//  Правила, по которым она живёт (каждое — про то, что видно глазами):
+//
+//   * ЧЕТЫРЕ УГОЛКА, а не прямоугольник. Полная обводка закрывает силуэт
+//     объекта и выглядит как «дешёвая подсветка».
+//   * ПОЯВЛЕНИЕ ПРУЖИНОЙ: уголки расходятся из центра с перелётом ~6%.
+//     Линейный рост читается как рывок.
+//   * КАСКАД: сначала контур, через 0.12 с название, ещё через 0.08 с
+//     действия.
+//   * ДЫХАНИЕ в покое: ±1.5 пикселя с периодом 2.5 с. Пульсация есть
+//     ТОЛЬКО пока не выбрано — так «навёл» и «выбрал» различимы.
+//   * ПЕРЕЕЗД при смене цели: рамка морфится, а не гаснет и не щёлкает.
+//   * ПЛАШКА ПЕРЕКЛЮЧАЕТ СТОРОНУ: над рамкой, а если сверху нет места —
+//     под ней. Текст не уезжает за край экрана никогда.
+//   * Прижимается к безопасной зоне у краёв: сдвигается, а не обрезается.
 void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
 {
     if (!in || in->frame_index < 0 || in->frame_index >= in->object_count) return;
+    if (in->frame_spring < 0.01f) return;
 
     const TInterObject *o = &in->objects[in->frame_index];
 
@@ -1440,14 +1513,11 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
 
     if (visible < 2) return;
 
-    // Точка на экране, куда «съезжаются» уголки при появлении.
     float cx0 = (minx + maxx)*0.5f;
     float cy0 = (miny + maxy)*0.5f;
 
-    // Воздуха по краям побольше: раньше рамка липла к объекту и читалась
-    // как его часть. Теперь она «парит» вокруг, как в Deus Ex.
-    // pad растёт с расстоянием: вблизи 14 px, вдали до 26 — так рамка не
-    // «обнимает» предмет вплотную и её видно даже на мелком объекте.
+    // Воздух по краям растёт с расстоянием: вблизи 14 px, вдали до 26 —
+    // рамка «парит» вокруг предмета, а не обнимает его вплотную.
     float dist = Vector3Distance(cam.position, o->base);
     float pad = 14.0f + dist*4.0f;
     if (pad > 26.0f) pad = 26.0f;
@@ -1457,36 +1527,82 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
     if (probe.width < 6.0f || probe.height < 6.0f) return;
     if (probe.width > GetScreenWidth()*1.5f) return;   // стоим вплотную — не рисуем
 
-    bool held = (in->frame_timer > 0.0f);
-    Color frame_col = held ? (Color){ 176, 168, 140, 200 }
-                           : (Color){ 232, 208, 150, 235 };
-
     Rectangle r = probe;
 
-    // Минимальный размер: на мелкой траве вдали рамка схлопывалась в точку,
-    // и было непонятно, что попало в прицел.
+    // Минимальный размер: на мелкой траве вдали рамка схлопывалась в точку.
     const float min_side = 30.0f;
     if (r.width < min_side)  { r.x -= (min_side - r.width)*0.5f;  r.width = min_side; }
     if (r.height < min_side) { r.y -= (min_side - r.height)*0.5f; r.height = min_side; }
 
-    // Анимация появления: уголки выезжают из центра к своим местам.
-    float ap = in->frame_appear;
-    if (ap < 1.0f)
-    {
-        float s = ap*ap*(3.0f - 2.0f*ap);       // 0..1 плавно
-        float k = 0.30f + 0.70f*s;             // масштаб рамки
+    // ---- Переезд с прошлой цели --------------------------------------------
+    //  Интерполируем ИЗ старого места, пока morph не дошёл до 1. Это и есть
+    //  «фокус переехал», вместо «мигнуло».
+    Rectangle target_rect = r;
 
+    if (in->frame_from_valid && in->frame_morph < 1.0f)
+    {
+        float m = in->frame_morph;
+        float e = m*m*(3.0f - 2.0f*m);          // плавно, без рывка в конце
+
+        r.x      = in->frame_from.x      + (target_rect.x      - in->frame_from.x)*e;
+        r.y      = in->frame_from.y      + (target_rect.y      - in->frame_from.y)*e;
+        r.width  = in->frame_from.width  + (target_rect.width  - in->frame_from.width)*e;
+        r.height = in->frame_from.height + (target_rect.height - in->frame_from.height)*e;
+    }
+
+    // Запоминаем место этого кадра: из него будет переезд при смене цели.
+    {
+        TInteract *mutable_in = (TInteract *)in;
+        mutable_in->frame_prev = r;
+    }
+
+    float ap = in->frame_spring;
+
+    // Появление: уголки расходятся из центра. ap > 1 — перелёт пружины,
+    // рамка на миг оказывается чуть БОЛЬШЕ своего места. Именно это и
+    // читается как «раскрылось».
+    {
+        float k = 0.35f + 0.65f*ap;
         r.x = cx0 + (r.x - cx0)*k;
         r.y = cy0 + (r.y - cy0)*k;
         r.width  *= k;
         r.height *= k;
     }
 
-    float arm = (10.0f + 6.0f*in->frame_appear);   // уголки чуть отрастают
+    // Дыхание: ±1.5 px, период 2.5 с. Только пока цель НЕ выбрана —
+    // в выбраном состоянии рамка замирает, и это различие видно.
+    // Время берём из счётчика обновлений, а не из GetTime: так «дыхание»
+    // не зависит от системных часов и одинаково считается в тестах.
+    static float frame_clock = 0.0f;
+    frame_clock += GetFrameTime();
+
+    float breath = 0.0f;
+
+    if (!in->frame_from_valid || in->frame_morph >= 1.0f)
+    {
+        breath = sinf(frame_clock*(6.28318531f/2.5f))*1.5f;
+        r.x -= breath; r.y -= breath;
+        r.width += breath*2.0f; r.height += breath*2.0f;
+    }
+
+    bool held = (in->frame_timer > 0.0f);
+    Color frame_col = held ? (Color){ 176, 168, 140, 200 }
+                           : (Color){ 232, 208, 150, 235 };
+
+    // Уголки чуть отрастают вместе с появлением.
+    float arm = (10.0f + 6.0f*(ap > 1.0f ? 1.0f : ap));
+
+    // Альфа контура: при переезде рамка чуть прозрачнее — так переход
+    // читается мягче.
+    if (in->frame_from_valid && in->frame_morph < 1.0f)
+    {
+        float a = 0.55f + 0.45f*in->frame_morph;
+        frame_col.a = (unsigned char)(frame_col.a*a);
+    }
 
     thud_draw_corner_frame(r, frame_col, 1.0f, arm);
 
-    // Что писать: название вещи и действие
+    // ---- Что писать: название, действие, сообщение --------------------------
     char action[96];
     action[0] = '\0';
 
@@ -1521,7 +1637,12 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
         typed[n] = '\0';
     }
 
-    thud_draw_object_caption(r, title, action, typed, in->frame_msg_alpha);
+    // Каскад: название проявляется первым, действия — следом.
+    float info_a = in->frame_info;
+    float act_a  = in->frame_actions;
+
+    thud_draw_object_caption(r, title, action, typed, in->frame_msg_alpha,
+                             info_a, act_a);
 }
 
 // Летящие в сумку предметы и слайдеры «трава +1».

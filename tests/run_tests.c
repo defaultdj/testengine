@@ -3286,8 +3286,16 @@ static void test_audio(void)
         CHECK(in->frame_index == 0);
         CHECK(in->frame_appear < 1.0f);        // только начали
 
+        // Пружина: после 0.3 с рамка на своём месте. Дальше она может
+        // перелететь (перелёт гасится затуханием) — это НЕ ошибка, а именно
+        // то, что читается как «раскрылось» вместо «дёрнулось».
         for (int i = 0; i < 20; i++) tinter_update(in, cam, 0.016f);
-        CHECK(in->frame_appear >= 1.0f);        // полностью проявилась
+        CHECK(in->frame_spring > 0.9f);
+        CHECK(in->frame_appear >= 0.9f);
+
+        // Каскад: название появляется раньше действий (0.12 с против 0.20).
+        CHECK(in->frame_info >= 1.0f);
+        CHECK(in->frame_actions > 0.5f);
 
         // Ушли взглядом — рамки нет
         Camera3D away = test_aim_camera(0, 0);

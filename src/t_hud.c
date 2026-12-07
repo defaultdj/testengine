@@ -483,7 +483,8 @@ void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
 }
 
 float thud_draw_object_caption(Rectangle frame, const char *title,
-                               const char *action, const char *message, float msg_alpha)
+                               const char *action, const char *message,
+                               float msg_alpha, float title_alpha, float action_alpha)
 {
     Font font = thud_font();
 
@@ -491,63 +492,79 @@ float thud_draw_object_caption(Rectangle frame, const char *title,
     const float act_size   = 16.0f;
     const float msg_size   = 16.0f;
 
-    // Ширина подписи — по самой длинной строке, но не уже рамки
+    // Что реально видно в этом кадре: названия ещё нет — плашки тоже нет,
+    // иначе на экране на мгновение появляется пустой прямоугольник.
+    bool has_title  = title && title[0]  && title_alpha  > 0.02f;
+    bool has_action = action && action[0] && action_alpha > 0.02f;
+    bool has_msg    = message && message[0] && msg_alpha > 0.01f;
+
+    // Ширина подписи — по самой длинной строке, но не уже рамки.
     float wmax = frame.width;
 
-    Vector2 tm = { 0 };
-    if (title && title[0]) { tm = MeasureTextEx(font, title, title_size, 1.0f); if (tm.x > wmax) wmax = tm.x; }
+    Vector2 tm = { 0 }, am = { 0 }, mm = { 0 };
 
-    Vector2 am = { 0 };
-    if (action && action[0]) { am = MeasureTextEx(font, action, act_size, 1.0f); if (am.x > wmax) wmax = am.x; }
+    if (has_title)  { tm = MeasureTextEx(font, title, title_size, 1.0f);  if (tm.x > wmax) wmax = tm.x; }
+    if (has_action) { am = MeasureTextEx(font, action, act_size, 1.0f);   if (am.x > wmax) wmax = am.x; }
+    if (has_msg)    { mm = MeasureTextEx(font, message, msg_size, 1.0f);  if (mm.x > wmax) wmax = mm.x; }
 
-    Vector2 mm = { 0 };
-    if (message && message[0]) { mm = MeasureTextEx(font, message, msg_size, 1.0f); if (mm.x > wmax) wmax = mm.x; }
-
-    // Плашка под текстом: НАД рамкой.
-    //
-    //  Раньше она висела под рамкой и при близком объекте уезжала за нижний
-    //  край экрана: человек подходит к сундуку, рамка большая, а подписи
-    //  «[E] открыть» не видно. Над рамкой её закрывает только потолок,
-    //  а его видно заранее.
     float pad = 6.0f;
     float h = 4.0f;
-    if (title && title[0])  h += title_size + 3.0f;
-    if (action && action[0]) h += act_size + 2.0f;
 
-    bool has_msg = message && message[0] && msg_alpha > 0.01f;
-    if (has_msg) h += msg_size + 4.0f;
+    if (has_title)  h += title_size + 3.0f;
+    if (has_action) h += act_size + 2.0f;
+    if (has_msg)    h += msg_size + 4.0f;
+
+    // ---- Куда ставить плашку -------------------------------------------------
+    //
+    //  По умолчанию НАД рамкой: раньше она висела под ней и у близкого
+    //  объекта уезжала за нижний край экрана — «[E] открыть» не было видно.
+    //
+    //  Но и сверху места может не быть (смотрим вверх на полку). Тогда
+    //  плашка переезжает ПОД рамку. Переключение стороны — по фактическому
+    //  месту, а не по «обычно так лучше».
+    float screen_w = (float)GetScreenWidth();
+    float screen_h = (float)GetScreenHeight();
 
     float x = frame.x + frame.width*0.5f - wmax*0.5f - pad;
     float bw = wmax + pad*2.0f;
 
-    float y = frame.y - 6.0f - h;   // высота h считается выше
+    bool above = (frame.y - 6.0f - h) >= 4.0f;
+    float y = above ? (frame.y - 6.0f - h) : (frame.y + frame.height + 6.0f);
 
-    // Небо/потолок: если над рамкой места нет, плашка прижимается к верху
-    // экрана, но сама рамка остаётся видна. Лучше плашка в углу, чем
-    // никакой плашки.
+    // Совсем не влезает снизу — прижимаем к нижнему краю, но внутрь.
+    if (y + h > screen_h - 4.0f) y = screen_h - 4.0f - h;
     if (y < 4.0f) y = 4.0f;
+
+    // У краёв экрана подпись НЕ обрезается, а сдвигается внутрь безопасной
+    // зоны. Раньше длинное название у стенки уходило за экран.
+    if (x < 8.0f) x = 8.0f;
+    if (x + bw > screen_w - 8.0f) x = screen_w - 8.0f - bw;
 
     DrawRectangle((int)x, (int)y, (int)bw, (int)h, (Color){ 12, 11, 13, 170 });
     DrawRectangle((int)x, (int)y, (int)bw, 1, (Color){ 120, 110, 84, 200 });
 
     float ty = y + 2.0f;
 
-    if (title && title[0])
+    if (has_title)
     {
+        unsigned char a = (unsigned char)(255.0f*(title_alpha > 1.0f ? 1.0f : title_alpha));
+
         draw_text_shadow(font, title, (Vector2){ x + pad + (wmax - tm.x)*0.5f, ty },
-                         title_size, (Color){ 240, 228, 196, 255 });
+                         title_size, (Color){ 240, 228, 196, a });
         ty += title_size + 3.0f;
 
         // Тонкая линия-разделитель под названием, как в бумажных документах
         DrawRectangle((int)(x + pad), (int)ty - 1, (int)(bw - pad*2), 1,
-                      (Color){ 120, 110, 84, 120 });
+                      (Color){ 120, 110, 84, (unsigned char)(120*title_alpha) });
         ty += 2.0f;
     }
 
-    if (action && action[0])
+    if (has_action)
     {
+        unsigned char a = (unsigned char)(235.0f*(action_alpha > 1.0f ? 1.0f : action_alpha));
+
         draw_text_shadow(font, action, (Vector2){ x + pad + (wmax - am.x)*0.5f, ty },
-                         act_size, (Color){ 176, 168, 140, 235 });
+                         act_size, (Color){ 176, 168, 140, a });
         ty += act_size + 2.0f;
     }
 
@@ -556,7 +573,6 @@ float thud_draw_object_caption(Rectangle frame, const char *title,
         Color mc = Fade((Color){ 226, 210, 160, 255 }, msg_alpha);
         draw_text_shadow(font, message, (Vector2){ x + pad + (wmax - mm.x)*0.5f, ty },
                          msg_size, mc);
-        ty += msg_size + 4.0f;
     }
 
     return h;
