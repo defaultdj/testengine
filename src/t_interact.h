@@ -45,8 +45,11 @@ typedef struct TInterObject {
     TThingKind kind;
     char   name[48];           // «сундук», «грядка с травой», «дверь»
     Vector3 position;          // центр объекта в мире
+    Vector3 base;              // точка на полу: по ней ставится рамка
     Vector3 size;              // габариты для подсветки
     float  yaw;                // поворот (для отрисовки)
+
+    char   title[48];          // «Полынь» — что написано на рамке
 
     bool   used;               // уже использован (сундук открыт, трава сорвана)
     float  regrow_timer;       // для растений: сколько ждать до нового урожая
@@ -78,6 +81,12 @@ typedef struct TInteract {
     int  focused;
     char prompt[96];           // «[E] открыть сундук»
 
+    // 2D-рамка: что показывали в прошлом кадре и что ответил мир.
+    int   frame_index;         // -1 — рамки нет
+    float frame_timer;         // сколько ещё держать после действия
+    char  frame_message[128];  // «взял: полынь» — под рамкой
+    float frame_msg_alpha;
+
     // Строка задания на экране: «Травница просит три пучка травы (2/3)».
     // Заполняется снаружи (main.c), чтобы взаимодействие не знало о заданиях.
     char quest_line[160];
@@ -106,6 +115,10 @@ void tinter_update(TInteract *in, Camera3D cam, float dt);
 // Нажали E. Что-то произошло? true — да (и сообщение в out_message).
 bool tinter_use(TInteract *in, char *out_message, int cap);
 
+// Что показать под 2D-рамкой после действия («сорвал: полынь»).
+void tinter_set_frame_message(TInteract *in, const char *text);
+const char *tinter_frame_message(const TInteract *in);
+
 // Сколько чего в сумке (0 — нет)
 int  tinter_count(const TInteract *in, const char *item);
 
@@ -126,5 +139,9 @@ void tinter_draw(const TInteract *in, Vector3 player_pos);
 
 // Прицел + подсказка "[E] …". Вызывать ВНЕ BeginMode3D (в конце кадра).
 void tinter_draw_hud(const TInteract *in);
+
+// 2D-рамка вокруг объекта в прицеле (Deus Ex style) + подпись под ней.
+// Рисовать в экранных координатах, ПОСЛЕ EndMode3D().
+void tinter_draw_focus_frame(const TInteract *in, Camera3D cam);
 
 #endif // T_INTERACT_H

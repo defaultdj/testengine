@@ -11,12 +11,37 @@ static bool same_word(const char *a, const char *b)
     return strcmp(a, b) == 0;
 }
 
+// «полынь» -> «Полынь». Мелочь, но на рамке в Deus Ex слова были с заглавной.
+// Осторожно с UTF-8: буквы кириллицы — два байта, трогаем только первый.
+static const char *tinter_title_case(const char *src)
+{
+    static char buf[48];
+    snprintf(buf, sizeof(buf), "%s", src ? src : "");
+
+    unsigned char c = (unsigned char)buf[0];
+
+    if (c >= 0xD0 && c <= 0xD1 && buf[1])
+    {
+        // Кириллица: А-Я = D0 90..AF, а-я = D0 B0..BF и D1 80..8F
+        unsigned char lo = (unsigned char)buf[1];
+        if (c == 0xD0 && lo >= 0xB0 && lo <= 0xBF) buf[1] = (char)(lo - 0x20);
+        else if (c == 0xD1 && lo >= 0x80 && lo <= 0x8F) { buf[0] = (char)0xD0; buf[1] = (char)(lo + 0x10); }
+    }
+    else if (c >= 'a' && c <= 'z')
+    {
+        buf[0] = (char)(c - 32);
+    }
+
+    return buf;
+}
+
 void tinter_init(TInteract *in)
 {
     if (!in) return;
     memset(in, 0, sizeof(*in));
     in->focused = -1;
     in->last_action = -1;
+    in->frame_index = -1;
     tinv_init(&in->bag);
 }
 
@@ -47,13 +72,33 @@ int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *ite
 
     o->kind = kind;
     o->position = position;
+    o->base = position;          // на полу: по ней ставим рамку и подпись
     o->item_count = (count > 0) ? count : 0;
     o->yaw = 0.0f;
 
     snprintf(o->name, sizeof(o->name), "%s", tinter_kind_name(kind));
     if (item && item[0]) snprintf(o->item, sizeof(o->item), "%s", item);
 
+    // Что напишем на 2D-рамке. Для растения — название травы («Полынь»),
+    // для остального — название предмета, как в старых играх.
+    if (kind == THING_PLANT && item && item[0])
+        snprintf(o->title, sizeof(o->title), "%s", tinter_title_case(item));
+    else if (kind == THING_PLANT)
+        snprintf(o->title, sizeof(o->title), "Трава");
+    else if (item && item[0]) snprintf(o->title, sizeof(o->title), "%s", tinter_title_case(item));
+    else
+    {
+        char nm[48];
+        snprintf(nm, sizeof(nm), "%s", o->name);
+        snprintf(o->title, sizeof(o->title), "%s", nm);
+    }
+
     // Габариты по умолчанию — по виду объекта
+    if (kind == THING_PLANT)
+    {
+        o->regrow_time = 60.0f;     // сорванная грядка зарастает за минуту
+    }
+
     switch (kind)
     {
         case THING_CHEST:   o->size = (Vector3){ 0.9f, 0.6f, 0.6f };  break;
@@ -123,6 +168,26 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
         }
     }
 
+    // Рамка живёт ещё немного после действия: игрок нажал E, объект уже
+    // «сорван», но подпись «сорвал: полынь» должна быть под той же рамкой,
+    // а не прыгать в центр экрана.
+    if (in->frame_timer > 0.0f)
+    {
+        in->frame_timer -= dt;
+        if (in->frame_timer <= 0.0f)
+        {
+            in->frame_timer = 0.0f;
+            in->frame_index = -1;
+            in->frame_message[0] = '\0';
+        }
+    }
+
+    if (in->frame_msg_alpha > 0.0f)
+    {
+        in->frame_msg_alpha -= dt*0.55f;      // гаснет примерно за 2 секунды
+        if (in->frame_msg_alpha < 0.0f) in->frame_msg_alpha = 0.0f;
+    }
+
     in->focused = -1;
     in->prompt[0] = '\0';
 
@@ -189,6 +254,19 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
         }
     }
 
+    // Рамка: пока смотрим на что-то — она на этом объекте. Если только что
+    // нажали E, а объект из прицела ушёл (сорвали траву — она исчезла),
+    // держим рамку на нём ещё пару секунд.
+    if (in->focused >= 0)
+    {
+        in->frame_index = in->focused;
+        in->frame_timer = 0.0f;
+    }
+    else if (in->frame_timer <= 0.0f)
+    {
+        in->frame_index = -1;
+    }
+
     // Текст подсказки
     if (in->focused >= 0)
     {
@@ -212,7 +290,7 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
         if (o->kind == THING_CHEST && !o->used)
             snprintf(in->prompt, sizeof(in->prompt), "[E] открыть сундук");
         else if (o->kind == THING_PLANT)
-            snprintf(in->prompt, sizeof(in->prompt), "[E] %s — %s", verb, o->name);
+            snprintf(in->prompt, sizeof(in->prompt), "[E] %s", verb);
         else
             snprintf(in->prompt, sizeof(in->prompt), "[E] %s", verb);
     }
@@ -243,6 +321,11 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
 {
     if (out_message && cap > 0) out_message[0] = '\0';
     if (!in || in->focused < 0) return false;
+
+    // Действие случилось — рамка должна остаться на объекте, даже если он
+    // сразу «изменился» (трава сорвана). Иначе подпись некуда вешать.
+    in->frame_index = in->focused;
+    in->frame_timer = 1.8f;
 
     TInterObject *o = &in->objects[in->focused];
 
@@ -316,9 +399,11 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
             o->regrow_timer = o->regrow_time;
 
             const char *what = o->item[0] ? o->item : "трава";
+
             tinter_add_item(in, what, o->item_count > 0 ? o->item_count : 1);
 
             if (out_message) snprintf(out_message, cap, "сорвал: %s", what);
+            TLOG_INFO("растение: %s", what);
 
             TLOG_INFO("растение сорвано в (%.1f %.1f %.1f), вырастет снова",
                       o->position.x, o->position.y, o->position.z);
@@ -351,6 +436,21 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
     }
 
     return false;
+}
+
+// Запомнить, что написать под рамкой после действия.
+void tinter_set_frame_message(TInteract *in, const char *text)
+{
+    if (!in) return;
+
+    snprintf(in->frame_message, sizeof(in->frame_message), "%s", text ? text : "");
+    in->frame_msg_alpha = (in->frame_message[0]) ? 1.0f : 0.0f;
+    if (in->frame_message[0]) in->frame_timer = 2.2f;
+}
+
+const char *tinter_frame_message(const TInteract *in)
+{
+    return (in && in->frame_msg_alpha > 0.0f) ? in->frame_message : "";
 }
 
 // -----------------------------------------------------------------------------
@@ -420,9 +520,7 @@ void tinter_draw(const TInteract *in, Vector3 player_pos)
             head.y += 1.66f;
             draw_box(head, (Vector3){ 0.24f, 0.26f, 0.24f }, skin);
 
-            if (focused)
-                DrawCubeWires(head, 0.30f, 0.32f, 0.30f, (Color){ 240, 210, 140, 255 });
-
+            T_UNUSED(focused);
             T_UNUSED(player_pos);
             continue;
         }
@@ -434,12 +532,9 @@ void tinter_draw(const TInteract *in, Vector3 player_pos)
         top.y += o->size.y*0.5f - o->size.y*0.12f;
         draw_box(top, (Vector3){ o->size.x*1.02f, o->size.y*0.22f, o->size.z*1.02f }, look.top);
 
-        if (focused)
-        {
-            DrawCubeWires(center, o->size.x*1.12f, o->size.y*1.12f, o->size.z*1.12f,
-                          (Color){ 240, 210, 140, 255 });
-        }
-
+        // Раньше здесь рисовалась 3D-рамка вокруг объекта. Убрали: подсветка
+        // теперь 2D, на экране (см. tinter_draw_focus_frame), как в Deus Ex.
+        T_UNUSED(focused);
         T_UNUSED(player_pos);
     }
 }
@@ -494,10 +589,88 @@ void tinter_draw_hud(const TInteract *in)
                        17.0f, (Color){ 206, 190, 152, 220 });
     }
 
-    // --- Подсказка действия ---------------------------------------------------
-    const char *prompt = tinter_prompt(in);
-    if (prompt[0])
+    // --- Подсказка действия больше не висит по центру экрана: она ушла
+    // под 2D-рамку объекта (см. tinter_draw_focus_frame).
+}
+
+// 2D-рамка вокруг объекта в прицеле + подпись под ней.
+//  Так это выглядело в Deus Ex (2000): плоские уголки на экране, под ними
+//  название предмета, и только потом — что с ним можно сделать.
+//  Камера нужна, чтобы перевести мировые координаты в экранные.
+void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
+{
+    if (!in || in->frame_index < 0 || in->frame_index >= in->object_count) return;
+
+    const TInterObject *o = &in->objects[in->frame_index];
+
+    // Восемь углов коробки объекта: по ним получаем габарит на экране.
+    float hx = o->size.x*0.5f, hz = o->size.z*0.5f;
+    Vector3 base = o->base;
+    base.y -= 0.02f;   // чуть ниже пола, чтобы нижний край не резался
+
+    Vector3 corners[8] = {
+        { base.x - hx, base.y,          base.z - hz },
+        { base.x + hx, base.y,          base.z - hz },
+        { base.x - hx, base.y,          base.z + hz },
+        { base.x + hx, base.y,          base.z + hz },
+        { base.x - hx, base.y + o->size.y, base.z - hz },
+        { base.x + hx, base.y + o->size.y, base.z - hz },
+        { base.x - hx, base.y + o->size.y, base.z + hz },
+        { base.x + hx, base.y + o->size.y, base.z + hz },
+    };
+
+    float minx = 1e9f, miny = 1e9f, maxx = -1e9f, maxy = -1e9f;
+    int visible = 0;
+
+    for (int i = 0; i < 8; i++)
     {
-        thud_draw_action_prompt(prompt);
+        Vector2 p = GetWorldToScreen(corners[i], cam);
+
+        // Объект позади камеры — GetWorldToScreen вернёт мусорные значения.
+        if (!isfinite(p.x) || !isfinite(p.y)) continue;
+        if (p.x < -4000.0f || p.x > 8000.0f || p.y < -4000.0f || p.y > 8000.0f) continue;
+
+        if (p.x < minx) minx = p.x;
+        if (p.y < miny) miny = p.y;
+        if (p.x > maxx) maxx = p.x;
+        if (p.y > maxy) maxy = p.y;
+        visible++;
     }
+
+    if (visible < 2) return;
+
+    // Немного воздуха по краям, как у Deus Ex
+    float pad = 3.0f;
+    Rectangle r = { minx - pad, miny - pad, maxx - minx + pad*2, maxy - miny + pad*2 };
+
+    if (r.width < 6.0f || r.height < 6.0f) return;
+    if (r.width > GetScreenWidth()*1.5f) return;   // стоим вплотную — не рисуем
+
+    bool held = (in->frame_timer > 0.0f);
+    Color frame_col = held ? (Color){ 176, 168, 140, 200 }
+                           : (Color){ 232, 208, 150, 235 };
+
+    thud_draw_corner_frame(r, frame_col, 1.0f, 9.0f);
+
+    // Что писать: название вещи и действие
+    char action[96];
+    action[0] = '\0';
+
+    if (o->kind == THING_PLANT)
+    {
+        if (o->used) snprintf(action, sizeof(action), "ещё растёт");
+        else         snprintf(action, sizeof(action), "[E] сорвать");
+    }
+    else if (o->kind == THING_CHEST)
+        snprintf(action, sizeof(action), o->used ? "пусто" : "[E] открыть");
+    else if (o->kind == THING_CABINET)
+        snprintf(action, sizeof(action), o->used ? "пусто" : "[E] обыскать");
+    else if (o->kind == THING_NOTE) snprintf(action, sizeof(action), "[E] прочитать");
+    else if (o->kind == THING_DOOR) snprintf(action, sizeof(action), "[E] дверь");
+    else if (o->kind == THING_NPC)  snprintf(action, sizeof(action), o->shop[0] ? "[E] торговать" : "[E] поговорить");
+
+    const char *title = o->title[0] ? o->title : o->name;
+    const char *msg = tinter_frame_message(in);
+
+    thud_draw_object_caption(r, title, action, msg, in->frame_msg_alpha);
 }

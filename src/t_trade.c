@@ -19,12 +19,53 @@ bool ttrade_add_stock(TTrade *t, const char *name, int count, int price)
     if (!t || !name || !name[0]) return false;
     if (t->stock_count >= TTRADE_STOCK) return false;
 
-    TShopItem *item = &t->stock[t->stock_count++];
+    TShopItem *item = &t->stock[t->stock_count];
+    memset(item, 0, sizeof(*item));
     snprintf(item->name, sizeof(item->name), "%s", name);
     item->count = (count > 0) ? count : 0;
     item->price = (price > 0) ? price : tinv_buy_price(name);
 
+    // Запоминаем, сколько было изначально: столько же привозят заново.
+    t->restock_cap[t->stock_count] = item->count;
+    t->restock_total[t->stock_count] = 0;   // привозов ещё не было
+
+    t->stock_count++;
     return true;
+}
+
+const TShopItem *ttrade_stock_at(const TTrade *t, int index)
+{
+    if (!t || index < 0 || index >= t->stock_count) return NULL;
+    return &t->stock[index];
+}
+
+void ttrade_set_restock_day(TTrade *t, int weekday)
+{
+    if (!t) return;
+    t->restock_day = (weekday >= 1 && weekday <= 7) ? weekday : 0;
+}
+
+bool ttrade_restock_if(TTrade *t, int weekday)
+{
+    if (!t || t->restock_day == 0) return false;
+    if (weekday != t->restock_day) return false;
+
+    int brought = 0;
+
+    for (int i = 0; i < t->stock_count; i++)
+    {
+        int add = t->restock_cap[i];
+        if (add <= 0) continue;
+
+        t->stock[i].count += add;
+        t->restock_total[i] += add;
+        brought += add;
+    }
+
+    if (brought > 0)
+        TLOG_INFO("привоз в «%s»: %d штук", t->title, brought);
+
+    return brought > 0;
 }
 
 int ttrade_stock_price(const TTrade *t, int index)

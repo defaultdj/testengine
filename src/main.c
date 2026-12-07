@@ -58,7 +58,10 @@ typedef struct TEngine {
     THealth     health;
     int         ignore_mouse_frames;   // сколько кадров не читать мышь (после захвата)
     Camera3D    freecam;
+    bool        dead;             // смерть окончательная, выхода нет
     float       play_time;
+    int         weekday;          // день недели в игре: 1 = Пн … 7 = Вс
+    int         weekday_seen;     // какой день уже обработали (привоз)
 
     char        root_dir[1024];     // где лежат config.ini и assets/
     char        level_path[1200];
@@ -431,6 +434,12 @@ static bool engine_init(TEngine *e)
     ttrade_add_stock(&e->trade, "железо", 4, 6);
     ttrade_add_stock(&e->trade, "палка",  5, 2);
 
+    // Привоз по средам: товар не бесконечный, но и не тупик.
+    // Разобрал всё в среду — ждёшь следующую среду.
+    ttrade_set_restock_day(&e->trade, 3);
+    e->weekday = 1;
+    e->weekday_seen = 1;
+
     // Пропы (оружие, статуи) — из assets/level1.props, чтобы не лезть в код.
     // Если файла нет или модели ещё не экспортированы, движок поставит заглушку.
     tasset_init(&e->assets, assets_dir);
@@ -610,7 +619,13 @@ static void handle_input(TEngine *e)
             char msg[192];
             if (tinter_use(&e->interact, msg, sizeof(msg)) && msg[0])
             {
-                thud_message(&e->hud, "%s", msg);
+                // Раньше сообщение всплывало по центру экрана. Теперь оно
+                // живёт под 2D-рамкой объекта: взял полынь — читаешь это
+                // там же, где смотрел. По центру остались только системные
+                // сообщения (сохранение, пауза).
+                tinter_set_frame_message(&e->interact, msg);
+                if (kind == THING_NOTE || kind == THING_DOOR)
+                    thud_message(&e->hud, "%s", msg);
 
                 if (kind == THING_CHEST)
                 {
@@ -748,6 +763,19 @@ static void engine_frame(TEngine *e)
     // Раны: гной растёт, здоровье утекает или восстанавливается.
     if (!e->paused) thealth_update(&e->health, dt);
 
+    // ---- Смерть ----------------------------------------------------------
+    //  Смерть окончательная: ни возрождения у убежища, ни отката к сейву
+    //  автоматически. Игрок сам решает — загрузить сохранение (F5 писал,
+    //  F9 читает) или начать заново. Так каждое решение с бинтом весомо.
+    if (!e->dead && e->health.hp <= 0.0f)
+    {
+        e->dead = true;
+
+        taudio_stop_named_loop(&e->audio);
+        taudio_play(&e->audio, TSND_HURT, 0.7f);
+        TLOG_INFO("игрок умер: здоровье %.1f", e->health.hp);
+    }
+
     // Репутация растёт за сданные задания. Считаем не «когда сдали», а
     // «сколько сдано всего» — так не важно, откуда пришло событие
     // (диалог, консоль, будущая торговля).
@@ -847,9 +875,9 @@ static void engine_frame(TEngine *e)
             drip_timer -= dt;
             if (drip_timer <= 0.0f)
             {
-                if (!taudio_play_named(&e->audio, "physics/glass_break", 0.35f, 0.10f))
+                if (!taudio_play_named(&e->audio, "physics/glass_break", 0.35f, 0.07f))
                     taudio_play(&e->audio, TSND_DRIP, 0.9f + (float)(rand() % 30)/100.0f);
-                drip_timer = 9.0f + (float)(rand() % 12);
+                drip_timer = 14.0f + (float)(rand() % 18);
             }
         }
 
@@ -877,17 +905,37 @@ static void engine_frame(TEngine *e)
 
         // Мир постанывает в темноте — редко, «где-то там».
         {
-            static float groan_timer = 25.0f;
+            static float groan_timer = 70.0f;
             groan_timer -= dt;
             if (groan_timer <= 0.0f)
             {
+                // Два разных стона, оба тихие и низкие: должно быть неясно,
+                // слышал ты это или показалось.
                 const char *names[2] = { "ambient/groan_low", "ambient/groan_deep" };
-                taudio_play_named(&e->audio, names[rand() % 2], 0.8f, 0.35f);
-                groan_timer = 40.0f + (float)(rand() % 60);
+                taudio_play_named(&e->audio, names[rand() % 2], 0.72f, 0.16f);
+                groan_timer = 90.0f + (float)(rand() % 90);
             }
         }
 
         taudio_update(&e->audio);
+
+        // ---- Дни недели ------------------------------------------------------
+        // Один игровой день — 8 минут. Настоящая смена суток появится вместе
+        // с поверхностью (там небо и солнце), а сейчас день нужен для привоза
+        // у торговца и для будущих событий «по средам».
+        {
+            const float day_len = 480.0f;   // 8 минут
+            float t = e->play_time;
+            e->weekday = 1 + ((int)(t / day_len) % 7);
+
+            if (e->weekday != e->weekday_seen)
+            {
+                e->weekday_seen = e->weekday;
+
+                if (ttrade_restock_if(&e->trade, e->weekday))
+                    thud_message(&e->hud, "у торговца привоз");
+            }
+        }
 
         tworld_update(&e->world, dt);
         tasset_update(&e->assets, dt);
@@ -934,9 +982,43 @@ static void engine_frame(TEngine *e)
 
     EndMode3D();
 
+    if (e->dead)
+    {
+        // Медленно темнеет и остаётся. Никаких «нажмите чтобы продолжить»:
+        // выход — загрузить сохранение или начать заново (Ctrl+R / закрыть).
+        static float fade = 0.0f;
+        fade += GetFrameTime()*0.45f;
+        if (fade > 1.0f) fade = 1.0f;
+
+        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                      (Color){ 6, 4, 5, (unsigned char)(235*fade) });
+
+        if (fade > 0.55f)
+        {
+            float a = (fade - 0.55f)/0.45f;
+
+            const char *big = "ТЫ УМЕР";
+            Vector2 m = MeasureTextEx(thud_font(), big, 46.0f, 2.0f);
+            thud_draw_text(big, (Vector2){ (GetScreenWidth() - m.x)*0.5f, GetScreenHeight()*0.38f },
+                           46.0f, Fade((Color){ 168, 52, 44, 255 }, a));
+
+            const char *small = "смерть окончательная. Quit и запусти заново";
+            Vector2 m2 = MeasureTextEx(thud_font(), small, 18.0f, 1.0f);
+            thud_draw_text(small, (Vector2){ (GetScreenWidth() - m2.x)*0.5f, GetScreenHeight()*0.38f + 62.0f },
+                           18.0f, Fade((Color){ 200, 188, 156, 255 }, a));
+        }
+    }
+
     // Прицел и подсказка "[E] открыть сундук". Рисуем только от первого
     // лица: в свободной камере взаимодействия нет.
-    if (!e->freelook && !e->dialog.open) tinter_draw_hud(&e->interact);
+    if (!e->freelook && !e->dialog.open && !e->dead)
+    {
+        tinter_draw_hud(&e->interact);
+        // 2D-рамка вокруг того, на что смотрим, и подпись под ней.
+        // Только от первого лица: в свободной камере взаимодействия нет.
+        if (!e->interact.bag.open && !e->trade.open && !e->paused)
+            tinter_draw_focus_frame(&e->interact, cam);
+    }
 
     // Разговор перекрывает всё: пока он открыт, обычная подсказка не нужна.
     if (e->dialog.open)
@@ -1028,10 +1110,11 @@ int tengine_main(void)
         return 1;
     }
 
-    // Фон: если пак на месте, заводим настоящую петлю гула (taudio_update
-    // перезапускает её), иначе — встроенный гул.
-    if (!taudio_play_named_loop(&e.audio, "ambient/hum_room", 0.35f))
-        taudio_start_hum(&e.audio);
+    // Фон. Раньше здесь заводился «робогул» на всю игру — он раздражал
+    // уже через минуту. Теперь фона нет вообще: тишина плюс редкие шаги,
+    // капли и стоны звучат куда страшнее, а уши не устают.
+    // Файл ambient/hum_room остаётся на месте — вернуть гул можно одной
+    // строкой, если понадобится озвучить конкретную комнату.
 
     while (!WindowShouldClose())
     {

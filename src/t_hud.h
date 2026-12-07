@@ -31,9 +31,21 @@ void thud_log(THud *hud, const char *fmt, ...) T_PRINTF(2, 3);
 
 void thud_update(THud *hud, float dt);
 
-// Подсказка действия внизу экрана: «[E] открыть сундук».
-// Рисуется и прицелом занимается t_interact.c.
+// Подсказка действия. Раньше висела по центру экрана — теперь это строка
+// ПОД 2D-рамкой объекта (см. t_interact.c), как в Deus Ex.
 void thud_draw_action_prompt(const char *text);
+
+// Рамка-уголки вокруг объекта на экране: четыре уголка, без сплошной линии.
+// Так выглядела подсветка в играх 2000-х, и она не мешает смотреть на мир.
+void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm);
+
+// Подпись под рамкой: название вещи и, ниже, что с ней можно сделать.
+// Возвращает высоту, которую заняла.
+float thud_draw_object_caption(Rectangle frame, const char *title,
+                               const char *action, const char *message, float msg_alpha);
+
+// Сообщение, привязанное к месту на экране (под рамкой), а не по центру.
+void thud_draw_anchored_message(const char *text, Vector2 anchor, float alpha);
 
 // Шрифт с кириллицей для других модулей (диалоги). Использовать только
 // вместе с thud_font_ready(): до инициализации шрифта ещё нет.

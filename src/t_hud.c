@@ -349,6 +349,119 @@ void thud_draw_action_prompt(const char *text)
     draw_text_shadow(font, text, (Vector2){ x, y }, 20.0f, (Color){ 240, 228, 196, 255 });
 }
 
+
+// -----------------------------------------------------------------------------
+//  2D-рамка и подписи (Deus Ex style)
+// -----------------------------------------------------------------------------
+//  В Deus Ex (2000) при наведении на предмет появлялась не 3D-обводка, а
+//  плоская рамка из четырёх уголков прямо на экране, а под ней — название.
+//  Это дешевле (нет лишней геометрии в мире) и читается лучше: подпись
+//  всегда горизонтальна и не искажена перспективой.
+// -----------------------------------------------------------------------------
+void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
+{
+    if (r.width < 4.0f || r.height < 4.0f) return;
+
+    float x = r.x, y = r.y, w = r.width, h = r.height;
+
+    // Верхний левый
+    DrawRectangle((int)x, (int)y, (int)arm, (int)thick, color);
+    DrawRectangle((int)x, (int)y, (int)thick, (int)arm, color);
+    // Верхний правый
+    DrawRectangle((int)(x + w - arm), (int)y, (int)arm, (int)thick, color);
+    DrawRectangle((int)(x + w - thick), (int)y, (int)thick, (int)arm, color);
+    // Нижний левый
+    DrawRectangle((int)x, (int)(y + h - thick), (int)arm, (int)thick, color);
+    DrawRectangle((int)x, (int)(y + h - arm), (int)thick, (int)arm, color);
+    // Нижний правый
+    DrawRectangle((int)(x + w - arm), (int)(y + h - thick), (int)arm, (int)thick, color);
+    DrawRectangle((int)(x + w - thick), (int)(y + h - arm), (int)thick, (int)arm, color);
+}
+
+float thud_draw_object_caption(Rectangle frame, const char *title,
+                               const char *action, const char *message, float msg_alpha)
+{
+    Font font = thud_font();
+
+    const float title_size = 19.0f;
+    const float act_size   = 16.0f;
+    const float msg_size   = 16.0f;
+
+    // Ширина подписи — по самой длинной строке, но не уже рамки
+    float wmax = frame.width;
+
+    Vector2 tm = { 0 };
+    if (title && title[0]) { tm = MeasureTextEx(font, title, title_size, 1.0f); if (tm.x > wmax) wmax = tm.x; }
+
+    Vector2 am = { 0 };
+    if (action && action[0]) { am = MeasureTextEx(font, action, act_size, 1.0f); if (am.x > wmax) wmax = am.x; }
+
+    Vector2 mm = { 0 };
+    if (message && message[0]) { mm = MeasureTextEx(font, message, msg_size, 1.0f); if (mm.x > wmax) wmax = mm.x; }
+
+    // Плашка под текстом: от низа рамки вниз
+    float pad = 6.0f;
+    float y = frame.y + frame.height + 6.0f;
+    float h = 4.0f;
+    if (title && title[0])  h += title_size + 3.0f;
+    if (action && action[0]) h += act_size + 2.0f;
+
+    bool has_msg = message && message[0] && msg_alpha > 0.01f;
+    if (has_msg) h += msg_size + 4.0f;
+
+    float x = frame.x + frame.width*0.5f - wmax*0.5f - pad;
+    float bw = wmax + pad*2.0f;
+
+    DrawRectangle((int)x, (int)y, (int)bw, (int)h, (Color){ 12, 11, 13, 170 });
+    DrawRectangle((int)x, (int)y, (int)bw, 1, (Color){ 120, 110, 84, 200 });
+
+    float ty = y + 2.0f;
+
+    if (title && title[0])
+    {
+        draw_text_shadow(font, title, (Vector2){ x + pad + (wmax - tm.x)*0.5f, ty },
+                         title_size, (Color){ 240, 228, 196, 255 });
+        ty += title_size + 3.0f;
+
+        // Тонкая линия-разделитель под названием, как в бумажных документах
+        DrawRectangle((int)(x + pad), (int)ty - 1, (int)(bw - pad*2), 1,
+                      (Color){ 120, 110, 84, 120 });
+        ty += 2.0f;
+    }
+
+    if (action && action[0])
+    {
+        draw_text_shadow(font, action, (Vector2){ x + pad + (wmax - am.x)*0.5f, ty },
+                         act_size, (Color){ 176, 168, 140, 235 });
+        ty += act_size + 2.0f;
+    }
+
+    if (has_msg)
+    {
+        Color mc = Fade((Color){ 226, 210, 160, 255 }, msg_alpha);
+        draw_text_shadow(font, message, (Vector2){ x + pad + (wmax - mm.x)*0.5f, ty },
+                         msg_size, mc);
+        ty += msg_size + 4.0f;
+    }
+
+    return h;
+}
+
+void thud_draw_anchored_message(const char *text, Vector2 anchor, float alpha)
+{
+    if (!text || !text[0] || alpha <= 0.01f) return;
+
+    Font font = thud_font();
+    Vector2 m = MeasureTextEx(font, text, 17.0f, 1.0f);
+
+    float x = anchor.x - m.x*0.5f;
+    float y = anchor.y;
+
+    DrawRectangle((int)(x - 10), (int)(y - 5), (int)(m.x + 20), 28, Fade(HUD_BG, alpha*0.85f));
+    DrawRectangle((int)(x - 10), (int)(y - 5), (int)(m.x + 20), 1, Fade((Color){ 120, 110, 84, 255 }, alpha));
+    draw_text_shadow(font, text, (Vector2){ x, y }, 17.0f, Fade(HUD_ACCENT, alpha));
+}
+
 void thud_draw_text(const char *text, Vector2 pos, float size, Color color)
 {
     if (!text || !text[0]) return;

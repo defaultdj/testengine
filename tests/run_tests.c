@@ -1574,6 +1574,68 @@ static void test_audio(void)
     // Громкость в разумных пределах
     CHECK(a->volume > 0.0f && a->volume <= 1.0f);
 
+    // ---- 2D-рамка и подписи ------------------------------------------------
+    // Камера смотрит в +Z из нуля. Объект перед ней — рамка должна попасть
+    // на экран; объект за спиной — нет.
+    {
+        Camera3D cam = { 0 };
+        cam.position = (Vector3){ 0, 1.6f, 0 };
+        cam.target   = (Vector3){ 0, 1.6f, 10 };
+        cam.up       = (Vector3){ 0, 1, 0 };
+        cam.fovy     = 60.0f;
+
+        Vector2 front = GetWorldToScreen((Vector3){ 0, 1.0f, 5 }, cam);
+        Vector2 back  = GetWorldToScreen((Vector3){ 0, 1.0f, -5 }, cam);
+
+        CHECK(front.x > 0 && front.x < GetScreenWidth());
+        CHECK(front.y > 0 && front.y < GetScreenHeight());
+        CHECK(back.x < 0);   // за спиной — «невидимо»
+    }
+
+    // ---- «трава» в задании = любая трава -------------------------------------
+    {
+        CHECK(tinv_is_any_herb("трава"));
+        CHECK(tinv_is_any_herb("травы"));
+        CHECK(!tinv_is_any_herb("полынь"));
+
+        CHECK(tinv_name_matches("трава", "полынь"));
+        CHECK(tinv_name_matches("трава", "крапива"));
+        CHECK(tinv_name_matches("трава", "мухомор"));
+        CHECK(!tinv_name_matches("трава", "бинт"));
+        CHECK(!tinv_name_matches("хлеб", "полынь"));
+        CHECK(tinv_name_matches("бинт", "бинт"));
+    }
+
+    // ---- Привоз у торговца по дням ------------------------------------------
+    {
+        static TTrade tr_storage;
+        TTrade *tr = &tr_storage;
+        ttrade_init(tr, "Лавка");
+        ttrade_add_stock(tr, "бинт", 4, 12);
+        ttrade_set_restock_day(tr, 3);          // среда
+        CHECK(tr->restock_day == 3);
+
+        // Покупаем всё — полки пусты
+        static TInventory inv_storage;
+        TInventory *inv = &inv_storage;
+        tinv_init(inv);
+        tinv_add_money(inv, 9999);
+        for (int i = 0; i < 4; i++) ttrade_buy(tr, inv, 0);
+        CHECK(ttrade_stock_at(tr, 0)->count == 0);
+
+        // Не среда — привоза нет
+        CHECK(!ttrade_restock_if(tr, 2));
+        CHECK(ttrade_stock_at(tr, 0)->count == 0);
+
+        // Среда — привезли столько же, сколько было
+        CHECK(ttrade_restock_if(tr, 3));
+        CHECK(ttrade_stock_at(tr, 0)->count == 4);
+
+        // В следующий раз товар копится: ресурс не тупик, но и не бесконечен
+        CHECK(ttrade_restock_if(tr, 3));
+        CHECK(ttrade_stock_at(tr, 0)->count == 8);
+    }
+
     // ---- Пак с диска -------------------------------------------------------
     // Заглушка raylib читает настоящую папку, поэтому проверяем реальный пак.
     if (DirectoryExists("assets/audio/hl2like"))

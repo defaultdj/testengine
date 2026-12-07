@@ -778,6 +778,32 @@ bool CheckCollisionPointRec(Vector2 point, Rectangle rec)
 }
 bool IsMouseButtonReleased(int button) { (void)button; return false; }
 
+// Простая проекция: без матриц, но детерминированная. Для тестов важно
+// только, что объект перед камерой попадает на экран, а за спиной — нет.
+Vector2 GetWorldToScreen(Vector3 position, Camera3D camera)
+{
+    Vector3 d = { position.x - camera.position.x,
+                  position.y - camera.position.y,
+                  position.z - camera.position.z };
+
+    // Направление взгляда (по умолчанию смотрим в +Z, как в тестах)
+    Vector3 fwd = { camera.target.x - camera.position.x,
+                    camera.target.y - camera.position.y,
+                    camera.target.z - camera.position.z };
+
+    float flen = sqrtf(fwd.x*fwd.x + fwd.y*fwd.y + fwd.z*fwd.z);
+    if (flen < 1e-5f) return (Vector2){ -99999.0f, -99999.0f };
+    fwd.x /= flen; fwd.y /= flen; fwd.z /= flen;
+
+    float depth = d.x*fwd.x + d.y*fwd.y + d.z*fwd.z;
+    if (depth <= 0.05f) return (Vector2){ -99999.0f, -99999.0f };
+
+    float sx = (float)GetScreenWidth()*0.5f + (d.x - fwd.x*depth)*400.0f/depth;
+    float sy = (float)GetScreenHeight()*0.5f - (d.y - fwd.y*depth)*400.0f/depth;
+
+    return (Vector2){ sx, sy };
+}
+
 Vector2 GetMousePosition(void) { return (Vector2){ 640.0f, 360.0f }; }
 Vector2 GetMouseDelta(void) { return (Vector2){ 0.0f, 0.0f }; }
 void SetMousePosition(int x, int y) { (void)x; (void)y; }

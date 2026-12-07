@@ -129,6 +129,12 @@ int  tinv_count_group(const TInventory *inv, const char *name);
 // Списать count штук из группы (сначала самые простые травы).
 bool tinv_consume_group(TInventory *inv, const char *name, int count);
 
+// «трава» в задании значит «любая трава»: полынь тоже подойдёт.
+bool tinv_is_any_herb(const char *name);
+
+// Совпадает ли то, что просят, с тем, что есть (с учётом «любой травы»).
+bool tinv_name_matches(const char *wanted, const char *have);
+
 // Категория по её русскому названию («травы» -> TINV_CAT_HERB), -1 если нет.
 int  tinv_category_from_name(const char *name);
 bool tinv_add(TInventory *inv, const char *name, int delta);

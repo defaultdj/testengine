@@ -364,6 +364,7 @@ bool IsKeyDown(int key);
 bool IsKeyPressed(int key);
 bool IsKeyReleased(int key);
 bool IsMouseButtonDown(int button);
+Vector2 GetWorldToScreen(Vector3 position, Camera3D camera);
 Vector2 GetMousePosition(void);
 bool IsMouseButtonPressed(int button);
 bool CheckCollisionPointRec(Vector2 point, Rectangle rec);
