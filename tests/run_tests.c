@@ -2221,12 +2221,13 @@ static void test_audio(void)
         // который смотрит в стену рядом с вами.
         Vector3 npc = { 0.0f, 0.0f, 0.0f };
 
-        // Игрок строго впереди по -Z: поворачивать не нужно.
-        float yaw = tnpc_yaw_towards(npc, (Vector3){ 0.0f, 0.0f, -3.0f });
+        // Лицо моделей из набора смотрит в +Z (проверено по ступням: носки
+        // выдвинуты в +Z). Значит «игрок впереди по +Z» — поворот 0.
+        float yaw = tnpc_yaw_towards(npc, (Vector3){ 0.0f, 0.0f, 3.0f });
         CHECK(fabsf(yaw) < 0.001f);
 
-        // Игрок строго позади (+Z): разворот на 180°.
-        yaw = tnpc_yaw_towards(npc, (Vector3){ 0.0f, 0.0f, 3.0f });
+        // Игрок строго позади (-Z): разворот на 180°.
+        yaw = tnpc_yaw_towards(npc, (Vector3){ 0.0f, 0.0f, -3.0f });
         CHECK(fabsf(fabsf(yaw) - 3.14159265f) < 0.01f);
 
         // Игрок справа (+X): четверть оборота.
@@ -2236,6 +2237,32 @@ static void test_audio(void)
         // Игрок слева (-X): минус четверть.
         yaw = tnpc_yaw_towards(npc, (Vector3){ -3.0f, 0.0f, 0.0f });
         CHECK(fabsf(yaw + 1.5707963f) < 0.01f);
+
+        // ---- СМОТРИТ НА ИГРОКА, А НЕ ОТ НЕГО -----------------------------
+        //  Самая обидная ошибка: человек стоит спиной. Проверяем не угол,
+        //  а НАПРАВЛЕНИЕ: поворачиваем вектор «вперёд» (+Z) полученным
+        //  углом и смотрим, попадает ли он в игрока.
+        {
+            Vector3 at = { 2.0f, 0.0f, -4.0f };
+            Vector3 players[] = { { 2.0f, 0.0f, 8.0f }, { -9.0f, 0.0f, -4.0f },
+                                  { 11.0f, 0.0f, 3.0f }, { 0.5f, 0.0f, -9.0f } };
+
+            for (int i = 0; i < 4; i++)
+            {
+                float a = tnpc_yaw_towards(at, players[i]);
+
+                // +Z, повёрнутый на a вокруг Y.
+                Vector3 fwd = { sinf(a), 0.0f, cosf(a) };
+
+                Vector3 to_player = Vector3Subtract(players[i], at);
+                to_player.y = 0.0f;
+                to_player = Vector3Normalize(to_player);
+
+                // Скалярное произведение ~1 значит «смотрит точно в игрока».
+                float dot = fwd.x*to_player.x + fwd.z*to_player.z;
+                CHECK(dot > 0.99f);
+            }
+        }
 
         // Игрок стоит на месте NPC: не должно быть NaN.
         yaw = tnpc_yaw_towards(npc, npc);
