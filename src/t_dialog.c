@@ -63,6 +63,7 @@ static TDialogActionKind action_from_word(const char *w)
     if (!strcmp(w, "сдать"))    return TDLG_ACT_TURN_IN;
     if (!strcmp(w, "переход"))  return TDLG_ACT_GOTO;
     if (!strcmp(w, "выход"))    return TDLG_ACT_EXIT;
+    if (!strcmp(w, "торговать")) return TDLG_ACT_TRADE;
     return TDLG_ACT_NONE;
 }
 
@@ -464,6 +465,13 @@ static void apply_action(TDialogState *st, const TDialogActionKind kind, const c
             st->selected = -1;
             break;
         }
+
+        case TDLG_ACT_TRADE:
+            // Диалог не знает про прилавок и не должен: его дело — реплики.
+            // Ставим флаг, разговор закрываем, прилавок откроет вызывающий.
+            st->want_trade = true;
+            tdialog_close(st);
+            break;
 
         case TDLG_ACT_EXIT:
             tdialog_close(st);

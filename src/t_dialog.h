@@ -39,6 +39,7 @@ typedef enum {
     TDLG_ACT_GOTO,       // перейти на другой шаг
     TDLG_ACT_EXIT,       // закрыть диалог
     TDLG_ACT_CHECK,      // выбор показывать, только если условие выполнено
+    TDLG_ACT_TRADE,      // открыть прилавок этого говорящего
 } TDialogActionKind;
 
 typedef struct TDialogChoice {
@@ -96,6 +97,10 @@ typedef struct TDialogState {
     const TDialogBank *bank;
     int         page;        // индекс открытой реплики
     char        owner[TDLG_ID_MAX];   // с кем говорим: «травница», «торговец»
+
+    // Разговор попросил открыть прилавок («действие торговать»). Диалог
+    // сам торговлю не знает; флаг читает main.c сразу после ответа.
+    bool        want_trade;
     int         selected;    // подсвеченный ответ (0..choice_count-1)
     char        npc_name[48];
 } TDialogState;

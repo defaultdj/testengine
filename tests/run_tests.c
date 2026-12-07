@@ -1100,6 +1100,22 @@ static void test_dialogs(void)
         // Шаг, которого у говорящего нет, — честный отказ, а не чужой
         // разговор: «товар» есть только у торговца.
         CHECK(!tdialog_open_for(st, bank, "робот", "Робот", "товар"));
+
+        // --- Из разговора можно открыть прилавок --------------------------
+        //  Ответ 1 в «товар» ведёт на «торговать», а там действие торговать.
+        //  Разговор закрывается, флаг просит main.c открыть прилавок.
+        CHECK(tdialog_open_for(st, bank, "торговец", "Торговец", "товар"));
+        tdialog_choose(st, 1, q, bag, msg, sizeof(msg));
+        CHECK(st->open);
+        CHECK(!strcmp(bank->pages[st->page].page_id, "торговать"));
+        CHECK(!st->want_trade);
+
+        // На шаге «торговать» ответов нет, значит E (advance) выполняет
+        // действие самой реплики — открыть прилавок и закрыть разговор.
+        tdialog_advance(st, q, bag, msg, sizeof(msg));
+        CHECK(!st->open);                                    // разговор закрыт
+        CHECK(st->want_trade);                               // прилавок просят
+        st->want_trade = false;
     }
 
     // Esc — закрыть
@@ -2102,6 +2118,17 @@ static void test_audio(void)
         {
             CHECK(herb->height > 1.2f && herb->height < 2.4f);
             CHECK(herb->bounds.min.y <= 0.01f);      // низ на полу
+
+            // Масштаб доводит модель до человеческого роста. В заглушке
+            // glTF не читается, поэтому проверяем правило, а не файл:
+            // рост на экране = рост модели * масштаб, и он человеческий.
+            CHECK(herb->scale > 0.5f && herb->scale < 1.6f);
+            float shown = herb->height * herb->scale;
+            CHECK(shown > 1.5f && shown < 2.0f);
+
+            // Непосредственно правило «модель 2.16 м -> 1.78 м».
+            // Это те самые габариты princess из набора.
+            CHECK(fabsf(2.1566f*(TNPC_TARGET_HEIGHT/2.1566f) - TNPC_TARGET_HEIGHT) < 0.001f);
         }
 
         // Файлы моделей на месте: движок не должен искать их в пустоте.

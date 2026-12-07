@@ -69,6 +69,7 @@ static void load_role(TNpcSet *set, int slot, TNpcRole role, const char *file)
         m->bounds.min = (Vector3){ -0.3f, 0.0f, -0.25f };
         m->bounds.max = (Vector3){  0.3f, 1.75f, 0.25f };
         m->height = 1.75f;
+        m->scale  = 1.0f;
         return;
     }
 
@@ -80,6 +81,7 @@ static void load_role(TNpcSet *set, int slot, TNpcRole role, const char *file)
         m->bounds.min = (Vector3){ -0.3f, 0.0f, -0.25f };
         m->bounds.max = (Vector3){  0.3f, 1.75f, 0.25f };
         m->height = 1.75f;
+        m->scale  = 1.0f;
         return;
     }
 
@@ -90,6 +92,13 @@ static void load_role(TNpcSet *set, int slot, TNpcRole role, const char *file)
     m->bounds = GetModelBoundingBox(m->model);
     m->height = m->bounds.max.y - m->bounds.min.y;
     if (m->height < 0.2f) m->height = 1.75f;      // защита от пустых габаритов
+
+    // Приводим к человеческому росту. Модели из набора — 2.1–2.3 м: они
+    // сделаны «на глаз» и рядом с игроком (глаза на 1.62) выглядят
+    // великанами. Масштаб считается один раз при загрузке.
+    m->scale = TNPC_TARGET_HEIGHT/m->height;
+    if (m->scale < 0.5f) m->scale = 0.5f;
+    if (m->scale > 1.6f) m->scale = 1.6f;
 
     // Анимация «стоять». Ищем по имени: в CC0-наборе она называется idle,
     // но у других моделей может быть Idle или character_idle — не угадываем,
@@ -130,7 +139,8 @@ static void load_role(TNpcSet *set, int slot, TNpcRole role, const char *file)
         TLOG_INFO("NPC '%s': без анимаций, стоит неподвижно", file);
     }
 
-    TLOG_INFO("NPC '%s': рост %.2f, мешей %d", file, (double)m->height, m->model.meshCount);
+    TLOG_INFO("NPC '%s': рост %.2f -> %.2f, мешей %d", file, (double)m->height,
+              (double)(m->height*m->scale), m->model.meshCount);
 }
 
 // -----------------------------------------------------------------------------
@@ -248,13 +258,19 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
         return;
     }
 
-    // Ставим низ модели на пол: у разных моделей ноль не там, где ноги.
-    float lift = -role->bounds.min.y;
+    // Порядок важен: сначала масштаб, потом поворот, потом перенос.
+    //
+    // Сжимаем ВОКРУГ НОГ, а не вокруг нуля модели: низ модели при масштабе
+    // уехал бы вниз тем сильнее, чем больше масштаб, и человек оказался бы
+    // по колено в полу. Сдвигаем на -min.y*scale ДО сжатия — тогда ноги
+    // остаются на нуле и сжатие их не трогает.
+    float sc    = role->scale > 0.01f ? role->scale : 1.0f;
+    float lift  = -role->bounds.min.y*sc;
 
     Matrix mat = MatrixMultiply(
         MatrixMultiply(MatrixTranslate(position.x, position.y + lift, position.z),
                        MatrixRotateY(yaw)),
-        MatrixScale(1.0f, 1.0f, 1.0f));
+        MatrixScale(sc, sc, sc));
 
     // Модель у всех экземпляров роли одна и та же: рисуем её N раз, меняя
     // только матрицу модели. Никакого копирования мешей на каждого человека.

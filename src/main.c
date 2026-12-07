@@ -720,6 +720,23 @@ static void play_bag_sounds(TEngine *e)
     }
 }
 
+// Какой шаг разговора открыть: зависит от состояния задания этого NPC.
+// Вынесено отдельно, потому что и E, и Q открывают один и тот же разговор,
+// и раньше расчёт был скопирован — а копии всегда расходятся.
+static const char *npc_first_step(const TEngine *e, const char *dialog_id)
+{
+    const TQuest *quest = tquests_find(&e->quests, dialog_id);
+
+    if (quest)
+    {
+        if (quest->state == TQUEST_DONE)        return "сдал";
+        else if (quest->state == TQUEST_READY)  return "собрал";
+        else if (quest->state == TQUEST_ACTIVE) return "взял";
+    }
+
+    return "начать";
+}
+
 static void handle_input(TEngine *e)
 {
     if (IsKeyPressed(KEY_ESCAPE))
@@ -787,6 +804,19 @@ static void handle_input(TEngine *e)
                         thud_message(&e->hud, "%s", msg);
                         taudio_play(&e->audio, TSND_PICKUP, 0.9f);
                     }
+
+                    // Ответ мог попросить прилавок («действие торговать»):
+                    // тогда разговор закрылся сам, а товар открываем здесь —
+                    // диалог про торговлю ничего не знает.
+                    if (e->dialog.want_trade)
+                    {
+                        e->dialog.want_trade = false;
+
+                        const TInterObject *who = tinter_focused(&e->interact);
+                        snprintf(e->trade.title, sizeof(e->trade.title), "%s",
+                                 (who && who->name[0]) ? who->name : "Торговец");
+                        ttrade_open(&e->trade);
+                    }
                     break;
                 }
             }
@@ -821,23 +851,15 @@ static void handle_input(TEngine *e)
         if (IsKeyPressed(KEY_Q) && aim && aim->kind == THING_NPC &&
             aim->shop[0] && aim->dialog[0])
         {
-            if (!tdialog_open_for(&e->dialog, &e->dialogs, aim->dialog, aim->name, "начать"))
+            if (!tdialog_open_for(&e->dialog, &e->dialogs, aim->dialog,
+                                  aim->name, npc_first_step(e, aim->dialog)))
                 thud_message(&e->hud, "%s молчит", aim->name);
             return;
         }
 
         if (aim && aim->kind == THING_NPC && aim->dialog[0])
         {
-            // Какой шаг открыть: зависит от состояния задания этого NPC.
-            const char *first = "начать";
-            const TQuest *quest = tquests_find(&e->quests, aim->dialog);
-
-            if (quest)
-            {
-                if (quest->state == TQUEST_DONE)        first = "сдал";
-                else if (quest->state == TQUEST_READY)  first = "собрал";
-                else if (quest->state == TQUEST_ACTIVE) first = "взял";
-            }
+            const char *first = npc_first_step(e, aim->dialog);
 
             // Открываем разговор ИМЕННО этого человека: у торговца и
             // травницы шаги называются одинаково («начать»), и без
