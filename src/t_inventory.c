@@ -885,12 +885,17 @@ static void use_item(TInventory *inv, int slot, THealth *health)
 }
 
 // Меню по правой кнопке: сколько в нём пунктов.
+//
+// «Выкинуть» отсюда убрано: в окне есть слот мусорки, и он делает то же
+// самое нагляднее. Два пункта — «использовать» и «совместить»; у вещей,
+// которые нельзя использовать, остаётся только «совместить».
 static int menu_item_count(TInventory *inv)
 {
     if (inv->menu_mode != TINV_MENU_ITEM) return 0;
     if (inv->menu_slot < 0 || inv->menu_slot >= TINV_SLOTS) return 0;
+    if (inv->slots[inv->menu_slot].count <= 0) return 0;
 
-    return item_actionable(inv->slots[inv->menu_slot].name) ? 3 : 2;
+    return item_actionable(inv->slots[inv->menu_slot].name) ? 2 : 1;
 }
 
 static Rectangle menu_rect(TInventory *inv, int index)
@@ -1029,20 +1034,12 @@ bool tinv_input(TInventory *inv, THealth *health)
                 {
                     use_item(inv, slot, health);
                 }
-                else if (kind == 1)
+                else
                 {
                     inv->holding = slot;
                     snprintf(inv->message, sizeof(inv->message),
                              "%s в руке — кликни второй предмет", inv->slots[slot].name);
                     inv->message_timer = 4.0f;
-                }
-                else
-                {
-                    char nm[TINV_NAME_MAX];
-                    snprintf(nm, sizeof(nm), "%s", inv->slots[slot].name);
-                    tinv_drop_slot(inv, slot);
-                    snprintf(inv->message, sizeof(inv->message), "выкинул: %s", nm);
-                    inv->message_timer = 2.5f;
                 }
             }
             return true;
@@ -1246,15 +1243,8 @@ void tinv_draw(TInventory *inv)
         Rectangle box = { r.x + 4.0f, r.y + 4.0f, r.width - 8.0f, r.height - 18.0f };
         draw_item_icon(s->name, box);
 
-        // Название мелко снизу, как подпись под значком в 95-й.
-        // В слот 48 точек длинные названия не влезают, поэтому подпись
-        // показываем только когда есть место: цельную картину даёт
-        // панель описания под курсором.
-        Vector2 nm = MeasureTextEx(thud_font(), s->name, 10.0f, 1.0f);
-        if (nm.x <= r.width - 6.0f)
-            tui_text(s->name,
-                     (Vector2){ r.x + (r.width - nm.x)*0.5f, r.y + r.height - 13.0f },
-                     10.0f, (Color){ 190, 182, 164, 255 });
+        // Название в слоте НЕ пишем: его всё равно не прочитать в 48 точках,
+        // а название и описание показывает панель рядом с окном.
 
         // Количество — в правом нижнем углу, как счётчик
         if (s->count > 1)
@@ -1328,9 +1318,12 @@ void tinv_draw(TInventory *inv)
     }
 
     // ---- Описание предмета ---------------------------------------------------
-    //  Заказчик: «у каждого предмета должно быть описание». Панель висит
-    //  СЛЕВА от окна и показывает то, на что наведена мышь (или выбранный
-    //  слот). В слот 48 точек описание не влезет, поэтому оно всегда рядом.
+    //  Заказчик: «у каждого предмета должно быть описание» + «не весь текст
+    //  в подсказку влезает».
+    //
+    //  Раньше панель была фиксированного размера 250x170 и текст резался,
+    //  не влезая. Теперь наоборот: сначала меряем текст, потом делаем панель
+    //  нужной высоты. Панель подстраивается под описание, а не наоборот.
     {
         int show = (inv->drag_slot >= 0) ? inv->drag_slot
                  : (inv->hovered >= 0) ? inv->hovered : inv->selected;
@@ -1340,58 +1333,19 @@ void tinv_draw(TInventory *inv)
             const TInvSlot *s2 = &inv->slots[show];
             const TItemDef *def = tinv_def(s2->name);
 
-            float dw = 250.0f, dh = 170.0f;
-            float dx = win.x - dw - 6.0f;
-            float dy = win.y + 22.0f;
+            const float pad     = 10.0f;
+            const float dw      = 250.0f;
+            const float text_w  = dw - pad*2.0f;
+            const float size_nm = 17.0f;
+            const float size_tx = 12.0f;
+            const float gap     = 4.0f;
 
-            // Слева не влезло — встаём справа от окна
-            if (dx < 4.0f) dx = win.x + win.width + 6.0f;
-            if (dx + dw > (float)GetScreenWidth() - 4.0f)
-                dx = (float)GetScreenWidth() - dw - 4.0f;
-
-            Rectangle pane = { dx, dy, dw, dh };
-            tui_window(pane, "ОПИСАНИЕ", false);
-
-            tui_text(s2->name, (Vector2){ dx + 10.0f, dy + 30.0f }, 17.0f,
-                     (Color){ 236, 224, 186, 255 });
-
-            if (def)
-            {
-                char meta[96];
-                snprintf(meta, sizeof(meta), "%s, %d шт.", tinv_cat_name(def->cat), s2->count);
-
-                tui_text(meta, (Vector2){ dx + 10.0f, dy + 52.0f }, 12.0f,
-                         (Color){ 164, 154, 132, 255 });
-            }
-
-            // Описание с переносом по словам
-            float ty = dy + 74.0f;
-            const char *text = (def && def->desc[0]) ? def->desc
+            const char *desc = (def && def->desc[0]) ? def->desc
                                                      : "Обычный предмет. Ничего особенного.";
 
-            char line[80];
-            int rows = 0;
-            while (*text && rows < 4)
-            {
-                int n = 0, last_space = -1;
-                while (*text && n < 38)
-                {
-                    if (*text == ' ') last_space = n;
-                    line[n++] = *text++;
-                }
-                if (*text && last_space > 8) { text -= (n - last_space); n = last_space; }
-                line[n] = '\0';
-
-                tui_text(line, (Vector2){ dx + 10.0f, ty }, 12.0f,
-                         (Color){ 200, 192, 174, 255 });
-                ty += 16.0f;
-                rows++;
-                while (*text == ' ') text++;
-            }
-
             // Строка про эффект — внизу панели, отдельной строкой
-            const char *eff = NULL;
             char eff_buf[96];
+            eff_buf[0] = '\0';
 
             if (def && def->usable)
             {
@@ -1400,15 +1354,81 @@ void tinv_draw(TInventory *inv)
                 else                       snprintf(eff_buf, sizeof(eff_buf), "сразу не лечит");
 
                 if (def->cure) strncat(eff_buf, ", снимает гной", sizeof(eff_buf) - strlen(eff_buf) - 1);
-                eff = eff_buf;
             }
             else if (!strcmp(s2->name, "бинт"))
             {
-                eff = "перевязывает раны, не лечит";
+                snprintf(eff_buf, sizeof(eff_buf), "перевязывает раны, не лечит");
             }
 
-            if (eff)
-                tui_text(eff, (Vector2){ dx + 10.0f, dy + dh - 22.0f }, 12.0f,
+            TUiTextFit fit = tui_measure_wrapped(desc, size_tx, gap, text_w);
+
+            // Заголовок окна (26) + название (size_nm+8) + meta (16) +
+            // текст + эффект + отступы
+            float meta_h = def ? 16.0f : 0.0f;
+            float eff_h  = eff_buf[0] ? (size_tx + 8.0f) : 0.0f;
+
+            float dh = 26.0f + pad
+                     + size_nm + 8.0f
+                     + meta_h
+                     + 6.0f
+                     + fit.height
+                     + eff_h
+                     + pad;
+
+            // Панель не должна быть выше экрана: если описание гигантское,
+            // ограничиваем и честно ставим многоточие.
+            float max_dh = (float)GetScreenHeight() - 20.0f;
+            int   max_lines = 0;
+
+            if (dh > max_dh)
+            {
+                float room = max_dh - (26.0f + pad + size_nm + 8.0f + meta_h + 6.0f + eff_h + pad);
+                max_lines = (int)(room/(size_tx + gap));
+                if (max_lines < 1) max_lines = 1;
+
+                dh = max_dh;
+            }
+
+            float dx = win.x - dw - 6.0f;
+            float dy = win.y + 22.0f;
+
+            // Слева не влезло — встаём справа от окна
+            if (dx < 4.0f) dx = win.x + win.width + 6.0f;
+            if (dx + dw > (float)GetScreenWidth() - 4.0f)
+                dx = (float)GetScreenWidth() - dw - 4.0f;
+            if (dx < 4.0f) dx = 4.0f;
+
+            if (dy + dh > (float)GetScreenHeight() - 4.0f)
+                dy = (float)GetScreenHeight() - dh - 4.0f;
+            if (dy < 4.0f) dy = 4.0f;
+
+            Rectangle pane = { dx, dy, dw, dh };
+            tui_window(pane, "ОПИСАНИЕ", false);
+
+            float ty = dy + 26.0f + pad;
+
+            tui_text(s2->name, (Vector2){ dx + pad, ty }, size_nm,
+                     (Color){ 236, 224, 186, 255 });
+            ty += size_nm + 8.0f;
+
+            if (def)
+            {
+                char meta[96];
+                snprintf(meta, sizeof(meta), "%s, %d шт.", tinv_cat_name(def->cat), s2->count);
+
+                tui_text(meta, (Vector2){ dx + pad, ty }, 12.0f,
+                         (Color){ 164, 154, 132, 255 });
+                ty += meta_h;
+            }
+
+            ty += 6.0f;
+
+            // ВАЖНО: тот же размер, та же ширина, тот же gap, что мерили.
+            tui_text_wrapped(desc, (Vector2){ dx + pad, ty }, size_tx, gap, text_w,
+                             (Color){ 200, 192, 174, 255 }, max_lines);
+
+            if (eff_buf[0])
+                tui_text(eff_buf, (Vector2){ dx + pad, dy + dh - pad - size_tx }, size_tx,
                          (Color){ 206, 176, 112, 255 });
         }
     }
@@ -1417,7 +1437,7 @@ void tinv_draw(TInventory *inv)
     if (inv->menu_mode == TINV_MENU_ITEM)
     {
         bool can_use = item_actionable(inv->slots[inv->menu_slot].name);
-        const char *labels[3] = { "использовать", "совместить", "выкинуть" };
+        const char *labels[2] = { "использовать", "совместить" };
         int items = menu_item_count(inv);
 
         for (int i = 0; i < items; i++)

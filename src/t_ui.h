@@ -54,6 +54,27 @@ float tui_text_width(const char *text, float size);
 // подписи на кнопках в 95-й.
 void tui_text_embossed(const char *text, Vector2 pos, float size, Color color);
 
+// ---- Перенос по словам ------------------------------------------------------
+// Сколько места займёт текст, если завернуть его в ширину max_w при размере
+// size и междустрочном gap. Нужна, чтобы ОКНО заранее знало свою высоту:
+// подгонять панель под текст, а не обрезать текст под панель.
+// Самое длинное слово, которое умеем переносить (байт). Больше — режем:
+// в описаниях предметов таких слов нет, а защита от бесконечности нужна.
+#define TUI_WORD_MAX 128
+
+typedef struct TUiTextFit {
+    int   lines;      // сколько строк получится
+    float width;      // реальная ширина самой длинной строки
+    float height;     // lines*size + (lines-1)*gap
+} TUiTextFit;
+
+TUiTextFit tui_measure_wrapped(const char *text, float size, float gap, float max_w);
+
+// Нарисовать тот же текст, что мерили, и вернуть высоту.
+// max_lines <= 0 — без ограничения.
+float tui_text_wrapped(const char *text, Vector2 pos, float size, float gap,
+                       float max_w, Color color, int max_lines);
+
 // ---- Окно -----------------------------------------------------------------
 // Рисует окно с заголовком. Возвращает прямоугольник заголовка (по нему
 // ловят перетаскивание) и отдельно — прямоугольник крестика.

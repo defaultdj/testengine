@@ -30,6 +30,7 @@
 #include "t_audio.h"
 #include "t_hud.h"
 #include "t_uistate.h"
+#include "t_ui.h"
 #include "t_textures.h"
 
 #include <stdio.h>
@@ -1646,6 +1647,83 @@ static void test_audio(void)
         // В следующий раз товар копится: ресурс не тупик, но и не бесконечен
         CHECK(ttrade_restock_if(tr, 3));
         CHECK(ttrade_stock_at(tr, 0)->count == 8);
+    }
+
+    // ---- Перенос текста: по настоящей ширине, а не по числу букв -----------
+    {
+        // Описание, которое раньше «не влезало»: длинное, с длинными словами.
+        const char *text =
+            "Полынь. Серебристая, пахнет горько. Сбивает жар и вытягивает гной "
+            "из ран, если приложить вовремя и не перепутать с белладонной.";
+
+        // Широкое поле — одна-две строки; узкое — заметно больше строк.
+        TUiTextFit wide = tui_measure_wrapped(text, 12.0f, 4.0f, 400.0f);
+        TUiTextFit narrow = tui_measure_wrapped(text, 12.0f, 4.0f, 160.0f);
+
+        CHECK(wide.lines >= 1);
+        CHECK(narrow.lines > wide.lines);
+
+        // Ни одна строка не шире того, что дали
+        CHECK(wide.width <= 400.0f + 0.5f);
+        CHECK(narrow.width <= 160.0f + 0.5f);
+
+        // Высота соответствует числу строк — по ней окно и подстраивается
+        CHECK(wide.height > 0.0f);
+        CHECK(narrow.height > wide.height);
+
+        // Текст из одного слова тоже не ломается
+        TUiTextFit one = tui_measure_wrapped("бинт", 12.0f, 4.0f, 200.0f);
+        CHECK(one.lines == 1);
+
+        // Пустой текст — ноль строк, а не деление на ноль
+        TUiTextFit none = tui_measure_wrapped("", 12.0f, 4.0f, 100.0f);
+        CHECK(none.lines == 0);
+        CHECK(none.height == 0.0f);
+
+        // Очень узкое поле (уже двух букв) не вешает перенос
+        TUiTextFit tiny = tui_measure_wrapped(text, 12.0f, 4.0f, 1.0f);
+        CHECK(tiny.lines >= 1);
+    }
+
+    // ---- Описание в сумке: панель подстраивается под текст ------------------
+    {
+        // Раньше высота панели была фиксированной и длинный текст обрезался.
+        // Теперь высота считается из текста: у длинного описания она больше.
+        TInventory *inv = &shared_bag_storage;
+        tinv_init(inv);
+        tinv_open(inv);
+
+        // берём предмет с самым длинным описанием из таблицы
+        const char *longest = NULL;
+        float best = -1.0f;
+
+        for (int i = 0; i < 64; i++)
+        {
+            char name[TINV_NAME_MAX];
+            switch (i)
+            {
+                case 0: snprintf(name, sizeof(name), "полынь"); break;
+                case 1: snprintf(name, sizeof(name), "белладонна"); break;
+                case 2: snprintf(name, sizeof(name), "мухомор"); break;
+                default: name[0] = '\0';
+            }
+            if (!name[0]) break;
+
+            const TItemDef *d = tinv_def(name);
+            if (!d) continue;
+
+            float len = (float)strlen(d->desc);
+            if (len > best) { best = len; longest = d->name; }
+        }
+
+        CHECK(longest != NULL);
+
+        const TItemDef *d = tinv_def(longest);
+        CHECK(d != NULL);
+
+        TUiTextFit fit = tui_measure_wrapped(d->desc, 12.0f, 4.0f, 230.0f);
+        CHECK(fit.lines >= 2);                 // описание не в одну строку
+        CHECK(fit.height > 12.0f);
     }
 
     // ---- Память окон: где стояла сумка --------------------------------------

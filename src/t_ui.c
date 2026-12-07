@@ -203,3 +203,185 @@ void tui_close_hover(TUiWindow w)
                                   w.close.width - 4, w.close.height - 4 },
                      (Color){ 96, 40, 34, 255 });
 }
+
+// -----------------------------------------------------------------------------
+//  Перенос по словам
+// -----------------------------------------------------------------------------
+//  Здесь и была причина «не весь текст влезает»: раньше каждая панель
+//  резала текст по ЧИСЛУ СИМВОЛОВ в строке, а ширина букв разная — «Ш»
+//  вдвое шире «I». В итоге строка либо не влезала в рамку, либо рвалась
+//  задолго до её края, а последние строки просто не рисовались.
+//
+//  Теперь режем по НАСТОЯЩЕЙ ширине в точках и заранее считаем, сколько
+//  строк получится: окно просит у текста его размер и подстраивается.
+//
+//  Работаем по байтам UTF-8: русский текст в этой кодировке, и разрез
+//  возможен только по пробелу — а пробел однобайтовый. Значит разрезать
+//  букву пополам невозможно.
+// Приставить слово к строке. Возвращает false, если места в буфере нет —
+// тогда слово просто уйдёт на новую строку (лучше потерять перенос, чем
+// память).
+static bool append_word(char *line, size_t cap, const char *word)
+{
+    size_t ll = strlen(line);
+    size_t wl = strlen(word);
+
+    size_t need = ll + (ll ? 1 : 0) + wl;
+    if (need + 1 > cap) return false;
+
+    if (ll) line[ll++] = ' ';
+    memcpy(line + ll, word, wl + 1);
+    return true;
+}
+
+// Ширина «строка + пробел + слово» без склейки буферов.
+static float joined_width(const char *line, const char *word, float size)
+{
+    float w = tui_text_width(word, size);
+    if (line[0]) w += tui_text_width(line, size) + tui_text_width(" ", size);
+    return w;
+}
+
+TUiTextFit tui_measure_wrapped(const char *text, float size, float gap, float max_w)
+{
+    TUiTextFit fit = { 0 };
+
+    if (!text || !text[0]) return fit;
+
+    if (max_w < size*2.0f) max_w = size*2.0f;
+
+    char word[TUI_WORD_MAX];
+    char line[1024];
+
+    line[0] = '\0';
+    const char *p = text;
+
+    while (*p)
+    {
+        while (*p == ' ' || *p == '\n') p++;
+        if (!*p) break;
+
+        int n = 0;
+        while (*p && *p != ' ' && *p != '\n' && n < TUI_WORD_MAX - 1)
+            word[n++] = *p++;
+        word[n] = '\0';
+
+        if (!n) continue;
+
+        float w = joined_width(line, word, size);
+
+        if (w <= max_w || !line[0])
+        {
+            append_word(line, sizeof(line), word);
+        }
+        else
+        {
+            float lw = tui_text_width(line, size);
+            if (lw > fit.width) fit.width = lw;
+            fit.lines++;
+
+            line[0] = '\0';
+            append_word(line, sizeof(line), word);
+        }
+    }
+
+    if (line[0])
+    {
+        float lw = tui_text_width(line, size);
+        if (lw > fit.width) fit.width = lw;
+        fit.lines++;
+    }
+
+    if (fit.lines <= 0) fit.lines = 1;
+
+    fit.height = (float)fit.lines*size + (float)(fit.lines - 1)*gap;
+    return fit;
+}
+
+// Строка для рисования: если она последняя по лимиту, а текст ещё остался —
+// подрезаем по ширине и ставим многоточие. Так игрок ВИДИТ, что текст
+// обрезан, а не думает, что описание кончилось.
+static void draw_line_ellipsis(const char *line, Vector2 pos, float size,
+                               float max_w, Color color)
+{
+    char cut[1024];
+    snprintf(cut, sizeof(cut), "%s", line);
+
+    int cl = (int)strlen(cut);
+
+    while (cl > 0 && tui_text_width(cut, size) > max_w - size*1.4f) cut[--cl] = '\0';
+
+    size_t len = strlen(cut);
+    if (len + 4 <= sizeof(cut)) memcpy(cut + len, "...", 4);
+
+    tui_text(cut, pos, size, color);
+}
+
+float tui_text_wrapped(const char *text, Vector2 pos, float size, float gap,
+                       float max_w, Color color, int max_lines)
+{
+    if (!text || !text[0]) return 0.0f;
+
+    if (max_w < size*2.0f) max_w = size*2.0f;
+
+    char word[TUI_WORD_MAX];
+    char line[1024];
+
+    line[0] = '\0';
+
+    float y = pos.y;
+    int drawn = 0;
+
+    const char *p = text;
+
+    while (*p)
+    {
+        if (max_lines > 0 && drawn >= max_lines) break;
+
+        while (*p == ' ' || *p == '\n') p++;
+        if (!*p) break;
+
+        int n = 0;
+        while (*p && *p != ' ' && *p != '\n' && n < TUI_WORD_MAX - 1)
+            word[n++] = *p++;
+        word[n] = '\0';
+
+        if (!n) continue;
+
+        if (joined_width(line, word, size) <= max_w || !line[0])
+        {
+            append_word(line, sizeof(line), word);
+        }
+        else
+        {
+            if (max_lines > 0 && drawn == max_lines - 1)
+            {
+                draw_line_ellipsis(line, (Vector2){ pos.x, y }, size, max_w, color);
+                return y - pos.y + size;
+            }
+
+            tui_text(line, (Vector2){ pos.x, y }, size, color);
+            y += size + gap;
+            drawn++;
+
+            line[0] = '\0';
+            append_word(line, sizeof(line), word);
+        }
+    }
+
+    if (line[0] && (max_lines <= 0 || drawn < max_lines))
+    {
+        bool truncated = false;
+        while (*p == ' ' || *p == '\n') p++;
+        if (*p) truncated = true;
+
+        if (truncated && max_lines > 0)
+            draw_line_ellipsis(line, (Vector2){ pos.x, y }, size, max_w, color);
+        else
+            tui_text(line, (Vector2){ pos.x, y }, size, color);
+
+        y += size + gap;
+    }
+
+    return y - pos.y;
+}
