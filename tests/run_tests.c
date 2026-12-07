@@ -2311,6 +2311,21 @@ static void test_audio(void)
         CHECK(!strcmp(tnpc_role_from_id("торговец"), "торговец"));
         CHECK(!strcmp(tnpc_role_from_id(""), "травница"));           // мусор — безобидный выбор
 
+        // ---- ИМЯ РОЛИ И ИМЯ ФАЙЛА — ОДНО И ТО ЖЕ -----------------------------
+        //  Здесь был баг, из-за которого NPC ВСЕГДА рисовались кубиками:
+        //  карта писала "role" "herbalist", таблица хранила "npc_herbalist",
+        //  строки не совпадали — и модель молча заменялась ящиком. По
+        //  картинке это выглядело как «ассет не загрузился».
+        CHECK(tnpc_role_model(&set, "npc_herbalist") != NULL);
+        CHECK(tnpc_role_model(&set, "herbalist") == tnpc_role_model(&set, "npc_herbalist"));
+        CHECK(tnpc_role_model(&set, "merchant")  == tnpc_role_model(&set, "npc_merchant"));
+        CHECK(tnpc_role_model(&set, "NPC_Merchant") == tnpc_role_model(&set, "merchant"));
+
+        // Имя, которое вообще не роль, по-прежнему не находится: иначе
+        // «не нашлось» превращалось бы в «нашлось что попало».
+        CHECK(tnpc_role_model(&set, "стражник") == NULL);
+        CHECK(tnpc_role_model(&set, "") == NULL);
+
         // Без загруженных моделей функция не падает
         CHECK(tnpc_triangle_count(&set) >= 0);
         CHECK(tnpc_role_model(&set, "нет-такой") == NULL);

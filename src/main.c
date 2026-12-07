@@ -545,12 +545,23 @@ static bool engine_init(TEngine *e)
 
                     // Какая модель: у лавочника — торговец, у остальных —
                     // травница. Явно задать можно свойством "role".
+                    //
+                    // Значение — это имя РОЛИ: "herbalist", "merchant".
+                    // Имя файла писать не надо, но и оно поймёт:
+                    // "npc_merchant" — та же роль (см. role_name_eq).
                     const char *rl = sh[0] ? "merchant" : "herbalist";
                     for (int k = 0; k < ent->prop_count; k++)
                         if (!strcmp(ent->props[k].key, "role")) rl = ent->props[k].value;
 
                     snprintf(e->interact.objects[idx].npc_role,
                              sizeof(e->interact.objects[idx].npc_role), "%.23s", rl);
+
+                    // Сразу в лог: кто, где и в какой роли. Иначе
+                    // «не тот ассет» ищут глазами по карте, вместо того
+                    // чтобы прочитать одну строку.
+                    TLOG_INFO("человек: '%s' в (%.0f, %.0f), роль '%s'%s",
+                              nm, ent->origin.x, ent->origin.z, rl,
+                              sh[0] ? ", с прилавком" : "");
 
                     // Поворот из карты: "angle" в TrenchBroom — это градусы,
                     // 0 смотрит в +X. Переводим в радианы для MatrixRotateY.
@@ -806,6 +817,15 @@ static void open_trade_for_talker(TEngine *e)
     snprintf(e->trade.title, sizeof(e->trade.title), "%s",
              (who && who->name[0]) ? who->name : "Торговец");
     ttrade_open(&e->trade);
+}
+
+// Сколько людей в мире (не ролей — именно людей на карте).
+static int npc_count(const TEngine *e)
+{
+    int n = 0;
+    for (int i = 0; i < e->interact.object_count; i++)
+        if (e->interact.objects[i].kind == THING_NPC) n++;
+    return n;
 }
 
 static void handle_input(TEngine *e)
@@ -1449,7 +1469,7 @@ static void engine_frame(TEngine *e)
              "%d FPS   %.1f ms %s\n"
              "клетка %d,%d   позиция %.2f, %.2f\n"
              "yaw %.0f°  pitch %.0f°\n"
-             "меши мира: %d   факелов: %d   света: %d\n"
+             "меши мира: %d   факелов: %d   света: %d   людей: %d/%d\n"
              "здоровье %.0f / %.0f  ран %d  гной %.2f  репутация %.0f\n"
              "время %.0f с",
              GetFPS(), GetFrameTime()*1000.0f,
@@ -1457,6 +1477,7 @@ static void engine_frame(TEngine *e)
              cx, cy, e->player.position.x, e->player.position.z,
              e->player.yaw*RAD2DEG, e->player.pitch*RAD2DEG,
              e->world.mesh_count, e->world.torch_count, light_count,
+             tnpc_loaded_count(&e->npcs), npc_count(e),
              e->health.hp, e->health.hp_max, e->health.wounds,
              thealth_dirt_total(&e->health), e->health.reputation,
              e->play_time);

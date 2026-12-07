@@ -8,6 +8,7 @@
 #include "rlgl.h"
 
 #include <string.h>
+#include <strings.h>       // strncasecmp: сравнение без учёта регистра
 
 // -----------------------------------------------------------------------------
 //  Роли -> имена файлов
@@ -280,6 +281,9 @@ void tnpc_init(TNpcSet *set, const char *asset_dir)
 
     TLOG_INFO("NPC: ролей %d, моделей загружено %d, треугольников %d",
               set->count, loaded, tnpc_triangle_count(set));
+
+    if (loaded == 0)
+        TLOG_ERROR("ни одна модель NPC не загрузилась — люди будут из кубиков");
 }
 
 // -----------------------------------------------------------------------------
@@ -532,16 +536,77 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
 // -----------------------------------------------------------------------------
 //  Служебное
 // -----------------------------------------------------------------------------
+// Сравнение имени роли.
+//
+//  Тут была ошибка, из-за которой NPC всегда рисовались кубиками: карта
+//  пишет "role" "herbalist", а таблица хранит имя файла "npc_herbalist".
+//  Строки не совпадали НИКОГДА, tnpc_role_model честно возвращал NULL, и
+//  человек превращался в ящик. Внешне это выглядело как «модели не
+//  загрузились», хотя в памяти они были.
+//
+//  Теперь роль совпадает по любому из двух имён и без учёта регистра:
+//  "herbalist", "npc_herbalist", "NPC_Herbalist" — всё одно и то же.
+static char lower_char(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
+
+// Начинается ли строка с "npc_" (регистр не важен). Своя функция, а не
+// strncasecmp: это POSIX, а сборка у нас C11.
+static bool starts_with_npc(const char *s)
+{
+    return lower_char(s[0]) == 'n' && lower_char(s[1]) == 'p' &&
+           lower_char(s[2]) == 'c' && s[3] == '_';
+}
+
+static bool role_name_eq(const char *stored, const char *wanted)
+{
+    if (!stored || !wanted) return false;
+    if (!wanted[0]) return false;
+
+    // "npc_" в начале не значимо: это часть имени файла, а не роли.
+    // Регистр при этом не важен — проверяем без учёта.
+    if (starts_with_npc(wanted)) wanted += 4;
+
+    for (const char *a = stored; *a; a++)
+    {
+        const char *p = a;
+        const char *q = wanted;
+
+        // Совпадение с этой позиции? Тогда имя роли равно хвосту stored.
+        if (starts_with_npc(p)) p += 4;
+
+        while (*p && *q)
+        {
+            if (lower_char(*p) != lower_char(*q)) break;
+            p++; q++;
+        }
+
+        if (!*q && (!*p || *p == '.')) return true;
+    }
+
+    return false;
+}
+
 const TNpcModel *tnpc_role_model(const TNpcSet *set, const char *role_name)
 {
     if (!set || !role_name) return NULL;
 
     for (int i = 0; i < set->count; i++)
-    {
-        if (!strcmp(set->roles[i].role_name, role_name)) return &set->roles[i];
-    }
+        if (role_name_eq(set->roles[i].role_name, role_name)) return &set->roles[i];
 
+    // Не нашли — говорим вслух. Молчаливая подмена модели кубиком
+    // выглядит как «ассет не тот», а не как ошибка в имени роли.
+    TLOG_WARN("роль NPC '%s' не найдена среди загруженных", role_name);
     return NULL;
+}
+
+// Сколько ролей реально загрузилось (для отладочной строки и тестов).
+int tnpc_loaded_count(const TNpcSet *set)
+{
+    if (!set) return 0;
+
+    int n = 0;
+    for (int i = 0; i < set->count; i++) if (set->roles[i].loaded) n++;
+
+    return n;
 }
 
 const char *tnpc_role_from_id(const char *id)

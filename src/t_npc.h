@@ -118,6 +118,9 @@ float tnpc_yaw_towards(Vector3 npc_pos, Vector3 player_pos);
 // отладочной строки — чтобы «оптимизация» была числом, а не обещанием).
 int tnpc_triangle_count(const TNpcSet *set);
 
+// Сколько ролей действительно загрузилось (файл на месте и разобрался).
+int tnpc_loaded_count(const TNpcSet *set);
+
 void tnpc_shutdown(TNpcSet *set);
 
 #endif // T_NPC_H
