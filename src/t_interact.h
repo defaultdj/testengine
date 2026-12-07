@@ -187,6 +187,11 @@ void tinter_draw(const TInteract *in, Vector3 player_pos);
 // Вызывается один раз при загрузке: tinter_set_herb_texture(tsprite_get(...)).
 void tinter_set_herb_texture(Texture2D tex, int segment);
 
+// Состояние сетки травы — нужно автотесту: если сетка не создалась,
+// трава нарисуется мусором.
+bool tinter_herb_mesh_ready(void);
+int  tinter_herb_mesh_triangles(void);
+
 // Яркость травы (обычно то же значение, что render.ambient из конфига).
 void tinter_set_herb_lighting(float ambient);
 

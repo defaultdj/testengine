@@ -1667,6 +1667,13 @@ static void test_audio(void)
         // Номер сегмента ищется по текстуре
         CHECK(tsprite_segment(&bank, bank.atlas) == 0);
 
+        // Трава должна получить НАСТОЯЩИЙ меш, а не рисоваться rlVertex3f.
+        // Если сетка не создалась, на экране снова будут белые простыни —
+        // ровно поэтому эту проверку и добавили.
+        tinter_set_herb_texture(bank.atlas, 0);
+        CHECK(tinter_herb_mesh_ready());
+        CHECK(tinter_herb_mesh_triangles() == 8);   // 2 плоскости x 2 стороны
+
         tsprite_shutdown(&bank);
         CHECK(bank.count == 0);
         CHECK(bank.atlas.id == 0);

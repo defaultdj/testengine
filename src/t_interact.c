@@ -5,7 +5,11 @@
 #include "t_math.h"
 #include "t_log.h"
 #include "t_hud.h"
-#include "rlgl.h"    // rlPushMatrix / rlRotatef: крышка сундука
+#include "rlgl.h"
+#include "t_mesh.h"   // трава рисуется настоящим мешем, как стены
+
+extern const char *TR_SPRITE_VS;
+extern const char *TR_SPRITE_FS;
 
 static bool same_word(const char *a, const char *b)
 {
@@ -682,50 +686,90 @@ static void draw_box(Vector3 center, Vector3 size, Color color)
 // -----------------------------------------------------------------------------
 //  Трава: два плейна крест-накрест с прозрачной текстурой
 // -----------------------------------------------------------------------------
-//  Здесь пришлось разбираться с тремя вещами, которые ломали вид:
+//  ПЕРВАЯ ВЕРСИЯ ДАЛА БЕЛЫЕ ЛОМАНЫЕ ПРОСТЫНИ НА ЭКРАНЕ. Причина: крест
+//  рисовался «немедленным режимом» rlgl (rlBegin/rlVertex3f) без единой
+//  матрицы и без правильных атрибутов — шейдер получал чужие данные, а
+//  matModel вообще не применялся. Поэтому теперь трава — обычный TMesh,
+//  как стены: фиксированная сетка + матрица модели. Никакой магии.
 //
-//  1. «С одной стороны видно, с другой нет» — эффект задних граней. Трава
-//     рисовалась ТЕМ ЖЕ шейдером мира, а он получает тень из альфы ВЕРШИН
-//     (255 = свет, ~77 = тень). У наших плоскостей альфа не задана, то есть
-//     ноль — и шейдер умножал свет на ноль: получался почти чёрный силуэт.
-//     Поэтому у травы теперь свой простой шейдер: без теней вершин, но с
-//     яркостью, чтобы она не светилась как фонарь.
+//  Ещё две беды, которые пришлось разобрать:
 //
-//  2. «Загораживает прозрачный спрайт своей прозрачностью» — прозрачные
-//     плоскости писали в буфер глубины. Куст сзади закрывал куст спереди.
-//     Решение: два прохода, как в старых играх. Сначала ВСЕ кусты рисуются
-//     без записи в глубину (прозрачные пиксели их не перекрывают), потом
-//     обычная сцена по уже заполненной глубине.
-//
-//  3. «Другую траву не видно» — атлас. Все пучки теперь в одной текстуре
-//     512x512 (6 тайлов), поэтому наложение соседних кустиков не даёт
-//     двойного затемнения на краях, а шейдер знает, какой тайл брать.
+//  * «С одной стороны видно, с другой нет» — шейдер мира берёт затенение из
+//    альфы ВЕРШИН (255 = свет). У плоскостей она была 0, свет умножался на
+//    ноль. У травы свой простой шейдер: alpha = просто alpha.
+//  * «Куст сзади закрывал куст спереди» — прозрачные пиксели писали в
+//    буфер глубины. Теперь они отбрасываются (discard) в шейдере.
 // -----------------------------------------------------------------------------
-extern const char *TR_SPRITE_VS;
-extern const char *TR_SPRITE_FS;
-
-static Shader tinter_make_herb_shader(void)
-{
-    Shader sh = LoadShaderFromMemory(TR_SPRITE_VS, TR_SPRITE_FS);
-    return sh;
-}
-
 static Texture2D g_herb_atlas;
 static int       g_herb_segment;
 static bool      g_herb_tex_ready;
 
-static Shader g_herb_shader;
-static bool   g_herb_shader_ready;
+static Shader   g_herb_shader;
+static bool     g_herb_shader_ready;
+static Material g_herb_material;
 
-static int g_loc_herb_mvp = -1;
+static TMesh    g_herb_mesh;          // сетка 1x1 при y=0, низ на земле
+static bool     g_herb_mesh_ready;
+
 static int g_loc_herb_atlas = -1;
 static int g_loc_herb_segment = -1;
 static int g_loc_herb_ambient = -1;
 static int g_loc_herb_alpha_cut = -1;
 
-// Параметры, которые приходят извне раз в кадр: яркость и точка отсечения.
 static float g_herb_ambient = 0.55f;
 static float g_herb_alpha_cut = 0.35f;
+
+// Сетка: две плоскости крест-накрест. Треугольники заданы в обе стороны,
+// чтобы куст был виден с любой стороны даже при включённом отсечении.
+static void herb_mesh_build(void)
+{
+    if (g_herb_mesh_ready) return;
+
+    const float h = 0.5f;
+
+    float pos[8*3];
+    float uv[8*2];
+    unsigned short idx[24];
+    int v = 0;
+
+    for (int plane = 0; plane < 2; plane++)
+    {
+        float ax = (plane == 0) ? h : 0.0f;
+        float az = (plane == 0) ? 0.0f : h;
+
+        float xs[4] = { -ax,  ax,  ax, -ax };
+        float zs[4] = { -az, -az,  az,  az };
+        float ys[4] = {  0.0f, 0.0f, 1.0f, 1.0f };
+
+        for (int k = 0; k < 4; k++)
+        {
+            pos[v*3 + 0] = xs[k];
+            pos[v*3 + 1] = ys[k];
+            pos[v*3 + 2] = zs[k];
+
+            // v=0 сверху картинки, v=1 у корней
+            uv[v*2 + 0] = (k == 1 || k == 2) ? 1.0f : 0.0f;
+            uv[v*2 + 1] = (k >= 2) ? 0.0f : 1.0f;
+            v++;
+        }
+    }
+
+    int i = 0;
+    unsigned short a[6]  = { 0, 1, 2, 0, 2, 3 };
+    unsigned short a2[6] = { 0, 2, 1, 0, 3, 2 };
+    unsigned short b[6]  = { 4, 5, 6, 4, 6, 7 };
+    unsigned short b2[6] = { 4, 6, 5, 4, 7, 6 };
+
+    for (int k = 0; k < 6; k++) idx[i++] = a[k];
+    for (int k = 0; k < 6; k++) idx[i++] = a2[k];
+    for (int k = 0; k < 6; k++) idx[i++] = b[k];
+    for (int k = 0; k < 6; k++) idx[i++] = b2[k];
+
+    g_herb_mesh = tmesh_upload(pos, uv, NULL, NULL, 8, idx, i);
+    g_herb_mesh_ready = (g_herb_mesh.vao != 0);
+
+    if (!g_herb_mesh_ready) TLOG_WARN("сетка травы не загрузилась");
+}
 
 void tinter_set_herb_texture(Texture2D tex, int segment)
 {
@@ -733,157 +777,134 @@ void tinter_set_herb_texture(Texture2D tex, int segment)
     g_herb_segment = segment;
     g_herb_tex_ready = (tex.id > 0);
 
+    if (!g_herb_tex_ready) return;
+
     if (!g_herb_shader_ready)
     {
-        // Свой шейдер: только текстура и модель. Никаких lightPos/fog:
-        // трава маленькая, а лишние вычисления на каждой травинке — зря.
-        g_herb_shader = tinter_make_herb_shader();
+        g_herb_shader = LoadShaderFromMemory(TR_SPRITE_VS, TR_SPRITE_FS);
         g_herb_shader_ready = (g_herb_shader.id > 0);
 
         if (g_herb_shader_ready)
         {
-            g_loc_herb_mvp      = GetShaderLocation(g_herb_shader, "mvp");
-            g_loc_herb_atlas    = GetShaderLocation(g_herb_shader, "atlas");
-            g_loc_herb_segment  = GetShaderLocation(g_herb_shader, "segment");
-            g_loc_herb_ambient  = GetShaderLocation(g_herb_shader, "ambient");
-            g_loc_herb_alpha_cut= GetShaderLocation(g_herb_shader, "alphaCut");
+            g_loc_herb_atlas     = GetShaderLocation(g_herb_shader, "atlas");
+            g_loc_herb_segment   = GetShaderLocation(g_herb_shader, "segment");
+            g_loc_herb_ambient   = GetShaderLocation(g_herb_shader, "ambient");
+            g_loc_herb_alpha_cut = GetShaderLocation(g_herb_shader, "alphaCut");
 
-            if (g_loc_herb_atlas != -1)
-                SetShaderValue(g_herb_shader, g_loc_herb_atlas, &(int){ 0 }, SHADER_UNIFORM_INT);
+            g_herb_material = LoadMaterialDefault();
+            g_herb_material.shader = g_herb_shader;
+            g_herb_material.maps[MATERIAL_MAP_DIFFUSE].texture = tex;
+            g_herb_material.maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
+        }
+        else
+        {
+            TLOG_WARN("шейдер травы не собрался — трава не рисуется");
         }
     }
+
+    herb_mesh_build();
 }
+
+// Для автотеста: сетка травы вообще создалась?
+bool tinter_herb_mesh_ready(void) { return g_herb_mesh_ready; }
+int  tinter_herb_mesh_triangles(void) { return g_herb_mesh.triangle_count; }
 
 void tinter_set_herb_lighting(float ambient)
 {
     g_herb_ambient = tm_clamp01(ambient);
 }
 
-// Один проход: пробегаем все растения и рисуем их.
-// Крест из двух плоскостей; если текстуры нет — стебли линиями.
-// Создаём шейдер травы один раз. Если шейдер не собрался (старая видеокарта,
-// драйвер без GLSL 330), вернём пустой — тогда трава рисуется встроенным
-// шейдером raylib, хуже, но игра не падает.
+// Один куст: масштаб под размер объекта + покачивание вокруг Y.
 static void herb_draw_one(const TInterObject *o, float time)
 {
-    float grow = o->used ? 0.18f : 1.0f;      // сорванная — пенёк
+    if (!g_herb_mesh_ready || !g_herb_shader_ready) return;
 
-    float w = o->size.x * 1.35f;
+    float grow = o->used ? 0.20f : 1.0f;
+
+    float w = o->size.x * 1.45f;
     float h = o->size.y * 2.1f * grow;
 
-    Vector3 c = o->base;
-    c.y += h*0.5f;
+    float sway = sinf(time*1.3f + o->base.x*0.7f) * 4.0f * 3.14159f/180.0f;
 
-    float sway = sinf(time*1.3f + o->base.x*0.7f) * 4.0f;
-    float a = sway * 3.14159f/180.0f;
+    Matrix m = MatrixIdentity();
+    m = MatrixMultiply(m, MatrixTranslate(o->base.x, o->base.y, o->base.z));
+    m = MatrixMultiply(m, MatrixRotateY(sway));
+    m = MatrixMultiply(m, MatrixScale(w, h, w));
 
-    // Цвет вершин: у шейдера травы он НЕ тень, а цвет. Слегка притеняем
-    // сорванную, чтобы читалась как «пожухлая».
-    Color tint = o->used ? (Color){ 150, 150, 132, 255 } : WHITE;
-
-    for (int plane = 0; plane < 2; plane++)
-    {
-        float ang = (plane == 0) ? (3.14159f/4.0f + a) : (-3.14159f/4.0f + a);
-
-        Vector3 fwd = { cosf(ang)*w*0.5f, 0.0f, sinf(ang)*w*0.5f };
-
-        Vector3 p1 = { c.x - fwd.x, c.y + h*0.5f, c.z - fwd.z };
-        Vector3 p2 = { c.x + fwd.x, c.y + h*0.5f, c.z + fwd.z };
-        Vector3 p3 = { c.x + fwd.x, c.y - h*0.5f, c.z + fwd.z };
-        Vector3 p4 = { c.x - fwd.x, c.y - h*0.5f, c.z - fwd.z };
-
-        if (!g_herb_tex_ready) continue;
-
-        // UV берём из атласа: тайл segment в сетке 3x2.
-        int col = g_herb_segment % 3;
-        int row = g_herb_segment / 3;
-
-        float cell = 1.0f/3.0f;
-        float vcell = 1.0f/2.0f;
-
-        float u0 = col*cell,      u1 = u0 + cell;
-        float v0 = row*vcell,     v1 = v0 + vcell;
-
-        // Чуть внутрь тайла, чтобы ни один пиксель соседа не «протёк».
-        float e = 0.002f;
-
-        rlBegin(RL_QUADS);
-            rlColor4ub(tint.r, tint.g, tint.b, tint.a);
-
-            rlTexCoord2f(u0 + e, v1 - e); rlVertex3f(p1.x, p1.y, p1.z);
-            rlTexCoord2f(u0 + e, v0 + e); rlVertex3f(p4.x, p4.y, p4.z);
-            rlTexCoord2f(u1 - e, v0 + e); rlVertex3f(p3.x, p3.y, p3.z);
-            rlTexCoord2f(u1 - e, v1 - e); rlVertex3f(p2.x, p2.y, p2.z);
-        rlEnd();
-    }
+    tmesh_draw(&g_herb_mesh, g_herb_material, m);
 }
 
 // -----------------------------------------------------------------------------
-//  Крышка сундука
+//  Открытый сундук
 // -----------------------------------------------------------------------------
-//  ПЕРВАЯ ВЕРСИЯ БЫЛА КРИВОЙ, И ВОТ ПОЧЕМУ. Я рисовал крышку через
-//  rlPushMatrix + rlRotatef, надеясь, что DrawCube внутри повернётся.
-//  Но DrawCube у raylib собирает вершины в СВОЁМ пространстве и матрицу
-//  не учитывает — поворот применялся к пустоте, а куб рисовался в мировых
-//  координатах. Отсюда «кривой сундук» и плашка, торчащая сбоку.
+//  Крышку рисуем не матрицами, а четырьмя точками, посчитанными вручную:
+//  DrawCube у raylib не учитывает матрицу, поэтому поворот через rlRotatef
+//  применялся к пустоте, и крышка торчала сбоку. Здесь всё честно.
 //
-//  Теперь считаем четыре нижних точки крышки вручную и рисуем два
-//  треугольника. Заодно получается честная петля на заднем краю
-//  (а не поворот вокруг центра), поэтому крышка и выглядит как крышка.
+//  Сундук открыт, пока открыта крышка (open_anim > 0), и остаётся открытым:
+//  в игре 2004 года открытый сундук — это состояние, а не анимация.
 // -----------------------------------------------------------------------------
-static void draw_chest_lid(const TInterObject *o, float open01, Color color)
+static void draw_chest(const TInterObject *o, float open01, TThingLook look)
 {
-    if (open01 < 0.0f) open01 = 0.0f;
-    if (open01 > 1.0f) open01 = 1.0f;
+    float w = o->size.x, h = o->size.y, d = o->size.z;
 
-    float w = o->size.x*1.03f;
-    float d = o->size.z*1.03f;
-    float t = o->size.y*0.16f;
+    // Корпус: чуть ниже, чтобы освободить место под крышку
+    Vector3 body = { o->base.x, o->base.y + h*0.45f, o->base.z };
+    draw_box(body, (Vector3){ w, h*0.9f, d }, look.body);
 
-    // Петля — на заднем краю, на уровне верха корпуса.
-    Vector3 hinge = { o->base.x, o->base.y + o->size.y, o->base.z - d*0.5f };
+    // Внутренность: тёмное дно, видно только когда крышка приподнята
+    if (open01 > 0.10f)
+    {
+        Vector3 bottom = { o->base.x, o->base.y + h*0.88f, o->base.z };
+        DrawCube(bottom, w*0.86f, 0.02f, d*0.86f, (Color){ 20, 14, 10, 255 });
+    }
 
-    // Угол: 0 — закрыта, ~105° — откинута назад.
+    // Петля на заднем краю, на уровне верха корпуса
+    Vector3 hinge = { o->base.x, o->base.y + h*0.90f, o->base.z - d*0.5f };
+
     float ang = open01 * 105.0f * 3.14159f/180.0f;
-
     float cs = cosf(ang), sn = sinf(ang);
 
-    // Направление «от петли к переднему краю» в плоскости YZ.
-    // Закрыта: вниз-вперёд по -Y? Нет: закрытая крышка лежит горизонтально,
-    // поэтому при 0° вектор идёт в +Z, а при 90° — вверх (+Y).
+    // Закрытая крышка лежит горизонтально: вектор от петли идёт в +Z.
+    // Открытая — встаёт вверх (+Y). Поэтому (0, sn, cs).
     Vector3 dir = { 0.0f, sn, cs };
 
-    // Четыре угла верхней плоскости крышки
-    Vector3 a = { hinge.x - w*0.5f, hinge.y, hinge.z };
-    Vector3 b = { hinge.x + w*0.5f, hinge.y, hinge.z };
+    float lw = w*1.03f;
+    float t  = h*0.16f;
 
-    Vector3 a2 = { a.x + dir.x*d, a.y + dir.y*d, a.z + dir.z*d };
-    Vector3 b2 = { b.x + dir.x*d, b.y + dir.y*d, b.z + dir.z*d };
+    Vector3 a = { hinge.x - lw*0.5f, hinge.y, hinge.z };
+    Vector3 b = { hinge.x + lw*0.5f, hinge.y, hinge.z };
 
-    // Толщина — вниз от плоскости (для закрытой) / «вперёд» для открытой.
+    Vector3 a2 = { a.x, a.y + dir.y*d, a.z + dir.z*d };
+    Vector3 b2 = { b.x, b.y + dir.y*d, b.z + dir.z*d };
+
+    // Толщина: вниз, когда закрыта; «вперёд», когда открыта
     Vector3 nrm = { 0.0f, cs, -sn };
 
-    Vector3 a3 = { a2.x + nrm.x*t, a2.y + nrm.y*t, a2.z + nrm.z*t };
-    Vector3 b3 = { b2.x + nrm.x*t, b2.y + nrm.y*t, b2.z + nrm.z*t };
+    Vector3 a3 = { a2.x, a2.y + nrm.y*t, a2.z + nrm.z*t };
+    Vector3 b3 = { b2.x, b2.y + nrm.y*t, b2.z + nrm.z*t };
 
-    Color dark = { (unsigned char)(color.r*6/10), (unsigned char)(color.g*6/10),
-                   (unsigned char)(color.b*6/10), 255 };
+    Color dark = { (unsigned char)(look.top.r*6/10),
+                   (unsigned char)(look.top.g*6/10),
+                   (unsigned char)(look.top.b*6/10), 255 };
 
-    // Верхняя плоскость — два треугольника
-    DrawTriangle3D(a,  b,  b2, color);
-    DrawTriangle3D(a,  b2, a2, color);
+    DrawTriangle3D(a, b, b2, look.top);
+    DrawTriangle3D(a, b2, a2, look.top);
 
-    // Торец (передняя кромка) — чтобы крышка не была бумажной
     DrawTriangle3D(a2, b2, b3, dark);
     DrawTriangle3D(a2, b3, a3, dark);
 
-    // Рёбра: без них крышка сливается с фоном
     DrawLine3D(a, a2, dark);
     DrawLine3D(b, b2, dark);
     DrawLine3D(a2, b2, dark);
     DrawLine3D(a3, b3, dark);
+    DrawLine3D(a2, a3, dark);
+    DrawLine3D(b2, b3, dark);
 }
 
+// -----------------------------------------------------------------------------
+//  Все объекты в мире (кроме травы — у неё свой проход)
+// -----------------------------------------------------------------------------
 void tinter_draw(const TInteract *in, Vector3 player_pos)
 {
     if (!in) return;
@@ -891,83 +912,60 @@ void tinter_draw(const TInteract *in, Vector3 player_pos)
     for (int i = 0; i < in->object_count; i++)
     {
         const TInterObject *o = &in->objects[i];
-        TThingLook look = look_for(o->kind, o->used);
 
+        // Растения рисует tinter_draw_plants: им нужен свой шейдер.
+        if (o->kind == THING_PLANT) continue;
+
+        TThingLook look = look_for(o->kind, o->used);
         Vector3 center = o->position;
         center.y += o->size.y*0.5f;
 
-        // Объект в прицеле — обводим ярко, чтобы было видно, что с ним
-        // можно что-то сделать. Это дешёвая замена настоящей подсветки.
-        bool focused = (i == in->focused);
+        if (o->kind == THING_CHEST)
+        {
+            draw_chest(o, tinter_open_anim(in, i), look);
+            continue;
+        }
 
-        // Человек — это не ящик. Собираем фигурку из трёх частей: ноги,
-        // туловище, голова. Пока без моделей, но уже узнаваемо.
+        // Человек — не ящик: фигурка из трёх частей
         if (o->kind == THING_NPC)
         {
             Color cloth = look.body;
             Color skin  = (Color){ 196, 162, 128, 255 };
 
-            Vector3 feet = o->position;
-            feet.y += 0.45f;
-            draw_box(feet, (Vector3){ 0.34f, 0.90f, 0.28f }, (Color){ cloth.r*7/10, cloth.g*7/10, cloth.b*7/10, 255 });
+            Vector3 feet = o->position;  feet.y += 0.45f;
+            draw_box(feet, (Vector3){ 0.34f, 0.90f, 0.28f },
+                     (Color){ cloth.r*7/10, cloth.g*7/10, cloth.b*7/10, 255 });
 
-            Vector3 torso = o->position;
-            torso.y += 1.22f;
+            Vector3 torso = o->position; torso.y += 1.22f;
             draw_box(torso, (Vector3){ 0.46f, 0.62f, 0.30f }, cloth);
 
-            Vector3 head = o->position;
-            head.y += 1.66f;
+            Vector3 head = o->position; head.y += 1.66f;
             draw_box(head, (Vector3){ 0.24f, 0.26f, 0.24f }, skin);
 
-            T_UNUSED(focused);
             T_UNUSED(player_pos);
             continue;
         }
 
-        // Растения рисуются отдельным проходом (см. tinter_draw_plants):
-        // им нужен свой шейдер и отключённая запись глубины.
-        if (o->kind == THING_PLANT) continue;
-
         draw_box(center, o->size, look.body);
 
-        if (o->kind == THING_CHEST)
-        {
-            float a = tinter_open_anim(in, i);
-            draw_chest_lid(o, a, look.top);
-
-            // Внутри открытого сундука — тёмное дно, чтобы «пустота» читалась
-            if (a > 0.15f)
-            {
-                Vector3 bottom = { o->base.x, o->base.y + o->size.y - 0.06f, o->base.z };
-                DrawCube(bottom, o->size.x*0.88f, 0.02f, o->size.z*0.88f,
-                         (Color){ 22, 16, 12, 255 });
-            }
-        }
-        else
-        {
-            // Верхняя часть — верх растения / шкафа
-            Vector3 top = center;
-            top.y += o->size.y*0.5f - o->size.y*0.12f;
-            draw_box(top, (Vector3){ o->size.x*1.02f, o->size.y*0.22f, o->size.z*1.02f }, look.top);
-        }
-
-        // Раньше здесь рисовалась 3D-рамка вокруг объекта. Убрали: подсветка
-        // теперь 2D, на экране (см. tinter_draw_focus_frame), как в Deus Ex.
-        T_UNUSED(focused);
-        T_UNUSED(player_pos);
+        Vector3 top = center;
+        top.y += o->size.y*0.5f - o->size.y*0.12f;
+        draw_box(top, (Vector3){ o->size.x*1.02f, o->size.y*0.22f, o->size.z*1.02f }, look.top);
     }
+
+    T_UNUSED(player_pos);
 }
 
 // Отдельный проход отрисовки травы. Вызывать ВНУТРИ BeginMode3D, ПОСЛЕ
 // мешей мира: буфер глубины уже заполнен стенами, и трава за стеной не
 // прорисуется сквозь неё.
 //
-// Глубину пишем только для непрозрачных пикселей (это делает discard в
-// шейдере), а саму геометрию рисуем с выключенной записью глубины: так
-// крестики одной травинки не отсекают друг друга по z.
+// Шейдер и матрицы выставляет tmesh_draw() — ровно так же, как для стен.
+// Вручную привязывать шейдер здесь НЕ нужно и вредно: забытые uniform'ы
+// (colDiffuse/matModel) как раз и давали белые простыни.
 void tinter_draw_plants(const TInteract *in, Camera3D cam, float time)
 {
-    if (!in || !g_herb_tex_ready || in->object_count == 0) return;
+    if (!in || !g_herb_tex_ready || !g_herb_mesh_ready || !g_herb_shader_ready) return;
 
     bool any = false;
     for (int i = 0; i < in->object_count; i++)
@@ -975,27 +973,20 @@ void tinter_draw_plants(const TInteract *in, Camera3D cam, float time)
 
     if (!any) return;
 
-    if (g_herb_shader_ready)
-    {
-        // Матрица: берём то, что уже настроено в rlgl (камера/проекция).
-        Matrix matView = rlGetMatrixModelview();
-        Matrix matProjection = rlGetMatrixProjection();
-        Matrix mvp = MatrixMultiply(matView, matProjection);
+    // Uniform'ы, которые tmesh_draw не знает.
+    // Включаем шейдер на время установки, потом tmesh_draw включит его снова.
+    rlEnableShader(g_herb_shader.id);
 
-        rlEnableShader(g_herb_shader.id);
+    if (g_loc_herb_segment != -1) rlSetUniform(g_loc_herb_segment, &g_herb_segment, SHADER_UNIFORM_INT, 1);
+    if (g_loc_herb_ambient != -1) rlSetUniform(g_loc_herb_ambient, &g_herb_ambient, SHADER_UNIFORM_FLOAT, 1);
+    if (g_loc_herb_alpha_cut != -1) rlSetUniform(g_loc_herb_alpha_cut, &g_herb_alpha_cut, SHADER_UNIFORM_FLOAT, 1);
+    if (g_loc_herb_atlas != -1) rlSetUniform(g_loc_herb_atlas, &(int){ 0 }, SHADER_UNIFORM_INT, 1);
 
-        if (g_loc_herb_mvp != -1) rlSetUniformMatrix(g_loc_herb_mvp, mvp);
-        if (g_loc_herb_segment != -1) rlSetUniform(g_loc_herb_segment, &g_herb_segment, SHADER_UNIFORM_INT, 1);
-        if (g_loc_herb_ambient != -1) rlSetUniform(g_loc_herb_ambient, &g_herb_ambient, SHADER_UNIFORM_FLOAT, 1);
-        if (g_loc_herb_alpha_cut != -1) rlSetUniform(g_loc_herb_alpha_cut, &g_herb_alpha_cut, SHADER_UNIFORM_FLOAT, 1);
-        if (g_loc_herb_atlas != -1) rlSetUniform(g_loc_herb_atlas, &(int){ 0 }, SHADER_UNIFORM_INT, 1);
+    rlDisableShader();
 
-        rlActiveTextureSlot(0);
-        rlEnableTexture(g_herb_atlas.id);
-    }
-
-    // Обе грани видны: плоскость с обратной стороны должна рисоваться, иначе
-    // половинка куста исчезает при обходе вокруг.
+    // Обе грани видны: плоскость с обратной стороны должна рисоваться,
+    // иначе половинка куста исчезает при обходе вокруг. (В сетке есть
+    // двойные треугольники, но отсечение всё равно выключаем — надёжнее.)
     rlDisableBackfaceCulling();
 
     for (int i = 0; i < in->object_count; i++)
@@ -1006,12 +997,6 @@ void tinter_draw_plants(const TInteract *in, Camera3D cam, float time)
     }
 
     rlEnableBackfaceCulling();
-
-    if (g_herb_shader_ready)
-    {
-        rlDisableTexture();
-        rlDisableShader();
-    }
 
     T_UNUSED(cam);
 }
