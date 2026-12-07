@@ -904,10 +904,37 @@ void tinv_draw(TInventory *inv)
         const TItemDef *def = tinv_def(s->name);
         Color icon = slot_icon_color(def);
 
-        // Значок: пока это цветной прямоугольник с окантовкой.
+        // Значок. Если есть спрайт предмета — рисуем его (тем же атласом,
+        // что и трава в мире); иначе остаётся цветной прямоугольник, чтобы
+        // предмет без картинки всё равно был виден.
         Rectangle ic = { r.x + 12.0f, r.y + 8.0f, r.width - 24.0f, r.height - 26.0f };
-        DrawRectangleRec(ic, icon);
-        DrawRectangleLinesEx(ic, 1.0f, (Color){ 20, 18, 16, 200 });
+
+        Texture2D atlas = thud_item_atlas();
+        int seg = thud_item_segment(s->name);
+
+        if (atlas.id > 0 && seg >= 0)
+        {
+            // Сначала тёмная подложка: светлый пучок на тёмном фоне читается
+            DrawRectangleRec(ic, (Color){ 26, 26, 22, 210 });
+
+            Rectangle src = thud_atlas_tile(atlas, seg);
+
+            // Вписываем спрайт в слот, сохраняя пропорции тайла (он квадратный)
+            float side = (ic.width < ic.height) ? ic.width : ic.height;
+            side *= 0.92f;
+
+            Rectangle dst = { ic.x + (ic.width - side)*0.5f,
+                              ic.y + (ic.height - side)*0.5f,
+                              side, side };
+
+            DrawTexturePro(atlas, src, dst, (Vector2){ 0, 0 }, 0.0f, WHITE);
+            DrawRectangleLinesEx(ic, 1.0f, (Color){ 20, 18, 16, 200 });
+        }
+        else
+        {
+            DrawRectangleRec(ic, icon);
+            DrawRectangleLinesEx(ic, 1.0f, (Color){ 20, 18, 16, 200 });
+        }
 
         // Название — мелко снизу
         Vector2 nm = MeasureTextEx(thud_font(), s->name, 11.0f, 1.0f);
@@ -931,8 +958,19 @@ void tinv_draw(TInventory *inv)
     DrawRectangleRec(mr, (Color){ 30, 26, 16, 230 });
     DrawRectangleLinesEx(mr, 1.0f, (Color){ 168, 138, 70, 235 });
 
-    DrawRectangle((int)mr.x + 10, (int)mr.y + 11, 24, 24, (Color){ 222, 190, 80, 255 });
-    DrawRectangleLines((int)mr.x + 10, (int)mr.y + 11, 24, 24, (Color){ 90, 74, 30, 255 });
+    {
+        Texture2D atlas = thud_item_atlas();
+        int seg = thud_item_segment("монеты");
+        Rectangle ic = { mr.x + 10.0f, mr.y + 11.0f, 24.0f, 24.0f };
+
+        if (atlas.id > 0 && seg >= 0)
+            DrawTexturePro(atlas, thud_atlas_tile(atlas, seg), ic, (Vector2){ 0, 0 }, 0.0f, WHITE);
+        else
+        {
+            DrawRectangle((int)ic.x, (int)ic.y, 24, 24, (Color){ 222, 190, 80, 255 });
+            DrawRectangleLines((int)ic.x, (int)ic.y, 24, 24, (Color){ 90, 74, 30, 255 });
+        }
+    }
 
     thud_draw_text("монеты", (Vector2){ mr.x + 44.0f, mr.y + 6.0f }, 15.0f,
                    (Color){ 186, 170, 130, 255 });

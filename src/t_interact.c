@@ -374,61 +374,103 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
     in->focused = -1;
     in->prompt[0] = '\0';
 
-    Vector3 eye = cam.position;
-    Vector3 dir = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    // ------------------------------------------------------------------
+    //  Как выбираем объект под прицелом
+    // ------------------------------------------------------------------
+    //  Раньше сравнивали угол до ЦЕНТРА объекта в мире. Это плохо работало:
+    //  сундук на полу ниже уровня глаз, и чтобы «взять» его, приходилось
+    //  смотреть почти в пол; а с другого ракурса тот же сундук в упор
+    //  не ловился вовсе. Отсюда «то срабатывает очень близко, то не
+    //  срабатывает».
+    //
+    //  Теперь честно: проецируем габарит объекта на ЭКРАН и смотрим, попал
+    //  ли прицел (центр экрана) в его прямоугольник. Так это и выглядит для
+    //  игрока — «рамка там, куда я смотрю». Плюс допуск: 26 px вокруг, чтобы
+    //  мелкие предметы не приходилось ловить пикселем.
+    // ------------------------------------------------------------------
+    float sw = (float)GetScreenWidth();
+    float sh = (float)GetScreenHeight();
 
-    // Счёт «насколько хорош кандидат»: меньше — лучше.
     float best_score = 1e9f;
+    const float snap_px = 26.0f;
 
     for (int i = 0; i < in->object_count; i++)
     {
         const TInterObject *o = &in->objects[i];
 
-        // Смотрим в центр объекта, но чуть выше — на «крышку» сундука
+        // Дальность — по прямой до центра габарита
         Vector3 center = o->position;
         center.y += o->size.y*0.5f;
 
-        Vector3 to = Vector3Subtract(center, eye);
-        float dist = Vector3Length(to);
+        float dist = Vector3Distance(center, cam.position);
         if (dist > TINTER_REACH) continue;
         if (dist < 0.001f) continue;
 
-        //  Угол считаем ОТДЕЛЬНО по горизонтали и по вертикали.
-        //  Почему не одним углом к центру: сундук стоит НА ПОЛУ и лежит ниже
-        //  уровня глаз. Если смотреть прямо, до него ~48°, и он никогда бы
-        //  не попадал в узкий конус. При этом по горизонтали он ровно перед
-        //  игроком. Поэтому слева-справа требуем точности, а вверх-вниз
-        //  разрешаем смотреть заметно выше и ниже.
-        float flat_len = sqrtf(to.x*to.x + to.z*to.z);
-        float yaw_angle;
+        // Взгляд и направление на объект
+        Vector3 view = { cam.target.x - cam.position.x,
+                         cam.target.y - cam.position.y,
+                         cam.target.z - cam.position.z };
+        float vlen = sqrtf(view.x*view.x + view.y*view.y + view.z*view.z);
+        if (vlen < 0.0001f) continue;
 
-        if (flat_len < 0.20f)
+        Vector3 to_obj = { center.x - cam.position.x,
+                           center.y - cam.position.y,
+                           center.z - cam.position.z };
+        float olen = sqrtf(to_obj.x*to_obj.x + to_obj.y*to_obj.y + to_obj.z*to_obj.z);
+        if (olen < 0.0001f) continue;
+
+        float facing = (view.x*to_obj.x + view.y*to_obj.y + view.z*to_obj.z)/(vlen*olen);
+
+        // Объект почти за спиной: краем экрана он «задевает» прицел, но это
+        // не то, на что мы смотрим.
+        if (facing < TINTER_FOCUS_COS) continue;
+
+        // Восемь углов коробки на экран
+        float hx = o->size.x*0.5f, hz = o->size.z*0.5f;
+
+        float minx = 1e9f, miny = 1e9f, maxx = -1e9f, maxy = -1e9f;
+        int visible = 0;
+
+        for (int c = 0; c < 8; c++)
         {
-            // Стоим почти вплотную (или объект прямо под ногами)
-            yaw_angle = 0.0f;
+            Vector3 corner = {
+                o->base.x + ((c & 1) ? hx : -hx),
+                o->base.y + ((c & 2) ? o->size.y : 0.0f),
+                o->base.z + ((c & 4) ? hz : -hz)
+            };
+
+            Vector2 sp = GetWorldToScreen(corner, cam);
+
+            // Точка за камерой даёт мусор — отбрасываем
+            if (!isfinite(sp.x) || !isfinite(sp.y)) continue;
+            if (sp.x < -5000.0f || sp.x > 5000.0f) continue;
+            if (sp.y < -5000.0f || sp.y > 5000.0f) continue;
+
+            if (sp.x < minx) minx = sp.x;
+            if (sp.y < miny) miny = sp.y;
+            if (sp.x > maxx) maxx = sp.x;
+            if (sp.y > maxy) maxy = sp.y;
+            visible++;
         }
-        else
-        {
-            float dir_len = sqrtf(dir.x*dir.x + dir.z*dir.z);
-            if (dir_len < 0.01f) continue;   // смотрим строго в пол/потолок
 
-            float ndx = to.x/flat_len, ndz = to.z/flat_len;
-            float ddx = dir.x/dir_len, ddz = dir.z/dir_len;
-            float flat_dot = tm_clampf(ndx*ddx + ndz*ddz, -1.0f, 1.0f);
+        // Хотя бы половина углов должна быть перед камерой
+        if (visible < 4) continue;
 
-            if (flat_dot < cosf(TINTER_MAX_ANGLE)) continue;
-            yaw_angle = acosf(flat_dot);
-        }
+        float rect_cx = (minx + maxx)*0.5f;
+        float rect_cy = (miny + maxy)*0.5f;
 
-        // Вертикаль: насколько взгляд отклонён от направления на объект
-        float pitch_to  = asinf(tm_clampf(to.y/dist, -1.0f, 1.0f));
-        float pitch_eye = asinf(tm_clampf(dir.y, -1.0f, 1.0f));
-        float pitch_diff = fabsf(pitch_to - pitch_eye);
+        float half_w = (maxx - minx)*0.5f + snap_px;
+        float half_h = (maxy - miny)*0.5f + snap_px;
 
-        if (pitch_diff > TINTER_MAX_PITCH) continue;
+        float dx = fabsf(sw*0.5f - rect_cx);
+        float dy = fabsf(sh*0.5f - rect_cy);
 
-        // Чем ближе и чем точнее по горизонтали — тем лучше кандидат
-        float score = yaw_angle + pitch_diff*0.20f + dist*0.03f;
+        // Не попали даже с запасом — не наш объект
+        if (dx > half_w || dy > half_h) continue;
+
+        // Чем ближе прицел к центру объекта и чем ближе сам объект — тем лучше
+        float norm = (dx/half_w)*(dx/half_w) + (dy/half_h)*(dy/half_h);
+        float score = norm*10.0f + dist*0.05f;
 
         if (score < best_score)
         {
@@ -715,9 +757,34 @@ static int g_loc_herb_atlas = -1;
 static int g_loc_herb_segment = -1;
 static int g_loc_herb_ambient = -1;
 static int g_loc_herb_alpha_cut = -1;
+static int g_loc_herb_cell = -1;
 
 static float g_herb_ambient = 0.55f;
 static float g_herb_alpha_cut = 0.35f;
+
+static int g_item_herb_seg = 0;   // тайл атласа для «пучка травы»
+static int g_item_coin_seg = 0;   // тайл атласа для монет
+
+// Спрайт предмета для полёта и для сумки: пучок травы / монета.
+// Текстура та же, что у травы (атлас), поэтому лишних загрузок нет.
+void tinter_set_item_sprites(Texture2D atlas, int herb_segment, int coin_segment)
+{
+    g_herb_atlas = atlas;
+    g_item_herb_seg = herb_segment;
+    g_item_coin_seg = coin_segment;
+}
+
+Texture2D tinter_item_texture(void) { return g_herb_atlas; }
+
+// Какой тайл атласа рисовать для предмета с таким именем.
+int tinter_item_segment(const char *item)
+{
+    if (!item || !item[0]) return g_item_herb_seg;
+
+    if (strstr(item, "монет") || strstr(item, "деньг")) return g_item_coin_seg;
+
+    return g_item_herb_seg;
+}
 
 // Каждому виду травы — свой тайл атласа. Индекс вида считаем по сумме букв
 // названия: «полынь» всегда выглядит как полынь, а не как случайный пучок.
@@ -811,6 +878,7 @@ void tinter_set_herb_texture(Texture2D tex, int segment)
             g_loc_herb_segment   = GetShaderLocation(g_herb_shader, "segment");
             g_loc_herb_ambient   = GetShaderLocation(g_herb_shader, "ambient");
             g_loc_herb_alpha_cut = GetShaderLocation(g_herb_shader, "alphaCut");
+            g_loc_herb_cell      = GetShaderLocation(g_herb_shader, "atlasCell");
 
             g_herb_material = LoadMaterialDefault();
             g_herb_material.shader = g_herb_shader;
@@ -896,58 +964,92 @@ static void draw_chest(const TInterObject *o, float open01, TThingLook look)
 {
     float w = o->size.x, h = o->size.y, d = o->size.z;
 
-    // Корпус: чуть ниже, чтобы освободить место под крышку
-    Vector3 body = { o->base.x, o->base.y + h*0.45f, o->base.z };
-    draw_box(body, (Vector3){ w, h*0.9f, d }, look.body);
+    // ---------------------------------------------------------------- КОРПУС
+    // Никаких «корпус + отдельная ложка сверху»: раньше их было три штуки
+    // друг на друге, и сундук разваливался на кубики. Теперь корпус ровно
+    // в габаритах объекта, а сверху — крышка.
+    Vector3 body = { o->base.x, o->base.y + h*0.5f, o->base.z };
+    draw_box(body, (Vector3){ w, h, d }, look.body);
 
-    // Внутренность: тёмное дно, видно только когда крышка приподнята
-    if (open01 > 0.10f)
+    // Обвязка: две вертикальные полосы по бокам — сундук перестаёт быть
+    // просто кубом, и сразу видно, где у него перед.
+    Color band = { (unsigned char)(look.top.r*5/10),
+                   (unsigned char)(look.top.g*5/10),
+                   (unsigned char)(look.top.b*5/10), 255 };
+
+    for (int side = 0; side < 2; side++)
     {
-        Vector3 bottom = { o->base.x, o->base.y + h*0.88f, o->base.z };
-        DrawCube(bottom, w*0.86f, 0.02f, d*0.86f, (Color){ 20, 14, 10, 255 });
+        float dx = (side == 0) ? -w*0.34f : w*0.34f;
+        Vector3 bp = { o->base.x + dx, o->base.y + h*0.5f, o->base.z };
+        draw_box(bp, (Vector3){ w*0.10f, h*1.01f, d*1.01f }, band);
     }
 
-    // Петля на заднем краю, на уровне верха корпуса
-    Vector3 hinge = { o->base.x, o->base.y + h*0.90f, o->base.z - d*0.5f };
+    // --------------------------------------------------------------- КРЫШКА
+    // Петля на заднем верхнем ребре. Угол 0 — закрыта (плоскость вниз-вперёд),
+    // 105° — откинута назад. Четыре угла считаем вручную: DrawCube матрицу
+    // не учитывает, поэтому поворот через rlRotatef давал «крышку сбоку».
+    Vector3 hinge = { o->base.x, o->base.y + h, o->base.z - d*0.5f };
 
     float ang = open01 * 105.0f * 3.14159f/180.0f;
     float cs = cosf(ang), sn = sinf(ang);
 
-    // Закрытая крышка лежит горизонтально: вектор от петли идёт в +Z.
-    // Открытая — встаёт вверх (+Y). Поэтому (0, sn, cs).
+    // Вектор от петли к переднему краю: при 0° смотрит в +Z (вперёд),
+    // при 90° — вверх. Отсюда (0, sin, cos).
     Vector3 dir = { 0.0f, sn, cs };
 
-    float lw = w*1.03f;
-    float t  = h*0.16f;
+    float lw = w*1.04f;
+    float t  = h*0.18f;
 
-    Vector3 a = { hinge.x - lw*0.5f, hinge.y, hinge.z };
-    Vector3 b = { hinge.x + lw*0.5f, hinge.y, hinge.z };
+    // Верхняя плоскость крышки (4 угла)
+    Vector3 a  = { hinge.x - lw*0.5f, hinge.y, hinge.z };
+    Vector3 b  = { hinge.x + lw*0.5f, hinge.y, hinge.z };
+    Vector3 a2 = { a.x, hinge.y + dir.y*d, hinge.z + dir.z*d };
+    Vector3 b2 = { b.x, hinge.y + dir.y*d, hinge.z + dir.z*d };
 
-    Vector3 a2 = { a.x, a.y + dir.y*d, a.z + dir.z*d };
-    Vector3 b2 = { b.x, b.y + dir.y*d, b.z + dir.z*d };
-
-    // Толщина: вниз, когда закрыта; «вперёд», когда открыта
+    // Толщина крышки: при закрытой — вниз, при открытой — к игроку
     Vector3 nrm = { 0.0f, cs, -sn };
 
     Vector3 a3 = { a2.x, a2.y + nrm.y*t, a2.z + nrm.z*t };
     Vector3 b3 = { b2.x, b2.y + nrm.y*t, b2.z + nrm.z*t };
 
-    Color dark = { (unsigned char)(look.top.r*6/10),
-                   (unsigned char)(look.top.g*6/10),
-                   (unsigned char)(look.top.b*6/10), 255 };
+    Color lidTop  = look.top;
+    Color lidSide = { (unsigned char)(look.top.r*6/10),
+                      (unsigned char)(look.top.g*6/10),
+                      (unsigned char)(look.top.b*6/10), 255 };
 
-    DrawTriangle3D(a, b, b2, look.top);
-    DrawTriangle3D(a, b2, a2, look.top);
+    // Верх крышки — двумя треугольниками
+    DrawTriangle3D(a,  b,  b2, lidTop);
+    DrawTriangle3D(a,  b2, a2, lidTop);
 
-    DrawTriangle3D(a2, b2, b3, dark);
-    DrawTriangle3D(a2, b3, a3, dark);
+    // Торец — чтобы крышка была толстой, а не листом бумаги
+    DrawTriangle3D(a2, b2, b3, lidSide);
+    DrawTriangle3D(a2, b3, a3, lidSide);
 
-    DrawLine3D(a, a2, dark);
-    DrawLine3D(b, b2, dark);
-    DrawLine3D(a2, b2, dark);
-    DrawLine3D(a3, b3, dark);
-    DrawLine3D(a2, a3, dark);
-    DrawLine3D(b2, b3, dark);
+    // Рёбра. Без них на тёмном полу крышка сливается с фоном.
+    DrawLine3D(a,  a2, lidSide);
+    DrawLine3D(b,  b2, lidSide);
+    DrawLine3D(a2, b2, lidSide);
+    DrawLine3D(a3, b3, lidSide);
+    DrawLine3D(a2, a3, lidSide);
+    DrawLine3D(b2, b3, lidSide);
+
+    // ------------------------------------------------------- ВНУТРЕННОСТЬ
+    // Тёмное дно видно только когда крышка приподнята. Рисуем ПОСЛЕ крышки
+    // и чуть ниже её верхней плоскости, иначе оно перекрывает саму крышку.
+    if (open01 > 0.12f)
+    {
+        float k = (open01 - 0.12f) / 0.88f;      // 0..1
+        Vector3 bottom = { o->base.x, o->base.y + h*0.97f, o->base.z + d*0.04f };
+        DrawCube(bottom, w*0.84f, 0.015f, d*0.84f, (Color){ 18, 12, 8, 255 });
+
+        // Кромка «отворотов» — светлее дна, видно глубину
+        Color rim = { (unsigned char)(look.body.r*8/10),
+                      (unsigned char)(look.body.g*8/10),
+                      (unsigned char)(look.body.b*8/10), 255 };
+        DrawCubeWires(bottom, w*0.84f, 0.02f, d*0.84f, rim);
+
+        T_UNUSED(k);
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -1029,6 +1131,16 @@ void tinter_draw_plants(const TInteract *in, Camera3D cam, float time)
     if (g_loc_herb_ambient != -1) rlSetUniform(g_loc_herb_ambient, &g_herb_ambient, SHADER_UNIFORM_FLOAT, 1);
     if (g_loc_herb_alpha_cut != -1) rlSetUniform(g_loc_herb_alpha_cut, &g_herb_alpha_cut, SHADER_UNIFORM_FLOAT, 1);
     if (g_loc_herb_atlas != -1) rlSetUniform(g_loc_herb_atlas, &(int){ 0 }, SHADER_UNIFORM_INT, 1);
+
+    // Размер тайла в долях атласа — считаем из чисел, а не «на глаз»:
+    // 170/512 = 0.332, а не 0.333. Разница в 0.001 на тайле даёт сдвиг
+    // примерно на пол-пикселя, а на глаз — «съехавший атлас».
+    if (g_loc_herb_cell != -1)
+    {
+        float cell[2] = { (float)TSPRITE_TILE/(float)TSPRITE_ATLAS,
+                          (float)TSPRITE_TILE/(float)TSPRITE_ATLAS };
+        rlSetUniform(g_loc_herb_cell, cell, SHADER_UNIFORM_VEC2, 1);
+    }
 
     rlDisableShader();
 
@@ -1265,16 +1377,24 @@ void tinter_draw_pickup_fx(const TInteract *in, Camera3D cam)
                               : (Color){ 160, 200, 120, 255 };
         float alpha = (t > 0.8f) ? (1.0f - t)*5.0f : 1.0f;
 
-        // «Пучок» травы: три штриха. Деньги — кружок.
-        if (p->money)
+        // Летит НАСТОЯЩИЙ спрайт предмета из атласа, а не нарисованная
+        // палочка: игрок сразу видит, что именно подобрал.
+        int seg = p->money ? g_item_coin_seg : g_item_herb_seg;
+
+        float draw = 34.0f * (1.0f + 0.35f*sinf(t*3.14159f)) * (1.0f - 0.30f*t);
+
+        if (g_herb_atlas.id > 0)
+        {
+            Rectangle src = thud_atlas_tile(g_herb_atlas, seg);
+
+            // Отрисовка по центру точки: спрайт «висит» в воздухе
+            Rectangle dst = { p0.x - draw*0.5f, p0.y - draw*0.5f, draw, draw };
+            DrawTexturePro(g_herb_atlas, src, dst, (Vector2){ 0, 0 }, 0.0f,
+                           Fade(WHITE, alpha));
+        }
+        else if (p->money)
         {
             DrawRing(p0, size*0.35f, size*0.5f, 0.0f, 360.0f, 16, Fade(icon, alpha));
-        }
-        else
-        {
-            DrawLineEx(p0, (Vector2){ p0.x - size*0.4f, p0.y - size*0.9f }, 2.0f, Fade(icon, alpha));
-            DrawLineEx(p0, (Vector2){ p0.x + size*0.2f, p0.y - size*1.0f }, 2.0f, Fade(icon, alpha));
-            DrawLineEx(p0, (Vector2){ p0.x + size*0.5f, p0.y - size*0.6f }, 2.0f, Fade(icon, alpha));
         }
 
         // Подпись летит вместе с предметом

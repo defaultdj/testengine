@@ -5,6 +5,7 @@
 #define T_HUD_H
 
 #include "t_common.h"
+#include "t_textures.h"
 
 typedef struct THud {
     Font  font_small;
@@ -38,6 +39,15 @@ void thud_draw_action_prompt(const char *text);
 // Рамка-уголки вокруг объекта на экране: четыре уголка, без сплошной линии.
 // Так выглядела подсветка в играх 2000-х, и она не мешает смотреть на мир.
 void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm);
+
+// Прямоугольник тайла в атласе спрайтов (общий для полёта предмета, сумки).
+Rectangle thud_atlas_tile(Texture2D atlas, int segment);
+
+// Спрайты предметов для сумки: атлас и номер тайла по имени предмета.
+// Заполняется один раз при загрузке (см. main.c).
+void      thud_set_item_atlas(Texture2D atlas, int herb_segment, int coin_segment);
+Texture2D thud_item_atlas(void);
+int       thud_item_segment(const char *item_name);
 
 // Подпись под рамкой: название вещи и, ниже, что с ней можно сделать.
 // Возвращает высоту, которую заняла.

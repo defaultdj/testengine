@@ -28,6 +28,8 @@
 #include "t_health.h"
 #include "t_trade.h"
 #include "t_audio.h"
+#include "t_hud.h"
+#include "t_textures.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -787,10 +789,13 @@ static void test_interact(void)
     TInteract in;
     tinter_init(&in);
 
-    // Камера стоит в (0,1.6,0) и смотрит в -Z (как игрок с yaw = 0)
+    // Камера стоит в (0,1.6,0) и смотрит в -Z (как игрок с yaw = 0),
+    // но чуть вниз: сундук стоит НА ПОЛУ, и в него надо смотреть.
+    // Раньше тест смотрел горизонтально, а старый прицел «прощал» это
+    // огромным вертикальным конусом — отсюда и странности в игре.
     Camera3D cam = { 0 };
     cam.position = (Vector3){ 0.0f, 1.6f, 0.0f };
-    cam.target   = (Vector3){ 0.0f, 1.6f, -1.0f };
+    cam.target   = (Vector3){ 0.0f, 0.3f, -1.2f };
     cam.up       = (Vector3){ 0.0f, 1.0f, 0.0f };
     cam.fovy     = 70.0f;
 
@@ -835,9 +840,10 @@ static void test_interact(void)
     int herb = tinter_add(&plants, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
     CHECK(herb == 0);
 
+    // Смотрим сверху вниз на грядку: 1.6 м в высоту, трава 0.5 м.
     Camera3D low = cam;
-    low.position.y = 0.9f;
-    low.target.y = 0.9f;
+    low.position.y = 1.6f;
+    low.target = (Vector3){ 0.0f, 0.25f, -1.1f };
 
     tinter_update(&plants, low, 0.016f);
     CHECK(plants.focused == herb);
@@ -1698,6 +1704,26 @@ static void test_audio(void)
         CHECK(bank.atlas.id == 0);
     }
 
+    // ---- Атлас: тайлы 170, а не «треть текстуры» ----------------------------
+    {
+        // 170 из 512 — это 0.332, а не 0.333. Шейдер раньше считал 1/3,
+        // и спрайты съезжали на соседний тайл.
+        Texture2D atlas = { 0 };
+        atlas.id = 1;
+        atlas.width = TSPRITE_ATLAS;
+        atlas.height = TSPRITE_ATLAS;
+
+        Rectangle t0 = thud_atlas_tile(atlas, 0);
+        Rectangle t1 = thud_atlas_tile(atlas, 1);
+        Rectangle t3 = thud_atlas_tile(atlas, 3);
+
+        CHECK(t0.x == 0.0f && t0.y == 0.0f);
+        CHECK(t0.width == (float)TSPRITE_TILE);
+        CHECK(t1.x == (float)TSPRITE_TILE);
+        CHECK(t3.y == (float)TSPRITE_TILE);
+        CHECK((float)TSPRITE_TILE / (float)TSPRITE_ATLAS < 1.0f / 3.0f);
+    }
+
     // ---- Рамка: появление и звук наведения --------------------------------
     {
         TInteract *in = &shared_inter_storage;
@@ -1721,6 +1747,29 @@ static void test_audio(void)
         in->frame_timer = 0.0f;
         for (int i = 0; i < 5; i++) tinter_update(in, away, 0.016f);
         CHECK(in->frame_index == -1);
+    }
+
+    // ---- Прицел: объект за спиной не срабатывает ----------------------------
+    {
+        // У широкого объекта «за спиной» экранный прямоугольник всё равно
+        // накрывает центр экрана. Раньше из-за этого рамка прыгала на вещи,
+        // на которые мы не смотрим. Теперь нужен ещё и угол взгляда.
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        // Шкаф стоит за камерой (камера смотрит в +z)
+        tinter_add(in, THING_CABINET, (Vector3){ 0, 0, -1.6f }, "хлеб", 1);
+
+        Camera3D cam = test_aim_camera(0, 0);
+        tinter_update(in, cam, 0.016f);
+        CHECK(in->frame_index == -1);
+
+        // Тот же шкаф впереди, и смотрим прямо на него — берётся
+        tinter_add(in, THING_CHEST, (Vector3){ 0, 0, 1.4f }, "монеты", 2);
+        Camera3D down = test_aim_camera(0, 0);
+        down.target = (Vector3){ 0, 0.3f, 1.4f };
+        for (int i = 0; i < 3; i++) tinter_update(in, down, 0.016f);
+        CHECK(in->frame_index == 1);
     }
 
     // ---- Скрытое содержимое сундуков ----------------------------------------

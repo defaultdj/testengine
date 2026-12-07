@@ -224,6 +224,14 @@ static bool engine_init(TEngine *e)
         tinter_set_herb_texture(herb, tsprite_segment(&e->sprites, herb));
         tinter_set_herb_variants(loaded);
         tinter_set_herb_lighting(e->cfg.ambient);
+
+        // Монета: свой тайл в том же атласе. Ею рисуются летящий предмет
+        // и слот денег в сумке.
+        Texture2D coin = tsprite_get(&e->sprites, "sprite_coin_1", assets_dir);
+        int coin_seg = (coin.id > 0) ? tsprite_segment(&e->sprites, coin) : -1;
+
+        tinter_set_item_sprites(e->sprites.atlas, tsprite_segment(&e->sprites, herb), coin_seg);
+        thud_set_item_atlas(e->sprites.atlas, tsprite_segment(&e->sprites, herb), coin_seg);
     }
 
     // ---- Уровень --------------------------------------------------------

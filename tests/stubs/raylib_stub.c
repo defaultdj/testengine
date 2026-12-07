@@ -131,6 +131,9 @@ void DrawLine3D(Vector3 a, Vector3 b, Color c) { (void)a;(void)b;(void)c; }
 void DrawLineEx(Vector2 a, Vector2 b, float thick, Color color)
 { (void)a; (void)b; (void)thick; (void)color; }
 
+void DrawTexturePro(Texture2D t, Rectangle s, Rectangle d, Vector2 o, float rot, Color tint)
+{ (void)t; (void)s; (void)d; (void)o; (void)rot; (void)tint; }
+
 void DrawRing(Vector2 c, float ri, float ro, float a0, float a1, int seg, Color color)
 { (void)c; (void)ri; (void)ro; (void)a0; (void)a1; (void)seg; (void)color; }
 
@@ -845,15 +848,11 @@ bool CheckCollisionPointRec(Vector2 point, Rectangle rec)
 }
 bool IsMouseButtonReleased(int button) { (void)button; return false; }
 
-// Простая проекция: без матриц, но детерминированная. Для тестов важно
-// только, что объект перед камерой попадает на экран, а за спиной — нет.
+// Настоящая перспективная проекция: та же математика, что в raylib,
+// только без GL. Нужна тестам прицела — раньше здесь был грубый
+// коэффициент 400, и «попадание в экран» считалось неверно.
 Vector2 GetWorldToScreen(Vector3 position, Camera3D camera)
 {
-    Vector3 d = { position.x - camera.position.x,
-                  position.y - camera.position.y,
-                  position.z - camera.position.z };
-
-    // Направление взгляда (по умолчанию смотрим в +Z, как в тестах)
     Vector3 fwd = { camera.target.x - camera.position.x,
                     camera.target.y - camera.position.y,
                     camera.target.z - camera.position.z };
@@ -862,11 +861,37 @@ Vector2 GetWorldToScreen(Vector3 position, Camera3D camera)
     if (flen < 1e-5f) return (Vector2){ -99999.0f, -99999.0f };
     fwd.x /= flen; fwd.y /= flen; fwd.z /= flen;
 
+    // right = normalize(cross(fwd, up))
+    Vector3 up = camera.up;
+    Vector3 right = { fwd.y*up.z - fwd.z*up.y,
+                      fwd.z*up.x - fwd.x*up.z,
+                      fwd.x*up.y - fwd.y*up.x };
+
+    float rlen = sqrtf(right.x*right.x + right.y*right.y + right.z*right.z);
+    if (rlen < 1e-5f) return (Vector2){ -99999.0f, -99999.0f };
+    right.x /= rlen; right.y /= rlen; right.z /= rlen;
+
+    // up2 = cross(right, fwd)
+    Vector3 up2 = { right.y*fwd.z - right.z*fwd.y,
+                    right.z*fwd.x - right.x*fwd.z,
+                    right.x*fwd.y - right.y*fwd.x };
+
+    Vector3 d = { position.x - camera.position.x,
+                  position.y - camera.position.y,
+                  position.z - camera.position.z };
+
     float depth = d.x*fwd.x + d.y*fwd.y + d.z*fwd.z;
     if (depth <= 0.05f) return (Vector2){ -99999.0f, -99999.0f };
 
-    float sx = (float)GetScreenWidth()*0.5f + (d.x - fwd.x*depth)*400.0f/depth;
-    float sy = (float)GetScreenHeight()*0.5f - (d.y - fwd.y*depth)*400.0f/depth;
+    float side = d.x*right.x + d.y*right.y + d.z*right.z;
+    float vert = d.x*up2.x + d.y*up2.y + d.z*up2.z;
+
+    float sh = (float)GetScreenHeight();
+    float fovy = (camera.fovy > 1.0f) ? camera.fovy : 60.0f;
+    float focal = (sh*0.5f) / tanf(fovy*0.5f*3.14159265f/180.0f);
+
+    float sx = (float)GetScreenWidth()*0.5f + (side/depth)*focal;
+    float sy = sh*0.5f - (vert/depth)*focal;
 
     return (Vector2){ sx, sy };
 }

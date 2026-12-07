@@ -358,6 +358,55 @@ void thud_draw_action_prompt(const char *text)
 //  Это дешевле (нет лишней геометрии в мире) и читается лучше: подпись
 //  всегда горизонтальна и не искажена перспективой.
 // -----------------------------------------------------------------------------
+// Прямоугольник одного тайла атласа спрайтов (6 тайлов: 3 колонки, 2 ряда).
+// Вынесено в HUD, потому что нужно и в полёте предмета, и в сумке, и в руках.
+static Texture2D g_item_atlas;
+static int g_item_herb_seg = -1;
+static int g_item_coin_seg = -1;
+
+void thud_set_item_atlas(Texture2D atlas, int herb_segment, int coin_segment)
+{
+    g_item_atlas = atlas;
+    g_item_herb_seg = herb_segment;
+    g_item_coin_seg = coin_segment;
+}
+
+Texture2D thud_item_atlas(void) { return g_item_atlas; }
+
+int thud_item_segment(const char *item_name)
+{
+    if (g_item_atlas.id <= 0) return -1;
+    if (g_item_coin_seg < 0 && g_item_herb_seg < 0) return -1;
+
+    if (item_name && (strstr(item_name, "монет") || strstr(item_name, "деньг")))
+        return g_item_coin_seg;
+
+    // Пока картинка одна на все травы; когда появятся отдельные —
+    // достаточно расширить эту функцию.
+    return g_item_herb_seg;
+}
+
+Rectangle thud_atlas_tile(Texture2D atlas, int segment)
+{
+    Rectangle r = { 0, 0, 0, 0 };
+    if (atlas.id <= 0 || segment < 0) return r;
+
+    // Тайл 170 из текстуры 512 — НЕ треть. Считаем через реальные числа,
+    // иначе спрайт «съезжает» на соседний и показывает обрезки.
+    int tile = TSPRITE_TILE;
+    if (segment > 5 || tile > atlas.width) tile = atlas.width/3;
+
+    int col = segment % 3;
+    int row = segment / 3;
+
+    r.x = (float)(col*tile);
+    r.y = (float)(row*tile);
+    r.width  = (float)tile;
+    r.height = (float)tile;
+
+    return r;
+}
+
 void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
 {
     if (r.width < 4.0f || r.height < 4.0f) return;

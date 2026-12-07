@@ -28,8 +28,14 @@
 #define TINTER_MAX_OBJECTS 128
 #define TINTER_MAX_ITEMS   64
 #define TINTER_REACH       2.2f      // как далеко можно дотянуться, м
-#define TINTER_MAX_ANGLE   0.62f     // ~35°: точность взгляда влево-вправо
-#define TINTER_MAX_PITCH   0.90f     // ~52°: допуск вверх-вниз (всудук на полу)
+// Допуск прицела теперь в ПИКСЕЛЯХ ЭКРАНА, а не в углах: смотрим, попал ли
+// центр экрана в экранный прямоугольник объекта (плюс запас). Угловой конус
+// не работал для низких объектов вроде сундука на полу.
+#define TINTER_SNAP_PX     26.0f
+// Насколько объект должен быть «перед нами»: cos угла между взглядом и
+// направлением на объект. 0.72 — примерно 44° в сторону и вниз.
+// Нужен, чтобы объект за спиной не цеплялся краем экранного прямоугольника.
+#define TINTER_FOCUS_COS   0.72f
 #define TINTER_MAX_STACK   99
 
 // Анимации подбора: сколько одновременно летящих предметов и слайдеров.
@@ -195,6 +201,11 @@ int  tinter_herb_mesh_triangles(void);
 
 // Матрица размещения куста (низ — в base, верх — над ним).
 Matrix tinter_herb_matrix(Vector3 base, float w, float h, float sway_rad);
+
+// Спрайты предметов для полёта: атлас, тайл травы, тайл монеты (-1 — нет).
+void tinter_set_item_sprites(Texture2D atlas, int herb_segment, int coin_segment);
+Texture2D tinter_item_texture(void);
+int tinter_item_segment(const char *item);
 
 // Сколько разных спрайтов травы загружено (тайлы атласа 0..N-1).
 void tinter_set_herb_variants(int count);

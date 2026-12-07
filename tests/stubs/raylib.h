@@ -236,6 +236,8 @@ void DrawTriangle3D(Vector3 a, Vector3 b, Vector3 c, Color col);
 void DrawCube(Vector3 position, float width, float height, float depth, Color color);
 void DrawCubeWires(Vector3 position, float width, float height, float depth, Color color);
 void DrawLineEx(Vector2 startPos, Vector2 endPos, float thick, Color color);
+void DrawTexturePro(Texture2D texture, Rectangle source, Rectangle dest,
+                    Vector2 origin, float rotation, Color tint);
 void DrawRing(Vector2 center, float innerRadius, float outerRadius,
               float startAngle, float endAngle, int segments, Color color);
 
