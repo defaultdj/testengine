@@ -74,6 +74,14 @@ typedef struct TNpcModel {
     // Где голова — для пикселизации лица и для того, чтобы крутить ТОЛЬКО
     // голову. Считается при загрузке (см. t_cctv.h).
     TCctvHead      head;
+
+    // Какие меши — голова (бит на меш, до 32 мешей).
+    //
+    //  У моделей набора голова вынесена ОТДЕЛЬНЫМ мешем (Witch_Head,
+    //  Farmer_Head), и это спасение: поворот можно дать только ей.
+    //  Если крутить вершины по маске «внутри куба», на шее появляется щель —
+    //  голова отъезжает от воротника. Меш крутится целиком, щели нет.
+    unsigned int   head_mesh_mask;
     // Локации uniform'ов «камеры». Один шейдер на всю игру, значит и
     // ищем их один раз на роль.
     TCctvLocs      cctv;
@@ -84,11 +92,22 @@ typedef struct TNpcSet {
     int       count;
     char      asset_dir[512];
     float     time;                       // общее время для анимаций
+
+    // Шейдер мира. Модели грузятся штатным LoadModel, а он даёт материалы
+    // со ВСТРОЕННЫМ шейдером raylib — в нём нет ни тумана, ни факелов, ни
+    // пикселизации лица. Поэтому после загрузки всем материалам людей
+    // подставляется шейдер игры. Указатель, а не копия: шейдер один на всю
+    // игру, и его id нужен живьём.
+    const Shader *world_shader;
 } TNpcSet;
 
 // Загрузить модели для всех ролей из <asset_dir>/models/npc_<роль>.glb.
 // Отсутствующие файлы — не ошибка: роль останется с заглушкой.
-void tnpc_init(TNpcSet *set, const char *asset_dir);
+//
+// world_shader — шейдер игры (t_render.h). Может быть NULL: тогда люди
+// рисуются встроенным шейдером raylib, то есть без тумана, факелов и
+// пикселизации лица. Игра при этом работает.
+void tnpc_init(TNpcSet *set, const char *asset_dir, const Shader *world_shader);
 
 // Один кадр: продвигаем анимации. Зовите раз в кадр.
 void tnpc_update(TNpcSet *set, float dt);
@@ -111,7 +130,7 @@ const char *tnpc_role_from_id(const char *id);
 // выворачивается, как у совы.
 void tnpc_draw(TNpcSet *set, const TNpcModel *role,
                Vector3 position, float yaw, Color cloth, Color skin,
-               bool cctv, float head_yaw);
+               bool cctv, float head_yaw, const Camera3D *cam);
 
 // Матрица модели: масштаб, поворот, посадка ногами на пол.
 // Вынесена из tnpc_draw, чтобы её можно было ПРОВЕРИТЬ числами: взять
@@ -129,6 +148,10 @@ float tnpc_body_height(const Mesh *meshes, int mesh_count, float fallback);
 // радианах для MatrixRotateY. Вынесено в функцию: тут легко ошибиться на
 // 90° и получить человека, смотрящего в бок.
 float tnpc_yaw_towards(Vector3 npc_pos, Vector3 player_pos);
+
+// Какие меши модели — голова (бит на меш). Вынесено наружу ради теста:
+// ошибка здесь поворачивает человека целиком, и это видно сразу.
+unsigned int find_head_meshes(const Model *model, const TCctvHead *head);
 
 // Общее число треугольников во всех загруженных моделях (для тестов и для
 // отладочной строки — чтобы «оптимизация» была числом, а не обещанием).

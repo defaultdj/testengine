@@ -1289,7 +1289,8 @@ void tinter_draw_plants(const TInteract *in, Camera3D cam, float time)
 //  ПОЧЕМУ НЕ АНИМАЦИЯ НА КАЖДОГО: клипы idle у всех травниц одни и те же
 //  (одна модель на роль). Обновляем скелет ОДИН раз за кадр в tnpc_update,
 //  а здесь только ставим матрицу. Восемь человек — одна работа.
-void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, float dt)
+void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos,
+                        float dt, Camera3D cam)
 {
     if (!in || !set) return;
 
@@ -1312,9 +1313,13 @@ void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, f
         float dx = player_pos.x - pos.x;
         float dz = player_pos.z - pos.z;
 
+        // Куда смотрит ГОЛОВА. Близко — на игрока, далеко — по карте.
+        // Радиус был 8 м, и в зале это «всегда»: голова уже была повёрнута
+        // на игрока с самого входа, и «верчения» не было видно. Четыре
+        // метра дают заметное «провожание взглядом» и не выкручивают шею.
         float want = o->yaw;
 
-        if (dx*dx + dz*dz < 8.0f*8.0f)
+        if (dx*dx + dz*dz < 4.0f*4.0f)
             want = tnpc_yaw_towards(pos, player_pos);
 
         // Угол «через -π» не должен крутить человека полным оборотом.
@@ -1336,7 +1341,7 @@ void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, f
         // Здесь роль «как поставлено по карте» и роль «куда смотрит» разведены:
         // тело стоит на o->yaw, а голова поворачивается на угол к игроку
         // (face[i]) — доворот делает tnpc_draw, вокруг шеи и не больше 75°.
-        tnpc_draw(set, role, pos, o->yaw, cloth, skin, cctv, face[i]);
+        tnpc_draw(set, role, pos, o->yaw, cloth, skin, cctv, face[i], &cam);
     }
 }
 

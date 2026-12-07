@@ -736,6 +736,46 @@ static void test_cctv(void)
         CHECK(tcctv_cells_across(NULL, 0.01f) == 0);
     }
 
+    // 4b. Меш головы: поворачиваем ТОЛЬКО его.
+    //     У моделей набора голова вынесена отдельным мешем. Ошибка здесь
+    //     (или «крутить всё») видна на экране как человек, развернувшийся
+    //     целиком, — то есть как в игре до этой правки.
+    {
+        TCctvHead h;
+        memset(&h, 0, sizeof(h));
+        h.ready = true;
+        h.y0 = 1.55f; h.y1 = 1.79f;
+
+        // Два меша: тело (от пола до плеч) и голова (только сверху).
+        float body_v[] = { -0.2f, 0.0f, 0.0f,  0.2f, 1.5f, 0.0f };
+        float head_v[] = { -0.1f, 1.55f, 0.0f,  0.1f, 2.05f, 0.0f };
+
+        Mesh meshes[2];
+        memset(meshes, 0, sizeof(meshes));
+        meshes[0].vertices = body_v;
+        meshes[0].vertexCount = 2;
+        meshes[1].vertices = head_v;
+        meshes[1].vertexCount = 2;
+
+        Model model;
+        memset(&model, 0, sizeof(model));
+        model.meshes = meshes;
+        model.meshCount = 2;
+
+        unsigned int mask = find_head_meshes(&model, &h);
+        CHECK(mask == (1u << 1));            // голова, а не тело
+
+        // Модель одним куском: самый высокий меш начинается от пола —
+        // значит поворачивать его нельзя, крутить человека целиком глупо.
+        float whole_v[] = { 0.0f, 0.0f, 0.0f,  0.0f, 2.05f, 0.0f };
+        meshes[0].vertices = whole_v;
+        meshes[1].vertexCount = 0;
+        CHECK(find_head_meshes(&model, &h) == 0);
+
+        CHECK(find_head_meshes(NULL, &h) == 0);
+        CHECK(find_head_meshes(&model, NULL) == 0);
+    }
+
     // 5. Размер клетки не выходит за разумные пределы.
     {
         tcctv_set_cell_px(9.0f);
@@ -2239,7 +2279,7 @@ static void test_audio(void)
     // ---- NPC: модели, рост, поворот к игроку --------------------------------
     {
         TNpcSet set;
-        tnpc_init(&set, "assets");
+        tnpc_init(&set, "assets", NULL);
 
         // Роли заведены все три, даже если файлов на них нет.
         CHECK(set.count >= 2);

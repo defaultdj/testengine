@@ -198,7 +198,11 @@ void tinter_draw(const TInteract *in, Vector3 player_pos);
 // set — загруженные модели ролей, player_pos — чтобы человек повернулся
 // лицом к тому, с кем говорит.
 struct TNpcSet;
-void tinter_draw_people(const TInteract *in, struct TNpcSet *set, Vector3 player_pos, float dt);
+//
+// cam нужен, чтобы пикселизация лица считала размер клетки от настоящего
+// расстояния до камеры и её угла обзора (а не от «примерно 60 градусов»).
+void tinter_draw_people(const TInteract *in, struct TNpcSet *set,
+                        Vector3 player_pos, float dt, Camera3D cam);
 
 // Текстура для травы (рисуется двумя плейнами крест-накрест).
 // Вызывается один раз при загрузке: tinter_set_herb_texture(tsprite_get(...)).

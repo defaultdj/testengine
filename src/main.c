@@ -354,7 +354,9 @@ static bool engine_init(TEngine *e)
     //  Модели загружаются по РОЛЯМ, а не по каждому человеку: две травницы
     //  в разных концах зала — одна модель. Если файлов нет, tnpc_init не
     //  падает, а рисует фигурки из кубиков.
-    tnpc_init(&e->npcs, assets_dir);
+    //  Шейдер передаём сразу: без него люди рисуются встроенным шейдером
+    //  raylib, а в нём нет ни тумана, ни факелов, ни пикселизации лица.
+    tnpc_init(&e->npcs, assets_dir, &e->render.world_shader);
 
     // ---- Уровень --------------------------------------------------------
     //  Два формата:
@@ -1434,7 +1436,7 @@ static void engine_frame(TEngine *e)
 
     // Люди. Отдельный проход: человек — это Model, ему нужен поворот лицом
     // к игроку. dt нужен для плавного доворота, а не мгновенного щелчка.
-    tinter_draw_people(&e->interact, &e->npcs, e->player.position, GetFrameTime());
+    tinter_draw_people(&e->interact, &e->npcs, e->player.position, GetFrameTime(), cam);
 
     tasset_draw(&e->assets);
 
