@@ -62,6 +62,11 @@ TQuest *tquests_add(TQuests *q, const char *id, const char *title,
                     const char *reward, int reward_count);
 
 TQuest *tquests_find(TQuests *q, const char *id);
+
+// Тот же поиск, но без права менять: нужен там, где задание только
+// СПРАШИВАЮТ (например, «какой шаг разговора открыть»). Так компилятор
+// сам следит, чтобы чтение не превращалось в правку.
+const TQuest *tquests_find_const(const TQuests *q, const char *id);
 const char *tquests_state_name(TQuestState s);
 
 // Сколько нужных вещей у игрока.

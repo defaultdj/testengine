@@ -623,7 +623,9 @@ static bool engine_init(TEngine *e)
     //  Товар простой и нужный: из этого делаются бинты и настойки.
     //  Пока прилавок один и стоит в зале, но тип NPC в карте уже умеет
     //  говорить, у кого какая лавка (свойство "shop").
-    ttrade_init(&e->trade, "Лавка Травницы");
+    // Название берётся из карты (имя NPC), это только запасное значение:
+    // если торговца в карте нет, прилавок всё равно должен работать.
+    ttrade_init(&e->trade, "Лавка");
     ttrade_add_stock(&e->trade, "ткань", 6, 4);
     ttrade_add_stock(&e->trade, "спирт", 5, 10);
     ttrade_add_stock(&e->trade, "сосуд", 3, 8);
@@ -764,7 +766,7 @@ static void play_bag_sounds(TEngine *e)
 // и раньше расчёт был скопирован — а копии всегда расходятся.
 static const char *npc_first_step(const TEngine *e, const char *dialog_id)
 {
-    const TQuest *quest = tquests_find(&e->quests, dialog_id);
+    const TQuest *quest = tquests_find_const(&e->quests, dialog_id);
 
     if (quest)
     {

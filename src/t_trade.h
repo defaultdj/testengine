@@ -36,7 +36,7 @@ typedef struct TShopItem {
 
 typedef struct TTrade {
     bool     open;
-    char     title[48];      // «Лавка Травницы»
+    char     title[48];      // имя торговца из карты: «Торговец»
 
     TShopItem stock[TTRADE_STOCK];
     int       stock_count;

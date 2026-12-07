@@ -239,7 +239,7 @@
 {
 "classname" "npc_talker"
 "origin" "80 0 420"
-"name" "Лавка Травницы"
+"name" "Торговец"
 "shop" "лавка"
 "dialog" "торговец"
 "role" "merchant"

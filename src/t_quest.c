@@ -18,6 +18,14 @@ TQuest *tquests_find(TQuests *q, const char *id)
     return NULL;
 }
 
+const TQuest *tquests_find_const(const TQuests *q, const char *id)
+{
+    if (!q || !id) return NULL;
+    for (int i = 0; i < q->count; i++)
+        if (!strcmp(q->list[i].id, id)) return &q->list[i];
+    return NULL;
+}
+
 TQuest *tquests_add(TQuests *q, const char *id, const char *title,
                     const char *item, int need,
                     const char *reward, int reward_count)
