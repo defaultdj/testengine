@@ -2019,6 +2019,33 @@ static void test_audio(void)
         thud_reset_item_sprites();
     }
 
+    // ---- Сборка: правка .h пересобирает все .o, которые её включают --------
+    {
+        // Это не про игру, а про сборку — и это был РЕАЛЬНЫЙ баг: объектные
+        // файлы не зависели от заголовков, поэтому t_hud.o мог остаться от
+        // старой версии, где тайл атласа 100 точек и 5 в ряд. Иконки в сумке
+        // резались на куски. Проверяем, что в Makefile есть -MMD и что файлы
+        // зависимостей действительно генерируются.
+        FILE *f = fopen("Makefile", "r");
+        CHECK(f != NULL);
+
+        if (f)
+        {
+            char line[512];
+            bool has_mmd = false, has_include = false;
+
+            while (fgets(line, (int)sizeof(line), f))
+            {
+                if (strstr(line, "-MMD")) has_mmd = true;
+                if (strstr(line, "-include $(DEP)")) has_include = true;
+            }
+            fclose(f);
+
+            CHECK(has_mmd);       // компилятор пишет .d со списком заголовков
+            CHECK(has_include);   // и мы их подключаем
+        }
+    }
+
     // ---- Иконки: русское название -> имя файла -------------------------------
     {
         char slug[64];

@@ -1630,8 +1630,12 @@ static void draw_item_icon(const char *name, Rectangle box)
 
     if (atlas.id > 0 && seg >= 0)
     {
+        // Иконка занимает 72% клетки, а не 92%: в тайле картинка уже
+        // вписана по большей стороне, и у высоких предметов (настойка,
+        // записка) верх упирался в рамку слота. Плюс 8% отступа —
+        // и клетка читается как клетка, а не как сплошная картинка.
         float side = (box.width < box.height) ? box.width : box.height;
-        side *= 0.92f;
+        side *= 0.72f;
 
         Rectangle dst = { box.x + (box.width - side)*0.5f,
                           box.y + (box.height - side)*0.5f,

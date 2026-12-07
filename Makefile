@@ -18,7 +18,13 @@ CC      ?= cc
 CSTD    := -std=c11
 WARN    := -Wall -Wextra -Wno-unused-parameter
 OPT     ?= -O2
-CFLAGS  += $(CSTD) $(WARN) $(OPT) -Isrc -Ithird_party/raylib/include
+# -MMD -MP: каждый .o получает файл зависимостей .d со списком заголовков,
+# которые он включил. Без этого правка в .h НЕ пересобирала те .o, которые
+# её включают — и получалась сборка «из разных версий»: t_hud.o думал, что
+# тайл атласа 100 точек и 5 в ряд, а t_textures.o уже собирал 170 и 6.
+# Именно так картинки в сумке порезались на куски. Теперь .h тянет за собой
+# всех, кто его включает.
+CFLAGS  += $(CSTD) $(WARN) $(OPT) -MMD -MP -Isrc -Ithird_party/raylib/include
 
 # make DEBUG=1 — добавляет внутренние проверки (намотка граней и т.п.)
 ifeq ($(DEBUG),1)
@@ -80,6 +86,11 @@ SRC := $(wildcard src/*.c)
 OBJ := $(patsubst src/%.c, build/obj/%.o, $(SRC))
 RAYLIB_OBJ := $(patsubst third_party/raylib/src/%.c, build/raylib/%.o, $(RAYLIB_SRC))
 
+# Файлы зависимостей: их создаёт компилятор (-MMD), мы их только подключаем.
+# ВАЖНО: подключать надо ПОСЛЕ объявления OBJ, и «-include» (с минусом),
+# чтобы первый запуск без собранных .d не падал.
+DEP := $(OBJ:.o=.d)
+
 TARGET := build/testengine
 
 .PHONY: all run clean check check-asan setup dirs
@@ -91,8 +102,16 @@ $(TARGET): $(OBJ) $(RAYLIB_OBJ) | dirs
 	$(CC) $(OBJ) $(RAYLIB_OBJ) -o $@ $(LDFLAGS) $(RAYLIB_LIB) -lm
 
 
-build/obj/%.o: src/%.c | dirs
+# Зависимость от собственного .d: если файла зависимостей нет (сборка шла
+# ещё без -MMD), объект обязан пересобраться — иначе останется старый .o,
+# собранный по другим числам (так и порезало иконки в сумке).
+build/obj/%.o: src/%.c build/obj/%.d | dirs
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# Заготовка для .d: создаём пустой, чтобы «старый» объект стал устаревшим.
+# Всё содержимое всё равно перезапишет компилятор своим -MMD.
+build/obj/%.d: | dirs
+	@touch $@
 
 # У rglfw нужен выбранный оконный бэкенд: на Linux берём X11
 # (на Wayland-сессиях GLFW всё равно работает через XWayland).
@@ -106,6 +125,9 @@ build/raylib/%.o: third_party/raylib/src/%.c | dirs
 
 dirs:
 	@mkdir -p build/obj build/raylib
+
+# Если правили заголовок — пересобираются все, кто его включает (см. -MMD).
+-include $(DEP)
 
 run: $(TARGET)
 	cd . && ./$(TARGET)
