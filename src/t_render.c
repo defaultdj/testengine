@@ -107,3 +107,17 @@ void trend_begin_frame(TRenderState *rs, Camera3D cam,
         SetShaderValue(rs->world_shader, rs->loc_light_radius[i], &lights[i].radius, SHADER_UNIFORM_FLOAT);
     }
 }
+
+void trend_apply_mesh_matrices(Material *mat, Matrix matModel, Matrix mvp)
+{
+    if (!mat || !mat->shader.locs) return;
+
+    int loc_mvp = mat->shader.locs[SHADER_LOC_MATRIX_MVP];
+    int loc_model = mat->shader.locs[SHADER_LOC_MATRIX_MODEL];
+    int loc_normal = mat->shader.locs[SHADER_LOC_MATRIX_NORMAL];
+
+    if (loc_mvp != -1) rlSetUniformMatrix(loc_mvp, mvp);
+    if (loc_model != -1) rlSetUniformMatrix(loc_model, matModel);
+    if (loc_normal != -1)
+        rlSetUniformMatrix(loc_normal, MatrixTranspose(MatrixInvert(matModel)));
+}

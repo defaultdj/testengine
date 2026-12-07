@@ -517,9 +517,18 @@ static bool engine_init(TEngine *e)
 
                 int count = count_s ? atoi(count_s) : (kind == THING_CHEST ? 5 : 1);
 
+                // У человека «item» — это его имя. Передаём сразу: tinter_add
+                // пишет его в name/title, а дописать имя потом значило бы
+                // показать на 2D-рамке «человек» вместо «Травница».
+                const char *npc_name_prop = NULL;
+                if (kind == THING_NPC)
+                    for (int k = 0; k < ent->prop_count; k++)
+                        if (!strcmp(ent->props[k].key, "name")) npc_name_prop = ent->props[k].value;
+
                 int idx = tinter_add(&e->interact, kind,
                                      tworld_point_from_map(ent->origin),
-                                     item ? item : default_item, count);
+                                     npc_name_prop ? npc_name_prop
+                                                   : (item ? item : default_item), count);
                 if (idx >= 0 && kind == THING_NPC)
                 {
                     // Имя и id разговора берём из свойств объекта:
@@ -1324,6 +1333,69 @@ static void engine_frame(TEngine *e)
     }
 
     Camera3D cam = e->freelook ? e->freecam : tplayer_camera(&e->player, e->cfg.fov);
+
+    // ---- Подъезд камеры к собеседнику ---------------------------------------
+    //  Во время разговора камера не телепортируется и управление не отбирает:
+    //  она ВКЛАДЫВАЕТСЯ к лицу собеседника и так же плавно возвращается.
+    //
+    //  Расстояние берётся от лица, а не от центра человека: важно лицо,
+    //  а не силуэт. Камера встаёт на линии «собеседник -> игрок», поэтому
+    //  не пролезает сквозь стену и остаётся на стороне игрока.
+    {
+        static float zoom = 0.0f;      // 0..1, плавно
+
+        float want = 0.0f;
+
+        if (e->dialog.open && !e->freelook && !e->dead)
+        {
+            const TInterObject *who = NULL;
+
+            for (int i = 0; i < e->interact.object_count; i++)
+                if (e->interact.objects[i].kind == THING_NPC &&
+                    !strcmp(e->interact.objects[i].dialog, e->dialog.owner))
+                { who = &e->interact.objects[i]; break; }
+
+            if (who)
+            {
+                want = 1.0f;
+
+                Vector3 face = who->position;
+                face.y += 1.62f;                 // уровень глаз
+
+                Vector3 away = { cam.position.x - face.x, 0.0f, cam.position.z - face.z };
+                float len = sqrtf(away.x*away.x + away.z*away.z);
+
+                if (len < 0.001f) { away.x = 0.0f; away.z = 1.0f; len = 1.0f; }
+                away.x /= len;
+                away.z /= len;
+
+                Vector3 near_pos = { face.x + away.x*1.55f, face.y + 0.05f, face.z + away.z*1.55f };
+                Vector3 near_tgt = { face.x, face.y - 0.08f, face.z };
+
+                float k = zoom*zoom*(3.0f - 2.0f*zoom);      // плавный вход
+
+                cam.position.x += (near_pos.x - cam.position.x)*k;
+                cam.position.y += (near_pos.y - cam.position.y)*k;
+                cam.position.z += (near_pos.z - cam.position.z)*k;
+
+                Vector3 tgt = cam.target;
+                cam.target.x += (near_tgt.x - tgt.x)*k;
+                cam.target.y += (near_tgt.y - tgt.y)*k;
+                cam.target.z += (near_tgt.z - tgt.z)*k;
+
+                cam.fovy = e->cfg.fov*(1.0f - 0.18f*k);      // чуть «портретнее»
+            }
+        }
+
+        // Входим чуть медленнее, чем выходим: резкий отъезд читается как рывок.
+        float speed = (want > zoom) ? 3.0f : 2.2f;
+        float step  = GetFrameTime()*speed;
+        if (step > 1.0f) step = 1.0f;
+
+        zoom += (want - zoom)*step;
+
+        if (zoom < 0.001f) zoom = 0.0f;
+    }
 
     // Свет: берём ближайшие факелы
     TRLight lights[TR_MAX_LIGHTS];

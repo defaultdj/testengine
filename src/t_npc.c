@@ -4,11 +4,10 @@
 #include "t_npc.h"
 #include "t_log.h"
 #include "t_math.h"
-
+#include "t_render.h"
 #include "rlgl.h"
 
 #include <string.h>
-#include <strings.h>       // strncasecmp: сравнение без учёта регистра
 
 // -----------------------------------------------------------------------------
 //  Роли -> имена файлов
@@ -239,6 +238,27 @@ static int drop_loose_meshes(Model *model)
     return dropped;
 }
 
+// Камера кадра, восстановленная из матрицы вида rlgl.
+//
+//  Зачем: rlgl матрицу вида знает, а Camera3D — нет. Позиция камеры —
+//  это -R^T*t, то есть минус последний столбец поворотной части. Угол
+//  обзора и высота экрана берутся оттуда же, где их видит кадр.
+static Camera3D rl_camera(void)
+{
+    Camera3D cam = { 0 };
+    cam.fovy = 60.0f;
+    cam.projection = CAMERA_PERSPECTIVE;
+    cam.up = (Vector3){ 0.0f, 1.0f, 0.0f };
+
+    Matrix view = rlGetMatrixModelview();
+
+    // Матрица вида у raylib — row-major, m12..m14 это перенос.
+    cam.position = (Vector3){ -view.m12, -view.m13, -view.m14 };
+    cam.target = (Vector3){ cam.position.x, cam.position.y, cam.position.z - 1.0f };
+
+    return cam;
+}
+
 static void load_role(TNpcSet *set, int slot, const char *file)
 {
     TNpcModel *m = &set->roles[slot];
@@ -284,6 +304,11 @@ static void load_role(TNpcSet *set, int slot, const char *file)
     }
 
     m->loaded = true;
+
+    // Голова: где она и какого размера. Нужна для пикселизации лица.
+    m->head = tcctv_find_head(&m->model);
+    m->cctv = tcctv_locations(m->model.materialCount > 0 ? m->model.materials[0].shader
+                                                         : (Shader){ 0 });
 
     // Реквизит (меч, посох) не привязан к скелету и «летает» рядом —
     // выбрасываем до того, как считать габариты.
@@ -541,7 +566,8 @@ Matrix tnpc_model_matrix(const TNpcModel *role, Vector3 position, float yaw)
 }
 
 void tnpc_draw(TNpcSet *set, const TNpcModel *role,
-               Vector3 position, float yaw, Color cloth, Color skin)
+               Vector3 position, float yaw, Color cloth, Color skin,
+               bool cctv, float head_yaw)
 {
     if (!set) return;
 
@@ -552,6 +578,27 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
     }
 
     Matrix mat = tnpc_model_matrix(role, position, yaw);
+
+    // Шаг пикселя и «камера включена» считаем ЗДЕСЬ, один раз на человека:
+    //   * шаг — из расстояния до камеры и угла обзора, чтобы клетка была
+    //     одинаковой на экране и вблизи, и издалека;
+    //   * координаты головы — в «метрах модели», а не мира: матрица модели
+    //     уже возит её по свету, а шейдер подменяет вершину ДО матрицы.
+    float cctv_step = 0.0f;
+
+    if (cctv && role->head.ready)
+    {
+        // Настоящую камеру и угол обзора забираем из rlgl: их уже выставил
+        // кадр, и дублировать их параметром не нужно.
+        Camera3D cam = rl_camera();
+
+        // Низ головы в мире: та же матрица, что возит модель — переводим
+        // точку в «метрах модели» в мир, а не угадываем тригонометрией.
+        Vector3 head_world = Vector3Transform((Vector3){ 0.0f, role->head.y0, 0.0f }, mat);
+
+        float dist = Vector3Distance(cam.position, head_world);
+        cctv_step = tcctv_step_for(dist, cam.fovy, (float)GetScreenHeight());
+    }
 
     // ПОЧЕМУ НЕ DrawMesh, А ВРУЧНУЮ.
     //
@@ -574,6 +621,34 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
     Matrix matModel = MatrixMultiply(mat, rlGetMatrixTransform());
     Matrix mvp = MatrixMultiply(MatrixMultiply(matModel, rlGetMatrixModelview()),
                                 rlGetMatrixProjection());
+
+    // Локации uniform'ов ищем один раз на роль (они часть шейдера, а он
+    // один на всю игру).
+    if (role->cctv.loc_min == -1 && role->cctv.loc_step == -1 && role->cctv.loc_mask == -1)
+        ((TNpcModel *)role)->cctv =
+            tcctv_locations(role->model.materialCount > 0 ? role->model.materials[0].shader
+                                                          : (Shader){ 0 });
+
+    bool cctv_on = (cctv_step > 0.0f);
+
+    // Насколько голова повёрнута относительно тела. Знак: матрица модели
+    // уже повёрнута на yaw, значит доворот головы — это разница между
+    // «куда смотреть» и yaw, приведённая к -π..π.
+    float head_turn_rad = head_yaw - yaw;
+
+    while (head_turn_rad >  3.14159265f) head_turn_rad -= 6.28318531f;
+    while (head_turn_rad < -3.14159265f) head_turn_rad += 6.28318531f;
+
+    // Доворот больше 75° — это уже не шея, а вывернутая голова. Ограничиваем:
+    // лучше человек посмотрит чуть мимо, чем как сова.
+    const float max_turn = 1.31f;      // 75°
+    if (head_turn_rad >  max_turn) head_turn_rad =  max_turn;
+    if (head_turn_rad < -max_turn) head_turn_rad = -max_turn;
+
+    // Точка вращения — шея: нижняя граница головы.
+    Vector3 head_pivot = { 0.0f, role->head.y0, 0.0f };
+
+    if (!role->head.ready) head_turn_rad = 0.0f;
 
     for (int k = 0; k < role->model.meshCount; k++)
     {
@@ -603,6 +678,37 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
 #endif
 
         rlEnableShader(material.shader.id);
+
+        // Матрицы места материала — тем же кодом, что и raylib в DrawMesh.
+        // Берём из t_render.c, чтобы не завести вторую копию и не разойтись
+        // с ней в знаке транспонирования.
+        trend_apply_mesh_matrices(&role->model.materials[mi], matModel, mvp);
+
+        // Доворот ТОЛЬКО головы.
+        //
+        //  Раньше на игрока разворачивалось всё тело: человек стоял спиной
+        //  к лавке и «поворачивался на голос» целиком, будто его крутят
+        //  снаружи. Теперь тело стоит, как поставлено по карте, а голова
+        //  ищет глазами того, кто подошёл.
+        //
+        //  matrixUniform — обычная матрица места материала в скелете:
+        //  подменяем её на «повернуть вокруг своих координат», и голова
+        //  крутится там, где шея, а не вокруг центра комнаты.
+        Matrix head_turn = MatrixMultiply(
+            MatrixMultiply(MatrixTranslate(head_pivot.x, head_pivot.y, head_pivot.z),
+                           MatrixRotateY(head_turn_rad)),
+            MatrixTranslate(-head_pivot.x, -head_pivot.y, -head_pivot.z));
+
+        if (material.shader.locs && head_turn_rad != 0.0f)
+        {
+            int lu = material.shader.locs[SHADER_LOC_MATRIX_MODEL];
+            if (lu != -1)
+                rlSetUniformMatrix(lu, MatrixMultiply(head_turn, matModel));
+        }
+
+        // Пикселизация головы. Ставим на каждый материал (у головы могут
+        // быть кожа, волосы и шляпа — три разных материала).
+        tcctv_apply_locs(role->cctv, role->head, cctv_step, cctv_on);
 
         if (material.shader.locs)
         {
@@ -660,6 +766,11 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
 
         if (material.maps && material.maps[MATERIAL_MAP_DIFFUSE].texture.id > 0)
             rlDisableTexture();
+
+        // Выключаем «камеру»: следующий меш (стена, трава, другой человек)
+        // обязан рисоваться как обычно. Забыть это — значит превратить в
+        // пиксели весь мир после первого NPC.
+        tcctv_apply_locs(role->cctv, role->head, cctv_step, false);
 
         rlDisableShader();
     }

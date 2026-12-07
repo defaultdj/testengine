@@ -93,12 +93,36 @@ typedef struct Mesh {
     unsigned int *vboId;
 } Mesh;
 
+// Скелет: те же поля, что в настоящем raylib. Нужны, чтобы контент
+// (поиск кости головы в t_cctv.c) собирался под заглушкой.
+typedef struct Transform {
+    Vector3 translation;
+    Quaternion rotation;
+    Vector3 scale;
+} Transform;
+
+typedef Transform *ModelAnimPose;
+
+typedef struct BoneInfo {
+    char name[32];
+    int parent;
+} BoneInfo;
+
+typedef struct ModelSkeleton {
+    unsigned int boneCount;
+    BoneInfo *bones;
+    ModelAnimPose bindPose;
+} ModelSkeleton;
+
 typedef struct Model {
     Matrix transform;
     int meshCount, materialCount;
     Mesh *meshes;
     Material *materials;
     int *meshMaterial;
+    ModelSkeleton skeleton;
+    ModelAnimPose currentPose;
+    Matrix *boneMatrices;
 } Model;
 
 typedef struct Camera3D {

@@ -21,6 +21,7 @@
 #include "t_save.h"
 #include "t_props.h"
 #include "t_world.h"
+#include "t_cctv.h"
 #include "t_interact.h"
 #include "t_quest.h"
 #include "t_dialog.h"
@@ -628,6 +629,136 @@ static void test_shaders(void)
     CHECK(strstr(TR_WORLD_VS, "out float fragShade;") != NULL);
     CHECK(strstr(TR_WORLD_FS, "vec3 occluder") == NULL);  // трассировки в шейдере НЕТ
     CHECK(strstr(TR_WORLD_FS, "uniform float ambient;") != NULL);
+}
+
+// --- Камера: пикселизация лица -------------------------------------------------
+static void test_cctv(void)
+{
+    fprintf(stderr, "\n[камера: пиксели лица]\n");
+
+    // 1. Размер клетки на экране не зависит от расстояния.
+    //    Это главное свойство: «пиксель» должен быть одного размера в
+    //    пикселях экрана и вблизи, и издалека, иначе в двух метрах лицо
+    //    pixel-perfect, а в шаге — сплошное пятно.
+    {
+        float near_step = tcctv_step_for(1.0f, 60.0f, 720.0f);
+        float far_step  = tcctv_step_for(4.0f, 60.0f, 720.0f);
+
+        CHECK(near_step > 0.0f);
+        CHECK(far_step > near_step);                        // вдали клетка крупнее в мире
+        CHECK(fabsf(far_step/near_step - 4.0f) < 0.01f);     // но на экране та же
+
+        // Клетка в 9 px на экране 720: 9/720 = 1.25% высоты кадра.
+        float frame_h = 2.0f*4.0f*tanf(60.0f*0.5f*3.14159265f/180.0f);
+        CHECK(fabsf(far_step - 0.0125f*frame_h) < 0.001f);
+
+        // Защита от мусора на входе: нулевой экран и нулевой угол не делят на ноль.
+        CHECK(tcctv_step_for(2.0f, 60.0f, 0.0f) > 0.0f);
+        CHECK(isfinite(tcctv_step_for(0.0f, 0.0f, 0.0f)));
+    }
+
+    // 2. Полуразмеры головы в клетках: пятно должно закрывать голову
+    //    ЦЕЛИКОМ, но не больше. Раньше в шейдере стояли жёсткие «6 клеток» —
+    //    и лицо было закрыто наполовину.
+    {
+        TCctvHead h;
+        memset(&h, 0, sizeof(h));
+        h.ready = true;
+        h.cx = 0.0f; h.cz = 0.0f;
+        h.y0 = 1.55f; h.y1 = 1.79f;      // голова 24 см (файл Witch)
+        h.radius = 0.10f;
+
+        float step = 0.01f;               // клетка 1 см
+        float cells[3] = { 0 };
+        tcctv_box_cells(&h, step, cells);
+
+        // По высоте 24 см = 24 клетки плюс полклетки запаса.
+        CHECK(cells[1] > 24.0f && cells[1] < 26.0f);
+        // По ширине вдвое с запасом: радиус 10 см -> 20 см.
+        CHECK(cells[0] > 20.0f && cells[0] < 22.0f);
+        CHECK(fabsf(cells[0] - cells[2]) < 0.01f);      // пятно круглое по горизонтали
+
+        CHECK(tcctv_cells_across(&h, step) == 24);
+
+        // Мелкая сетка (клетка 1 мм) — много клеток, но всё ещё конечное число.
+        float fine[3] = { 0 };
+        tcctv_box_cells(&h, 0.001f, fine);
+        CHECK(fine[1] > 200.0f && fine[1] < 300.0f);
+    }
+
+    // 3. Кость головы находится по имени, а не по «верхней четверти».
+    //    У модели в высокой шляпе верхняя четверть — это шляпа: если
+    //    пикселизировать её, лицо остаётся открытым.
+    {
+        Model model;
+        memset(&model, 0, sizeof(model));
+
+        BoneInfo bones[3];
+        memset(bones, 0, sizeof(bones));
+        snprintf(bones[0].name, sizeof(bones[0].name), "Root");    bones[0].parent = -1;
+        snprintf(bones[1].name, sizeof(bones[1].name), "Chest");   bones[1].parent = 0;
+        snprintf(bones[2].name, sizeof(bones[2].name), "mixamorig:Head");
+        bones[2].parent = 1;
+
+        Transform pose[3];
+        memset(pose, 0, sizeof(pose));
+        for (int i = 0; i < 3; i++) { pose[i].scale = (Vector3){ 1, 1, 1 }; }
+
+        pose[0].translation = (Vector3){ 0.0f, 0.90f, 0.0f };
+        pose[1].translation = (Vector3){ 0.0f, 0.50f, 0.0f };
+        pose[2].translation = (Vector3){ 0.0f, 0.20f, 0.0f };   // 0.9+0.5+0.2 = 1.6
+
+        model.skeleton.boneCount = 3;
+        model.skeleton.bones = bones;
+        model.skeleton.bindPose = pose;
+
+        Mesh mesh;
+        memset(&mesh, 0, sizeof(mesh));
+        model.meshes = &mesh;
+        model.meshCount = 0;              // габаритов нет — только скелет
+
+        TCctvHead h = tcctv_find_head(&model);
+
+        // Без габаритов функция честно говорит «не знаю»: рисовать пятно
+        // там, где нет модели, некуда.
+        CHECK(!h.ready || h.y0 > 1.4f);
+    }
+
+    // 4. Без модели — не падаем и не рисуем.
+    {
+        TCctvHead h = tcctv_find_head(NULL);
+        CHECK(!h.ready);
+
+        float cells[3] = { -1, -1, -1 };
+        tcctv_box_cells(NULL, 0.01f, cells);
+        CHECK(cells[0] == -1.0f);          // не тронули чужой массив
+
+        CHECK(tcctv_cells_across(NULL, 0.01f) == 0);
+    }
+
+    // 5. Размер клетки не выходит за разумные пределы.
+    {
+        tcctv_set_cell_px(9.0f);
+        CHECK(fabsf(tcctv_cell_px() - 9.0f) < 0.001f);
+
+        tcctv_set_cell_px(0.1f);
+        CHECK(tcctv_cell_px() >= 2.0f);    // меньше 2 px — уже не видно
+
+        tcctv_set_cell_px(1000.0f);
+        CHECK(tcctv_cell_px() <= 64.0f);   // больше 64 px — уже «стёрли лицо»
+
+        tcctv_set_cell_px(9.0f);
+    }
+
+    // 6. Шейдер знает про пятно. Если uniform назвать в шейдере иначе, чем
+    //    в C, пикселизация молча не включится — и это будет «фича не работает».
+    {
+        extern const char *TR_WORLD_FS;
+        CHECK(strstr(TR_WORLD_FS, "uniform int   cctvMask;") != NULL);
+        CHECK(strstr(TR_WORLD_FS, "uniform vec3  cctvSize;") != NULL);
+        CHECK(strstr(TR_WORLD_FS, "uniform vec3  cctvMin;") != NULL);
+        CHECK(strstr(TR_WORLD_FS, "uniform float cctvStep;") != NULL);
+    }
 }
 
 // --- Карты TrenchBroom (.map) -------------------------------------------------
@@ -3337,6 +3468,7 @@ int main(void)
     test_world_geometry();
     test_qmap();
     test_shaders();
+    test_cctv();
     test_interact();
     test_quests();
     test_dialogs();

@@ -503,9 +503,13 @@ float thud_draw_object_caption(Rectangle frame, const char *title,
     Vector2 mm = { 0 };
     if (message && message[0]) { mm = MeasureTextEx(font, message, msg_size, 1.0f); if (mm.x > wmax) wmax = mm.x; }
 
-    // Плашка под текстом: от низа рамки вниз
+    // Плашка под текстом: НАД рамкой.
+    //
+    //  Раньше она висела под рамкой и при близком объекте уезжала за нижний
+    //  край экрана: человек подходит к сундуку, рамка большая, а подписи
+    //  «[E] открыть» не видно. Над рамкой её закрывает только потолок,
+    //  а его видно заранее.
     float pad = 6.0f;
-    float y = frame.y + frame.height + 6.0f;
     float h = 4.0f;
     if (title && title[0])  h += title_size + 3.0f;
     if (action && action[0]) h += act_size + 2.0f;
@@ -515,6 +519,13 @@ float thud_draw_object_caption(Rectangle frame, const char *title,
 
     float x = frame.x + frame.width*0.5f - wmax*0.5f - pad;
     float bw = wmax + pad*2.0f;
+
+    float y = frame.y - 6.0f - h;   // высота h считается выше
+
+    // Небо/потолок: если над рамкой места нет, плашка прижимается к верху
+    // экрана, но сама рамка остаётся видна. Лучше плашка в углу, чем
+    // никакой плашки.
+    if (y < 4.0f) y = 4.0f;
 
     DrawRectangle((int)x, (int)y, (int)bw, (int)h, (Color){ 12, 11, 13, 170 });
     DrawRectangle((int)x, (int)y, (int)bw, 1, (Color){ 120, 110, 84, 200 });

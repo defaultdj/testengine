@@ -28,6 +28,7 @@
 #define T_NPC_H
 
 #include "t_common.h"
+#include "t_cctv.h"
 
 #define TNPC_MAX_ROLES 8
 #define TNPC_NAME_MAX  40
@@ -69,6 +70,13 @@ typedef struct TNpcModel {
     // экземпляров роли: восемь травниц — один скелет, одно обновление.
     ModelAnimation *anims;
     int            anim_count;
+
+    // Где голова — для пикселизации лица и для того, чтобы крутить ТОЛЬКО
+    // голову. Считается при загрузке (см. t_cctv.h).
+    TCctvHead      head;
+    // Локации uniform'ов «камеры». Один шейдер на всю игру, значит и
+    // ищем их один раз на роль.
+    TCctvLocs      cctv;
 } TNpcModel;
 
 typedef struct TNpcSet {
@@ -94,8 +102,16 @@ const char *tnpc_role_from_id(const char *id);
 
 // Рисует NPC в точке position, повёрнутым на yaw (радианы), лицом к игроку.
 // Если модель не загружена — рисует фигуру из кубиков тех же габаритов.
+//
+// cctv == true — лицо закрыто пикселями, как на камере наблюдения
+// (сейчас так рисуется человек, на которого смотришь).
+//
+// head_yaw — куда повёрнута ГОЛОВА (радианы). Тело остаётся на yaw, голова
+// доворачивается на разницу вокруг шеи, но не больше 75°: иначе шея
+// выворачивается, как у совы.
 void tnpc_draw(TNpcSet *set, const TNpcModel *role,
-               Vector3 position, float yaw, Color cloth, Color skin);
+               Vector3 position, float yaw, Color cloth, Color skin,
+               bool cctv, float head_yaw);
 
 // Матрица модели: масштаб, поворот, посадка ногами на пол.
 // Вынесена из tnpc_draw, чтобы её можно было ПРОВЕРИТЬ числами: взять

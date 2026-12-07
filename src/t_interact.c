@@ -87,6 +87,15 @@ int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *ite
     snprintf(o->name, sizeof(o->name), "%s", tinter_kind_name(kind));
     if (item && item[0]) snprintf(o->item, sizeof(o->item), "%s", item);
 
+    // У человека title — его имя, а не «человек» (main.c перепишет, если в
+    // карте указано "name"). Делается ДО расчёта title, иначе имя,
+    // дописанное позже, на рамку уже не попадёт.
+    if (kind == THING_NPC && item && item[0])
+    {
+        snprintf(o->name, sizeof(o->name), "%s", item);
+        snprintf(o->title, sizeof(o->title), "%s", item);
+    }
+
     // Что напишем на 2D-рамке.
     //  ВАЖНО: для сундука и шкафа заголовок — ЭТО СУНДУК, а не то, что в нём
     //  лежит. Раньше на рамке писалось «Монеты» и «Бинт», и игрок заранее
@@ -100,6 +109,7 @@ int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *ite
     {
         // Имя человека пишем в отдельный буфер: snprintf с пересечением
         // буферов одного и того же struct формально UB и ругается в -Wrestrict.
+        // Если имени в карте нет — останется «человек».
         char who[48];
         snprintf(who, sizeof(who), "%s", o->name);
         snprintf(o->title, sizeof(o->title), "%s", who);
@@ -1318,7 +1328,15 @@ void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, f
                                    : (Color){ 74, 96, 70, 255 };  // травница: зелёный
         Color skin  = (Color){ 198, 164, 130, 255 };
 
-        tnpc_draw(set, role, pos, face[i], cloth, skin);
+        // Пикселизуем лицо только тому, на кого смотрим: у остальных
+        // голова обычная. Именно так это и выглядит в жизни — камера
+        // «размывает» того, кто попал в кадр.
+        bool cctv = (in->focused == i);
+
+        // Здесь роль «как поставлено по карте» и роль «куда смотрит» разведены:
+        // тело стоит на o->yaw, а голова поворачивается на угол к игроку
+        // (face[i]) — доворот делает tnpc_draw, вокруг шеи и не больше 75°.
+        tnpc_draw(set, role, pos, o->yaw, cloth, skin, cctv, face[i]);
     }
 }
 
