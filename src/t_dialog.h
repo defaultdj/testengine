@@ -58,7 +58,12 @@ typedef struct TDialogChoice {
 } TDialogChoice;
 
 typedef struct TDialogPage {
-    char          speaker[TDLG_ID_MAX];    // кто говорит
+    // КТО это говорит. Раньше сюда писался id шага, и все шаги были
+    // глобальными: «шаг начать» у торговца подменял «начать» у травницы.
+    char          owner[TDLG_ID_MAX];      // id говорящего: «травница», «торговец»
+    char          page_id[TDLG_ID_MAX];    // id шага: «начать», «собрал»
+
+    char          speaker[TDLG_ID_MAX];    // = page_id (оставлено для совместимости)
     char          text[TDLG_TEXT_MAX];
 
     // Куда идти, если выборов нет (нажали E/Enter)
@@ -90,6 +95,7 @@ typedef struct TDialogState {
     bool        open;
     const TDialogBank *bank;
     int         page;        // индекс открытой реплики
+    char        owner[TDLG_ID_MAX];   // с кем говорим: «травница», «торговец»
     int         selected;    // подсвеченный ответ (0..choice_count-1)
     char        npc_name[48];
 } TDialogState;
@@ -124,6 +130,11 @@ bool tdialog_load(TDialogBank *bank, const char *path, char *err, int errcap);
 // Открыть разговор с NPC, первым шагом с этим именем (например "начать").
 bool tdialog_open(TDialogState *st, const TDialogBank *bank,
                   const char *npc_name, const char *first_page);
+// Открыть разговор КОНКРЕТНОГО говорящего: owner — id («травница»),
+// first_page — шаг внутри его разговора. Если owner пуст — ищем шаг
+// среди всех (старое поведение).
+bool tdialog_open_for(TDialogState *st, const TDialogBank *bank,
+                      const char *owner, const char *npc_name, const char *first_page);
 
 // Нажали цифру: выбрать ответ 1..9 (0 — очистить подсветку).
 // Выполняет действие ответа. Возвращает true, если диалог ещё открыт.

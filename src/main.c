@@ -825,7 +825,11 @@ static void handle_input(TEngine *e)
                 else if (quest->state == TQUEST_ACTIVE) first = "взял";
             }
 
-            if (!tdialog_open(&e->dialog, &e->dialogs, aim->name, first))
+            // Открываем разговор ИМЕННО этого человека: у торговца и
+            // травницы шаги называются одинаково («начать»), и без
+            // хозяина они подменяли друг друга.
+            if (!tdialog_open_for(&e->dialog, &e->dialogs, aim->dialog,
+                                  aim->name, first))
                 thud_message(&e->hud, "%s молчит", aim->name);
         }
         else

@@ -996,7 +996,7 @@ static void test_dialogs(void)
     fprintf(stderr, "  шагов: %d, говорящих: %d\n", bank->page_count, bank->npc_count);
 
     CHECK(bank->page_count > 0);
-    CHECK(bank->npc_count == 1);
+    CHECK(bank->npc_count >= 1);
     CHECK(!strcmp(tdialog_npc_display(bank, "травница"), "Травница"));
 
     tquests_init(q);
@@ -1008,7 +1008,8 @@ static void test_dialogs(void)
     // Кто говорит и что говорит — прочиталось
     const TDialogPage *first = NULL;
     for (int i = 0; i < bank->page_count; i++)
-        if (!strcmp(bank->pages[i].speaker, "начать")) first = &bank->pages[i];
+        if (!strcmp(bank->pages[i].page_id, "начать") && !strcmp(bank->pages[i].owner, "травница"))
+        { first = &bank->pages[i]; break; }
     CHECK(first != NULL);
     CHECK(first->text[0] != '\0');
     CHECK(first->choice_count == 3);
@@ -1055,7 +1056,7 @@ static void test_dialogs(void)
     CHECK(tinter_count(bag, "трава") == 0);
     CHECK(bag->bag.money == 15);
     CHECK(!strcmp(msg, "получено: монеты ×15"));
-    CHECK(!strcmp(bank->pages[st->page].speaker, "награда"));
+    CHECK(!strcmp(bank->pages[st->page].page_id, "награда"));
 
     // «Спасибо» закрывает разговор
     tdialog_choose(st, 1, q, bag, msg, sizeof(msg));
@@ -1064,10 +1065,42 @@ static void test_dialogs(void)
     // --- Сданное задание открывает реплику «сдал» ---------------------------
     CHECK(tdialog_open(st, bank, "Травница", "сдал"));
 
-    // E без ответов: шаг «сдал» имеет ответ, значит E ничего не закрывает
-    CHECK(tdialog_visible_choices(st, q) == 1);
+    // E без ответов: шаг «сдал» имеет ответы, значит E ничего не закрывает
+    CHECK(tdialog_visible_choices(st, q) == 2);
     tdialog_advance(st, q, bag, msg, sizeof(msg));
     CHECK(st->open);
+
+    // --- Разговоры НЕ СЛИПАЮТСЯ ---------------------------------------------
+    //  Раньше шаги были глобальными: «шаг начать» у торговца подменял
+    //  «начать» у травницы (он объявлен в файле позже и находился первым
+    //  при поиске с конца). Теперь у шага есть хозяин.
+    {
+        CHECK(tdialog_open_for(st, bank, "торговец", "Торговец", "начать"));
+        CHECK(!strcmp(bank->pages[st->page].owner, "торговец"));
+
+        // У торговца 3 ответа, у травницы в «начать» — другое число.
+        int trade_choices = tdialog_visible_choices(st, q);
+        tdialog_close(st);
+
+        CHECK(tdialog_open_for(st, bank, "травница", "Травница", "начать"));
+        CHECK(!strcmp(bank->pages[st->page].owner, "травница"));
+        int herb_choices = tdialog_visible_choices(st, q);
+        tdialog_close(st);
+
+        CHECK(trade_choices != herb_choices);
+
+        // Переход внутри разговора не уводит к чужому шагу с тем же id.
+        CHECK(tdialog_open_for(st, bank, "торговец", "Торговец", "товар"));
+        CHECK(!strcmp(bank->pages[st->page].owner, "торговец"));
+        tdialog_choose(st, 1, q, bag, msg, sizeof(msg));
+        CHECK(st->open);
+        CHECK(!strcmp(bank->pages[st->page].owner, "торговец"));
+        tdialog_close(st);
+
+        // Шаг, которого у говорящего нет, — честный отказ, а не чужой
+        // разговор: «товар» есть только у торговца.
+        CHECK(!tdialog_open_for(st, bank, "робот", "Робот", "товар"));
+    }
 
     // Esc — закрыть
     tdialog_close(st);

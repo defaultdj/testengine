@@ -105,6 +105,10 @@ bool tdialog_load(TDialogBank *bank, const char *path, char *err, int errcap)
     TDialogPage *page = NULL;
     TDialogChoice *last_choice = NULL;
 
+    // Чей разговор читаем сейчас. Все шаги после строки «говорящий X»
+    // принадлежат X — так «шаг начать» у торговца не подменяет травницу.
+    char cur_owner[TDLG_ID_MAX] = "";
+
     // Условие, которое применится к следующему «ответ» или «шаг»
     bool pending_cond = false;
     TDialogActionKind pending_kind = TDLG_ACT_NONE;
@@ -127,6 +131,8 @@ bool tdialog_load(TDialogBank *bank, const char *path, char *err, int errcap)
         {
             char id[TDLG_ID_MAX];
             rest = take_word(rest, id, sizeof(id));
+
+            snprintf(cur_owner, sizeof(cur_owner), "%s", id);
 
             if (bank->npc_count < TDLG_MAX_NPCS)
             {
@@ -166,6 +172,8 @@ bool tdialog_load(TDialogBank *bank, const char *path, char *err, int errcap)
 
             page = &bank->pages[bank->page_count++];
             memset(page, 0, sizeof(*page));
+            snprintf(page->owner,   sizeof(page->owner),   "%s", cur_owner);
+            snprintf(page->page_id, sizeof(page->page_id), "%s", id);
             snprintf(page->speaker, sizeof(page->speaker), "%s", id);
             last_choice = NULL;
 
@@ -321,12 +329,41 @@ static bool cond_ok(const TDialogChoice *ch, const TQuests *quests)
     }
 }
 
-static const TDialogPage *find_page(const TDialogBank *bank, const char *id)
+// Найти шаг по id. owner — чей разговор ("" — искать у всех).
+//
+// Ищем СНАЧАЛА у своего говорящего. Раньше шаги были глобальными, и
+// «начать» торговца находилось вместо «начать» травницы при разговоре с
+// травницей — потому что торговец объявлен в файле ниже.
+static const TDialogPage *find_page_owned(const TDialogBank *bank, const char *owner,
+                                          const char *id)
 {
     if (!bank || !id || !id[0]) return NULL;
+
+    if (owner && owner[0])
+    {
+        for (int i = 0; i < bank->page_count; i++)
+            if (!strcmp(bank->pages[i].page_id, id) && !strcmp(bank->pages[i].owner, owner))
+                return &bank->pages[i];
+
+        // Откат только на «бесхозные» шаги из старых файлов, где строки
+        // «говорящий» ещё не было. Шаг ЧУЖОГО говорящего не подходит:
+        // иначе торговец ответит репликой травницы.
+        for (int i = 0; i < bank->page_count; i++)
+            if (!strcmp(bank->pages[i].page_id, id) && !bank->pages[i].owner[0])
+                return &bank->pages[i];
+
+        return NULL;
+    }
+
     for (int i = 0; i < bank->page_count; i++)
-        if (!strcmp(bank->pages[i].speaker, id)) return &bank->pages[i];
+        if (!strcmp(bank->pages[i].page_id, id)) return &bank->pages[i];
+
     return NULL;
+}
+
+static const TDialogPage *find_page(const TDialogBank *bank, const char *id)
+{
+    return find_page_owned(bank, "", id);
 }
 
 // -----------------------------------------------------------------------------
@@ -349,6 +386,32 @@ bool tdialog_open(TDialogState *st, const TDialogBank *bank,
     st->bank = bank;
     st->page = (int)(page - bank->pages);
     st->selected = -1;
+    snprintf(st->npc_name, sizeof(st->npc_name), "%s", npc_name ? npc_name : "");
+
+    TLOG_INFO("разговор: %s, шаг «%s»", st->npc_name, first_page);
+    return true;
+}
+
+bool tdialog_open_for(TDialogState *st, const TDialogBank *bank,
+                      const char *owner, const char *npc_name, const char *first_page)
+{
+    if (!st || !bank) return false;
+
+    const TDialogPage *page = find_page_owned(bank, owner, first_page);
+
+    if (!page)
+    {
+        TLOG_WARN("в диалогах нет шага «%s» у «%s»", first_page ? first_page : "",
+                  owner ? owner : "");
+        return false;
+    }
+
+    memset(st, 0, sizeof(*st));
+    st->open = true;
+    st->bank = bank;
+    st->page = (int)(page - bank->pages);
+    st->selected = -1;
+    snprintf(st->owner, sizeof(st->owner), "%s", page->owner);
     snprintf(st->npc_name, sizeof(st->npc_name), "%s", npc_name ? npc_name : "");
 
     TLOG_INFO("разговор: %s, шаг «%s»", st->npc_name, first_page);
@@ -395,7 +458,7 @@ static void apply_action(TDialogState *st, const TDialogActionKind kind, const c
 
         case TDLG_ACT_GOTO:
         {
-            const TDialogPage *page = find_page(st->bank, arg);
+            const TDialogPage *page = find_page_owned(st->bank, st->owner, arg);
             if (page) st->page = (int)(page - st->bank->pages);
             else TLOG_WARN("нет шага «%s» для перехода", arg);
             st->selected = -1;
