@@ -1076,3 +1076,23 @@ int GetRandomValue(int min, int max)
 }
 void SetRandomSeed(unsigned int seed) { srand(seed); }
 const char *GetWorkingDirectory(void) { return "."; }
+
+// --- Render-texture -----------------------------------------------------------
+// Заглушка: объект существует, id выдан, но ничего не рисуется. Этого
+// достаточно: логика (когда снимать, куда рисовать пятно) проверяется
+// числами, а не пикселями.
+RenderTexture2D LoadRenderTexture(int width, int height)
+{
+    RenderTexture2D rt = { 0 };
+    rt.id = g_next_texture_id++;
+    rt.texture.id = g_next_texture_id++;
+    rt.texture.width = width;
+    rt.texture.height = height;
+    rt.texture.mipmaps = 1;
+    rt.texture.format = 7;
+    return rt;
+}
+
+void UnloadRenderTexture(RenderTexture2D target) { (void)target; }
+void BeginTextureMode(RenderTexture2D target) { (void)target; }
+void EndTextureMode(void) { }

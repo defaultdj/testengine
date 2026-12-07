@@ -28,7 +28,6 @@
 #define T_NPC_H
 
 #include "t_common.h"
-#include "t_cctv.h"
 
 #define TNPC_MAX_ROLES 8
 #define TNPC_NAME_MAX  40
@@ -71,20 +70,23 @@ typedef struct TNpcModel {
     ModelAnimation *anims;
     int            anim_count;
 
-    // Где голова — для пикселизации лица и для того, чтобы крутить ТОЛЬКО
-    // голову. Считается при загрузке (см. t_cctv.h).
-    TCctvHead      head;
+    // Где шея: высота, выше которой начинается голова (модельные метры).
+    // Крутится ВСЁ, что выше, — голова, волосы, шляпа одним куском.
+    float          neck_y;
 
-    // Какие меши — голова (бит на меш, до 32 мешей).
-    //
-    //  У моделей набора голова вынесена ОТДЕЛЬНЫМ мешем (Witch_Head,
-    //  Farmer_Head), и это спасение: поворот можно дать только ей.
-    //  Если крутить вершины по маске «внутри куба», на шее появляется щель —
-    //  голова отъезжает от воротника. Меш крутится целиком, щели нет.
-    unsigned int   head_mesh_mask;
-    // Локации uniform'ов «камеры». Один шейдер на всю игру, значит и
-    // ищем их один раз на роль.
-    TCctvLocs      cctv;
+    // Точка, вокруг которой крутится голова (центр шеи).
+    Vector3        neck_pivot;
+
+    // Центр головы для экранного квадрата с пикселями (мировые координаты
+    // считаются от модели каждый кадр).
+    Vector3        head_center;
+    float          head_height;      // метры модели
+
+    // Локации uniform'ов поворота головы в шейдере мира.
+    int            loc_turn;
+    int            loc_cut;
+    int            loc_mask;
+    bool           locs_ready;
 } TNpcModel;
 
 typedef struct TNpcSet {
@@ -130,7 +132,7 @@ const char *tnpc_role_from_id(const char *id);
 // выворачивается, как у совы.
 void tnpc_draw(TNpcSet *set, const TNpcModel *role,
                Vector3 position, float yaw, Color cloth, Color skin,
-               bool cctv, float head_yaw, const Camera3D *cam);
+               float head_yaw, const Camera3D *cam);
 
 // Матрица модели: масштаб, поворот, посадка ногами на пол.
 // Вынесена из tnpc_draw, чтобы её можно было ПРОВЕРИТЬ числами: взять
@@ -151,7 +153,7 @@ float tnpc_yaw_towards(Vector3 npc_pos, Vector3 player_pos);
 
 // Какие меши модели — голова (бит на меш). Вынесено наружу ради теста:
 // ошибка здесь поворачивает человека целиком, и это видно сразу.
-unsigned int find_head_meshes(const Model *model, const TCctvHead *head);
+float tnpc_neck_height(const Model *model);
 
 // Общее число треугольников во всех загруженных моделях (для тестов и для
 // отладочной строки — чтобы «оптимизация» была числом, а не обещанием).

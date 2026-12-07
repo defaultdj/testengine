@@ -631,173 +631,154 @@ static void test_shaders(void)
     CHECK(strstr(TR_WORLD_FS, "uniform float ambient;") != NULL);
 }
 
-// --- Камера: пикселизация лица -------------------------------------------------
+// --- Камера: квадрат с пикселями над лицом ------------------------------------
 static void test_cctv(void)
 {
     fprintf(stderr, "\n[камера: пиксели лица]\n");
 
-    // 1. Размер клетки на экране не зависит от расстояния.
-    //    Это главное свойство: «пиксель» должен быть одного размера в
-    //    пикселях экрана и вблизи, и издалека, иначе в двух метрах лицо
-    //    pixel-perfect, а в шаге — сплошное пятно.
+    Camera3D cam;
+    memset(&cam, 0, sizeof(cam));
+    cam.position = (Vector3){ 0.0f, 1.6f, 0.0f };
+    cam.target   = (Vector3){ 0.0f, 1.6f, -1.0f };
+    cam.up       = (Vector3){ 0.0f, 1.0f, 0.0f };
+    cam.fovy     = 60.0f;
+    cam.projection = CAMERA_PERSPECTIVE;
+
+    // 1. Квадрат закрывает голову и НЕ растёт бесконечно.
+    //    Ошибка в этом месте видна сразу: либо пятно размером с точку, либо
+    //    на пол-экрана.
     {
-        float near_step = tcctv_step_for(1.0f, 60.0f, 720.0f);
-        float far_step  = tcctv_step_for(4.0f, 60.0f, 720.0f);
+        Vector3 head = { 0.0f, 1.65f, -2.0f };      // в двух метрах
 
-        CHECK(near_step > 0.0f);
-        CHECK(far_step > near_step);                        // вдали клетка крупнее в мире
-        CHECK(fabsf(far_step/near_step - 4.0f) < 0.01f);     // но на экране та же
+        Rectangle r = tcctv_box_for(head, 0.25f, cam, 1280, 720);
 
-        // Клетка в 9 px на экране 720: 9/720 = 1.25% высоты кадра.
-        float frame_h = 2.0f*4.0f*tanf(60.0f*0.5f*3.14159265f/180.0f);
-        CHECK(fabsf(far_step - 0.0125f*frame_h) < 0.001f);
+        CHECK(r.width > 1.0f);
+        CHECK(fabsf(r.width - r.height) < 0.01f);           // это КВАДРАТ
+        CHECK(r.width < 720.0f*0.55f + 1.0f);               // не на пол-экрана
 
-        // Защита от мусора на входе: нулевой экран и нулевой угол не делят на ноль.
-        CHECK(tcctv_step_for(2.0f, 60.0f, 0.0f) > 0.0f);
-        CHECK(isfinite(tcctv_step_for(0.0f, 0.0f, 0.0f)));
+        // Голова 25 см в двух метрах при 60°: высота кадра ~2.31 м, значит
+        // на 720 px это ~78 px, с запасом 1.35 -> ~105 px.
+        CHECK(r.width > 60.0f && r.width < 160.0f);
+
+        // Ближе — крупнее, дальше — мельче. Линейно, без сюрпризов.
+        Rectangle near_r = tcctv_box_for((Vector3){ 0, 1.65f, -1.0f }, 0.25f, cam, 1280, 720);
+        Rectangle far_r  = tcctv_box_for((Vector3){ 0, 1.65f, -4.0f }, 0.25f, cam, 1280, 720);
+
+        CHECK(near_r.width > r.width);
+        CHECK(far_r.width < r.width);
+        CHECK(fabsf(near_r.width/far_r.width - 4.0f) < 0.2f);
+
+        // Клампы: вплотную не больше 55% экрана, издалека не меньше 14 px.
+        Rectangle close_r = tcctv_box_for((Vector3){ 0, 1.65f, -0.1f }, 0.25f, cam, 1280, 720);
+        CHECK(close_r.width <= 720.0f*0.55f + 1.0f);
+
+        Rectangle tiny = tcctv_box_for((Vector3){ 0, 1.65f, -60.0f }, 0.25f, cam, 1280, 720);
+        CHECK(tiny.width >= 14.0f);
+
+        // Мусор на входе не даёт мусор на выходе.
+        Rectangle bad = tcctv_box_for(head, 0.0f, cam, 1280, 720);
+        CHECK(bad.width == 0.0f);
+
+        bad = tcctv_box_for(head, 0.25f, cam, 0, 0);
+        CHECK(bad.width == 0.0f);
     }
 
-    // 2. Полуразмеры головы в клетках: пятно должно закрывать голову
-    //    ЦЕЛИКОМ, но не больше. Раньше в шейдере стояли жёсткие «6 клеток» —
-    //    и лицо было закрыто наполовину.
+    // 2. Пятно проявляется и гаснет, а не щёлкает.
+    //    Появление быстрое (0.12 с), исчезновение медленнее (0.25 с):
+    //    быстрый вход — отзывчивость, медленный выход — аккуратность.
     {
-        TCctvHead h;
-        memset(&h, 0, sizeof(h));
-        h.ready = true;
-        h.cx = 0.0f; h.cz = 0.0f;
-        h.y0 = 1.55f; h.y1 = 1.79f;      // голова 24 см (файл Witch)
-        h.radius = 0.10f;
+        TCctv c;
+        memset(&c, 0, sizeof(c));
 
-        float step = 0.01f;               // клетка 1 см
-        float cells[3] = { 0 };
-        tcctv_box_cells(&h, step, cells);
+        Rectangle box = { 100, 100, 80, 80 };
 
-        // По высоте 24 см = 24 клетки плюс полклетки запаса.
-        CHECK(cells[1] > 24.0f && cells[1] < 26.0f);
-        // По ширине вдвое с запасом: радиус 10 см -> 20 см.
-        CHECK(cells[0] > 20.0f && cells[0] < 22.0f);
-        CHECK(fabsf(cells[0] - cells[2]) < 0.01f);      // пятно круглое по горизонтали
+        tcctv_set_rect(&c, box, 3, "Травница", 0.06f);      // половина входа
+        CHECK(c.appear > 0.2f && c.appear < 0.8f);
 
-        CHECK(tcctv_cells_across(&h, step) == 24);
+        // Вход идёт плавно, за один кадр не проскакивает насквозь:
+        // рост монотонный, к единице подходит за несколько кадров.
+        float prev = c.appear;
+        for (int i = 0; i < 3; i++)
+        {
+            tcctv_set_rect(&c, box, 3, "Травница", 0.06f);
+            CHECK(c.appear >= prev);
+            prev = c.appear;
+        }
+        CHECK(c.appear > 0.9f);
 
-        // Мелкая сетка (клетка 1 мм) — много клеток, но всё ещё конечное число.
-        float fine[3] = { 0 };
-        tcctv_box_cells(&h, 0.001f, fine);
-        CHECK(fine[1] > 200.0f && fine[1] < 300.0f);
+        // Пропажа: гаснет медленнее, чем появлялось.
+        TCctv e;
+        memset(&e, 0, sizeof(e));
+        tcctv_set_rect(&e, box, 3, "Травница", 1.0f);
+        CHECK(e.appear > 0.99f);
+
+        Rectangle none = { 0 };
+        tcctv_set_rect(&e, none, -1, "", 0.06f);
+        CHECK(e.appear < 0.99f && e.appear > 0.5f);          // ещё видно
+        CHECK(strcmp(e.name, "Травница") != 0);              // имя уже сброшено
+
+        // Совсем погасло — ноль, а не «почти ноль» навсегда.
+        for (int i = 0; i < 40; i++) tcctv_set_rect(&e, none, -1, "", 0.1f);
+        CHECK(e.appear == 0.0f);
+
+        // Смена человека — пятно проявляется заново, а не переезжает.
+        TCctv s2;
+        memset(&s2, 0, sizeof(s2));
+        tcctv_set_rect(&s2, box, 1, "Первый", 1.0f);
+        CHECK(s2.appear > 0.99f);
+        tcctv_set_rect(&s2, box, 2, "Второй", 0.01f);
+        CHECK(s2.appear < 0.2f);
     }
 
-    // 3. Кость головы находится по имени, а не по «верхней четверти».
-    //    У модели в высокой шляпе верхняя четверть — это шляпа: если
-    //    пикселизировать её, лицо остаётся открытым.
+    // 3. Шея находится по самому узкому месту выше пояса.
+    //    Ошибка здесь = поворачивается всё тело (шея на полу) или одна
+    //    шляпа (шея под шляпой). Оба варианта уже были в игре.
     {
-        Model model;
-        memset(&model, 0, sizeof(model));
-
-        BoneInfo bones[3];
-        memset(bones, 0, sizeof(bones));
-        snprintf(bones[0].name, sizeof(bones[0].name), "Root");    bones[0].parent = -1;
-        snprintf(bones[1].name, sizeof(bones[1].name), "Chest");   bones[1].parent = 0;
-        snprintf(bones[2].name, sizeof(bones[2].name), "mixamorig:Head");
-        bones[2].parent = 1;
-
-        Transform pose[3];
-        memset(pose, 0, sizeof(pose));
-        for (int i = 0; i < 3; i++) { pose[i].scale = (Vector3){ 1, 1, 1 }; }
-
-        pose[0].translation = (Vector3){ 0.0f, 0.90f, 0.0f };
-        pose[1].translation = (Vector3){ 0.0f, 0.50f, 0.0f };
-        pose[2].translation = (Vector3){ 0.0f, 0.20f, 0.0f };   // 0.9+0.5+0.2 = 1.6
-
-        model.skeleton.boneCount = 3;
-        model.skeleton.bones = bones;
-        model.skeleton.bindPose = pose;
+        // Простая фигура: ноги до 0.9, туловище до 1.45 (широкое),
+        // шея 1.45..1.6 (узкая), голова 1.6..1.9 (шире шеи).
+        float v[] = {
+            -0.05f, 0.00f, 0.0f,   0.05f, 0.90f, 0.0f,     // ноги
+            -0.25f, 0.90f, 0.0f,   0.25f, 1.45f, 0.0f,     // туловище
+            -0.05f, 1.45f, 0.0f,   0.05f, 1.60f, 0.0f,     // шея
+            -0.12f, 1.60f, 0.0f,   0.12f, 1.90f, 0.0f,     // голова
+        };
 
         Mesh mesh;
         memset(&mesh, 0, sizeof(mesh));
-        model.meshes = &mesh;
-        model.meshCount = 0;              // габаритов нет — только скелет
-
-        TCctvHead h = tcctv_find_head(&model);
-
-        // Без габаритов функция честно говорит «не знаю»: рисовать пятно
-        // там, где нет модели, некуда.
-        CHECK(!h.ready || h.y0 > 1.4f);
-    }
-
-    // 4. Без модели — не падаем и не рисуем.
-    {
-        TCctvHead h = tcctv_find_head(NULL);
-        CHECK(!h.ready);
-
-        float cells[3] = { -1, -1, -1 };
-        tcctv_box_cells(NULL, 0.01f, cells);
-        CHECK(cells[0] == -1.0f);          // не тронули чужой массив
-
-        CHECK(tcctv_cells_across(NULL, 0.01f) == 0);
-    }
-
-    // 4b. Меш головы: поворачиваем ТОЛЬКО его.
-    //     У моделей набора голова вынесена отдельным мешем. Ошибка здесь
-    //     (или «крутить всё») видна на экране как человек, развернувшийся
-    //     целиком, — то есть как в игре до этой правки.
-    {
-        TCctvHead h;
-        memset(&h, 0, sizeof(h));
-        h.ready = true;
-        h.y0 = 1.55f; h.y1 = 1.79f;
-
-        // Два меша: тело (от пола до плеч) и голова (только сверху).
-        float body_v[] = { -0.2f, 0.0f, 0.0f,  0.2f, 1.5f, 0.0f };
-        float head_v[] = { -0.1f, 1.55f, 0.0f,  0.1f, 2.05f, 0.0f };
-
-        Mesh meshes[2];
-        memset(meshes, 0, sizeof(meshes));
-        meshes[0].vertices = body_v;
-        meshes[0].vertexCount = 2;
-        meshes[1].vertices = head_v;
-        meshes[1].vertexCount = 2;
+        mesh.vertices = v;
+        mesh.vertexCount = 8;
 
         Model model;
         memset(&model, 0, sizeof(model));
-        model.meshes = meshes;
-        model.meshCount = 2;
+        model.meshes = &mesh;
+        model.meshCount = 1;
 
-        unsigned int mask = find_head_meshes(&model, &h);
-        CHECK(mask == (1u << 1));            // голова, а не тело
+        float neck = tnpc_neck_height(&model);
 
-        // Модель одним куском: самый высокий меш начинается от пола —
-        // значит поворачивать его нельзя, крутить человека целиком глупо.
-        float whole_v[] = { 0.0f, 0.0f, 0.0f,  0.0f, 2.05f, 0.0f };
-        meshes[0].vertices = whole_v;
-        meshes[1].vertexCount = 0;
-        CHECK(find_head_meshes(&model, &h) == 0);
+        fprintf(stderr, "  шея найдена на %.2f м\n", (double)neck);
+        CHECK(neck > 1.40f && neck < 1.65f);
 
-        CHECK(find_head_meshes(NULL, &h) == 0);
-        CHECK(find_head_meshes(&model, NULL) == 0);
+        // Без данных — ноль, а не случайное число: ноль означал бы
+        // «крутить всё, что выше пола», то есть всё тело.
+        CHECK(tnpc_neck_height(NULL) == 0.0f);
+
+        Mesh empty;
+        memset(&empty, 0, sizeof(empty));
+        Model m2;
+        memset(&m2, 0, sizeof(m2));
+        m2.meshes = &empty;
+        m2.meshCount = 1;
+        CHECK(tnpc_neck_height(&m2) == 0.0f);
     }
 
-    // 5. Размер клетки не выходит за разумные пределы.
+    // 4. Шейдер умеет поворот головы. Если uniform переименовать в шейдере
+    //    и забыть в C (или наоборот), поворот молча перестанет работать.
     {
-        tcctv_set_cell_px(9.0f);
-        CHECK(fabsf(tcctv_cell_px() - 9.0f) < 0.001f);
-
-        tcctv_set_cell_px(0.1f);
-        CHECK(tcctv_cell_px() >= 2.0f);    // меньше 2 px — уже не видно
-
-        tcctv_set_cell_px(1000.0f);
-        CHECK(tcctv_cell_px() <= 64.0f);   // больше 64 px — уже «стёрли лицо»
-
-        tcctv_set_cell_px(9.0f);
-    }
-
-    // 6. Шейдер знает про пятно. Если uniform назвать в шейдере иначе, чем
-    //    в C, пикселизация молча не включится — и это будет «фича не работает».
-    {
-        extern const char *TR_WORLD_FS;
-        CHECK(strstr(TR_WORLD_FS, "uniform int   cctvMask;") != NULL);
-        CHECK(strstr(TR_WORLD_FS, "uniform vec3  cctvSize;") != NULL);
-        CHECK(strstr(TR_WORLD_FS, "uniform vec3  cctvMin;") != NULL);
-        CHECK(strstr(TR_WORLD_FS, "uniform float cctvStep;") != NULL);
+        extern const char *TR_WORLD_VS;
+        CHECK(strstr(TR_WORLD_VS, "uniform mat4  headTurn;") != NULL);
+        CHECK(strstr(TR_WORLD_VS, "uniform float headCut;") != NULL);
+        CHECK(strstr(TR_WORLD_VS, "uniform int   headMask;") != NULL);
+        CHECK(strstr(TR_WORLD_VS, "p.y > headCut") != NULL);
     }
 }
 

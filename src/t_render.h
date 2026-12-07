@@ -37,6 +37,11 @@ typedef struct TRenderState {
 
     bool     ready;
 
+    // Снимок маленькой области экрана (пятно на лице).
+    int      loc_capture;
+    int      loc_capture_rect;
+    int      loc_capture_screen;
+
     // «Материал по умолчанию» для процедурных мешей
     Material default_material;
 } TRenderState;
@@ -62,6 +67,14 @@ Material trend_make_material(TRenderState *rs, Texture2D diffuse);
 //
 //  Пустые (нулевые) матрицы не выставляем: это заведомо неверное место.
 void trend_apply_mesh_matrices(Material *mat, Matrix matModel, Matrix mvp);
+
+// Включить/выключить «снимаем маленькое окошко экрана».
+//
+//  rect — область в пикселях экрана, screen_w/h — размер экрана. При
+//  включении шейдер рисует в цель только эту область, растянув её на всю
+//  цель: из 32x32 получается честный кусочек кадра вокруг головы.
+void trend_set_capture(TRenderState *rs, bool on, Rectangle rect,
+                       float screen_w, float screen_h);
 
 // Освободить материал, НЕ трогая шейдер и текстуры.
 // Важно: raylib-овский UnloadMaterial выгружает и шейдер, и все текстуры

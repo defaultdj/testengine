@@ -326,13 +326,32 @@ static void load_role(TNpcSet *set, int slot, const char *file)
         TLOG_WARN("NPC '%s': шейдер игры не передан — лица не пикселизуются", file);
     }
 
-    // Голова: где она и какого размера. Нужна для пикселизации лица.
-    // Локации uniform'ов ищем ПОСЛЕ подмены шейдера: у штатного шейдера
-    // raylib их нет и они остались бы -1.
-    m->head = tcctv_find_head(&m->model);
-    m->head_mesh_mask = find_head_meshes(&m->model, &m->head);
-    m->cctv = tcctv_locations(m->model.materialCount > 0 ? m->model.materials[0].shader
-                                                         : (Shader){ 0 });
+    // Шея: выше неё всё крутится как голова (голова + волосы + шляпа).
+    m->neck_y = tnpc_neck_height(&m->model);
+
+    m->neck_pivot = (Vector3){ 0.0f, m->neck_y, 0.0f };
+
+    // Центр головы и её высота — для экранного квадрата с пикселями.
+    // Голова = всё выше шеи, значит её верх — верх модели, а низ — шея.
+    m->head_height = m->height - m->neck_y;
+
+    if (m->head_height < 0.12f) m->head_height = 0.12f;
+
+    m->head_center = (Vector3){ 0.0f, (m->neck_y + m->height)*0.5f, 0.0f };
+
+    // Локации uniform'ов поворота головы. Ищем ПОСЛЕ подмены шейдера.
+    {
+        Shader sh = (m->model.materialCount > 0) ? m->model.materials[0].shader
+                                                 : (Shader){ 0 };
+
+        if (sh.id > 0 && sh.locs)
+        {
+            m->loc_turn = GetShaderLocation(sh, "headTurn");
+            m->loc_cut  = GetShaderLocation(sh, "headCut");
+            m->loc_mask = GetShaderLocation(sh, "headMask");
+            m->locs_ready = true;
+        }
+    }
 
     // Реквизит (меч, посох) не привязан к скелету и «летает» рядом —
     // выбрасываем до того, как считать габариты.
@@ -440,58 +459,113 @@ static void load_role(TNpcSet *set, int slot, const char *file)
 // -----------------------------------------------------------------------------
 //  Инициализация
 // -----------------------------------------------------------------------------
-// Какие меши — голова.
+// Где у модели шея: высота, выше которой начинается голова.
 //
-//  У моделей набора голова вынесена отдельным мешем (в наших файлах это
-//  "Cube.024" — там же волосы и шляпа). Поворот даём ТОЛЬКО ему: если
-//  крутить вершины по маске «внутри куба», на шее появляется щель — голова
-//  отъезжает от воротника. Меш крутится целиком, щели нет, и шляпа едет
-//  вместе с головой, как и должна.
+//  Всё, что выше этой плоскости, крутится вместе — голова, волосы, шляпа.
+//  Так сделано после двух неудач:
 //
-//  Как узнать этот меш, не зная имён (экспортёры зовут их "Cube.024"):
-//  берём тот, у которого САМАЯ ВЫСОКАЯ точка. У человека это всегда голова
-//  — она выше плеч и туловища. Проверяем только, что этот меш не начинается
-//  от пола: иначе «головой» окажется модель, слепленная одним куском, и
-//  повернулся бы весь человек.
-unsigned int find_head_meshes(const Model *model, const TCctvHead *head)
+//   * крутили один меш — поехала ОДНА ШЛЯПА, потому что шляпа и голова
+//     лежат в файле разными мешами;
+//   * красили вершины по маске в шейдере — мозаика ложилась на шею и
+//     воротник.
+//
+//  Высоту берём по геометрии, а не по имени: шея — это самое узкое место
+//  в верхней половине модели. Идём слоями по 1 см снизу вверх и ищем
+//  минимум ширины выше середины роста. У человека там всегда шея: уже неё
+//  ничего нет ни в плечах, ни в голове.
+float tnpc_neck_height(const Model *model)
 {
-    if (!model || !head || !head->ready) return 0;
+    if (!model || model->meshCount <= 0) return 0.0f;
 
-    int best = -1;
-    float best_top = -1e9f;
+    float ymin = 1e9f, ymax = -1e9f;
 
-    for (int i = 0; i < model->meshCount && i < 32; i++)
+    for (int i = 0; i < model->meshCount; i++)
     {
         const Mesh *m = &model->meshes[i];
         if (!m->vertices || m->vertexCount <= 0) continue;
 
-        float top = -1e9f;
-
         for (int v = 0; v < m->vertexCount; v++)
         {
             float y = m->vertices[v*3 + 1];
-            if (y > top) top = y;
+            if (y < ymin) ymin = y;
+            if (y > ymax) ymax = y;
+        }
+    }
+
+    if (ymax - ymin < 0.3f) return 0.0f;
+
+    const float step = 0.01f;
+
+    float best_y = ymax - (ymax - ymin)*0.12f;
+    float best_w = 1e9f;
+
+    // Срез строим ПО ТРЕУГОЛЬНИКАМ, а не по вершинам.
+    //
+    //  Считать «ширину вершин в слое» нельзя: грани у моделей крупные, и
+    //  шея представлена парой вершин, между которыми 15 см. Слой между ними
+    //  пустой, и поиск «самого узкого слоя» находил либо талию (1.04 м),
+    //  либо макушку (1.89 м) — оба раза мимо.
+    //
+    //  Пересечение треугольника с горизонтальной плоскостью даёт точный
+    //  срез: где тело в этом месте реально начинается и кончается.
+    // Диапазон поиска: от 68% до 88% роста.
+    //
+    //  Ниже 68% — талия, она тоже узкая (искали и находили её).
+    //  Выше 88% — макушка и кончик шляпы: на настоящих файлах «самое узкое
+    //  место» оказывалось ровно кончиком шляпы (ширина 1.6 см на 2.04 м).
+    //  Между ними лежит шея — единственное узкое место над плечами.
+    for (float y = ymin + (ymax - ymin)*0.68f;
+         y < ymin + (ymax - ymin)*0.88f; y += step)
+    {
+        float lo = 1e9f, hi = -1e9f;
+
+        for (int i = 0; i < model->meshCount; i++)
+        {
+            const Mesh *m = &model->meshes[i];
+            if (!m->vertices) continue;
+
+            int tris = m->indices ? m->triangleCount : (m->vertexCount/3);
+
+            for (int t = 0; t < tris; t++)
+            {
+                float p[3][3];
+
+                for (int k = 0; k < 3; k++)
+                {
+                    int idx = m->indices ? (int)m->indices[t*3 + k] : (t*3 + k);
+                    if (idx < 0 || idx >= m->vertexCount) { idx = 0; }
+
+                    p[k][0] = m->vertices[idx*3 + 0];
+                    p[k][1] = m->vertices[idx*3 + 1];
+                    p[k][2] = m->vertices[idx*3 + 2];
+                }
+
+                // Пересечение каждой стороны с плоскостью y.
+                for (int k = 0; k < 3; k++)
+                {
+                    const float *a = p[k];
+                    const float *b = p[(k + 1) % 3];
+
+                    if ((a[1] - y)*(b[1] - y) > 0.0f) continue;   // сторона не пересекает
+                    if (fabsf(a[1] - b[1]) < 1e-6f) continue;     // сторона лежит в плоскости
+
+                    float f = (y - a[1])/(b[1] - a[1]);
+                    float x = a[0] + (b[0] - a[0])*f;
+
+                    if (x < lo) lo = x;
+                    if (x > hi) hi = x;
+                }
+            }
         }
 
-        if (top > best_top) { best_top = top; best = i; }
+        if (lo > hi) continue;
+
+        float w = hi - lo;
+
+        if (w < best_w) { best_w = w; best_y = y; }
     }
 
-    if (best < 0) return 0;
-
-    // Меш должен начинаться около головы, а не от пола: у модели одним
-    // куском «самый высокий» — это всё тело, и крутить его нельзя.
-    float bottom = 1e9f;
-
-    const Mesh *m = &model->meshes[best];
-    for (int v = 0; v < m->vertexCount; v++)
-    {
-        float y = m->vertices[v*3 + 1];
-        if (y < bottom) bottom = y;
-    }
-
-    if (bottom < head->y0 - 0.20f) return 0;
-
-    return 1u << best;
+    return best_y;
 }
 
 void tnpc_init(TNpcSet *set, const char *asset_dir, const Shader *world_shader)
@@ -646,7 +720,7 @@ Matrix tnpc_model_matrix(const TNpcModel *role, Vector3 position, float yaw)
 
 void tnpc_draw(TNpcSet *set, const TNpcModel *role,
                Vector3 position, float yaw, Color cloth, Color skin,
-               bool cctv, float head_yaw, const Camera3D *cam)
+               float head_yaw, const Camera3D *cam)
 {
     if (!set) return;
 
@@ -658,27 +732,9 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
 
     Matrix mat = tnpc_model_matrix(role, position, yaw);
 
-    // Шаг пикселя и «камера включена» считаем ЗДЕСЬ, один раз на человека:
-    //   * шаг — из расстояния до камеры и угла обзора, чтобы клетка была
-    //     одинаковой на экране и вблизи, и издалека;
-    //   * координаты головы — в «метрах модели», а не мира: матрица модели
-    //     уже возит её по свету, а шейдер подменяет вершину ДО матрицы.
-    float cctv_step = 0.0f;
-
-    if (cctv && role->head.ready)
-    {
-        // Камера кадра. Если её не передали — восстанавливаем из матрицы
-        // вида rlgl (позиция и направление там есть, угол обзора — «60»).
-        Camera3D fallback = rl_camera();
-        Camera3D view = cam ? *cam : fallback;
-
-        // Низ головы в мире: та же матрица, что возит модель — переводим
-        // точку в «метрах модели» в мир, а не угадываем тригонометрией.
-        Vector3 head_world = Vector3Transform((Vector3){ 0.0f, role->head.y0, 0.0f }, mat);
-
-        float dist = Vector3Distance(view.position, head_world);
-        cctv_step = tcctv_step_for(dist, view.fovy, (float)GetScreenHeight());
-    }
+    // Про пиксели здесь ничего: пятно рисуется отдельно по готовому кадру
+    // (см. t_cctv.h). Модель о нём не знает — лицо закрывают НА кадре, а не
+    // красят в меше.
 
     // ПОЧЕМУ НЕ DrawMesh, А ВРУЧНУЮ.
     //
@@ -702,15 +758,6 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
     Matrix mvp = MatrixMultiply(MatrixMultiply(matModel, rlGetMatrixModelview()),
                                 rlGetMatrixProjection());
 
-    // Локации uniform'ов ищем один раз на роль (они часть шейдера, а он
-    // один на всю игру).
-    if (role->cctv.loc_min == -1 && role->cctv.loc_step == -1 && role->cctv.loc_mask == -1)
-        ((TNpcModel *)role)->cctv =
-            tcctv_locations(role->model.materialCount > 0 ? role->model.materials[0].shader
-                                                          : (Shader){ 0 });
-
-    bool cctv_on = (cctv_step > 0.0f);
-
     // Насколько голова повёрнута относительно тела. Знак: матрица модели
     // уже повёрнута на yaw, значит доворот головы — это разница между
     // «куда смотреть» и yaw, приведённая к -π..π.
@@ -729,9 +776,18 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
     // Точка вращения — основание головы (кость Head), по центру головы.
     // Не (0,0,0): у моделей голова чуть впереди и вбок, и вращение вокруг
     // начала координат уводило бы лицо в сторону.
-    Vector3 head_pivot = { role->head.cx, role->head.y0, role->head.cz };
+    // Точка вращения — шея. Не (0,0,0): тогда голова крутилась бы вокруг
+    // пола и уезжала в сторону.
+    Vector3 head_pivot = role->neck_pivot;
 
-    if (!role->head.ready) head_turn_rad = 0.0f;
+    if (role->neck_y <= 0.05f) head_turn_rad = 0.0f;
+
+    // Поворот вокруг шеи. Матрица считается ОДИН раз на человека, её
+    // получает шейдер: вершины выше шеи крутятся, остальные стоят.
+    Matrix head_turn = MatrixMultiply(
+        MatrixMultiply(MatrixTranslate(head_pivot.x, head_pivot.y, head_pivot.z),
+                       MatrixRotateY(head_turn_rad)),
+        MatrixTranslate(-head_pivot.x, -head_pivot.y, -head_pivot.z));
 
     for (int k = 0; k < role->model.meshCount; k++)
     {
@@ -762,37 +818,26 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
 
         rlEnableShader(material.shader.id);
 
-        // Доворот ТОЛЬКО головы.
+        // Поворот головы: всё, что выше шеи, крутится вокруг шеи.
         //
-        //  Тело стоит, как поставлено по карте, а голова ищет глазами того,
-        //  кто подошёл. Раньше на игрока разворачивалось всё тело, будто
-        //  человека крутят снаружи.
-        //
-        //  Крутить надо В MVP, а не в matModel.
-        //
-        //  Позицию вершины на экране считает gl_Position = mvp*vertex.
-        //  matModel в шейдере отвечает за место фрагмента (свет). Подмена
-        //  одного matModel не двигает ни одного пикселя — именно поэтому в
-        //  игре голова не поворачивалась, хотя код «поворачивал».
-        Matrix head_turn = MatrixMultiply(
-            MatrixMultiply(MatrixTranslate(head_pivot.x, head_pivot.y, head_pivot.z),
-                           MatrixRotateY(head_turn_rad)),
-            MatrixTranslate(-head_pivot.x, -head_pivot.y, -head_pivot.z));
-
-        // Крутим MVP только у меша головы: у остальных mvp_turned == mvp.
-        bool is_head = (role->head_mesh_mask & (1u << (k < 32 ? k : 31))) != 0;
-
-        Matrix mvp_turned = (head_turn_rad != 0.0f && is_head)
-                                ? MatrixMultiply(head_turn, mvp) : mvp;
+        //  Делается В ШЕЙДЕРЕ, а не матрицей на CPU: меш один на всё тело,
+        //  и повернуть «половину меша» матрицей нельзя. Поворот одного
+        //  МЕША уже проверяли в игре — поехала одна шляпа, потому что шляпа
+        //  и голова лежат в файле разными мешами. В шейдере режем по высоте,
+        //  и голова, волосы и шляпа крутятся вместе, как в жизни.
+        if (role->locs_ready && head_turn_rad != 0.0f)
+        {
+            if (role->loc_turn != -1) rlSetUniformMatrix(role->loc_turn, head_turn);
+            if (role->loc_cut  != -1) rlSetUniform(role->loc_cut, &role->neck_y,
+                                                   SHADER_UNIFORM_FLOAT, 1);
+            if (role->loc_mask != -1) rlSetUniform(role->loc_mask, &(int){ 1 },
+                                                   SHADER_UNIFORM_INT, 1);
+        }
 
         // Матрицы места материала — тем же кодом, что и raylib в DrawMesh.
         // Берём из t_render.c, чтобы не завести вторую копию и не разойтись
         // с ней в знаке транспонирования.
-        trend_apply_mesh_matrices(&role->model.materials[mi], matModel, mvp_turned);
-
-        // Пикселизация головы. Ставим на каждый материал (у головы могут
-        // быть кожа, волосы и шляпа — три разных материала).
-        tcctv_apply_locs(role->cctv, role->head, cctv_step, cctv_on);
+        trend_apply_mesh_matrices(&role->model.materials[mi], matModel, mvp);
 
         if (material.shader.locs)
         {
@@ -841,10 +886,11 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
         if (material.maps && material.maps[MATERIAL_MAP_DIFFUSE].texture.id > 0)
             rlDisableTexture();
 
-        // Выключаем «камеру»: следующий меш (стена, трава, другой человек)
-        // обязан рисоваться как обычно. Забыть это — значит превратить в
-        // пиксели весь мир после первого NPC.
-        tcctv_apply_locs(role->cctv, role->head, cctv_step, false);
+        // Выключаем поворот головы: следующий меш (стена, трава, другой
+        // человек) обязан рисоваться как обычно. Забыть это — значит
+        // повернуть голову всему миру после первого NPC.
+        if (role->locs_ready && role->loc_mask != -1)
+            rlSetUniform(role->loc_mask, &(int){ 0 }, SHADER_UNIFORM_INT, 1);
 
         rlDisableShader();
     }

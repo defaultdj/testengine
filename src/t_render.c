@@ -31,6 +31,10 @@ bool trend_init(TRenderState *rs)
     rs->loc_gamma       = GetShaderLocation(rs->world_shader, "gamma");
     rs->loc_light_count = GetShaderLocation(rs->world_shader, "lightCount");
 
+    rs->loc_capture        = GetShaderLocation(rs->world_shader, "capture");
+    rs->loc_capture_rect   = GetShaderLocation(rs->world_shader, "captureRect");
+    rs->loc_capture_screen = GetShaderLocation(rs->world_shader, "captureScreen");
+
     char name[32];
     for (int i = 0; i < TR_MAX_LIGHTS; i++)
     {
@@ -124,4 +128,23 @@ void trend_apply_mesh_matrices(Material *mat, Matrix matModel, Matrix mvp)
     if (loc_model != -1) rlSetUniformMatrix(loc_model, matModel);
     if (loc_normal != -1)
         rlSetUniformMatrix(loc_normal, MatrixTranspose(MatrixInvert(matModel)));
+}
+
+void trend_set_capture(TRenderState *rs, bool on, Rectangle rect,
+                       float screen_w, float screen_h)
+{
+    if (!rs || !rs->ready) return;
+
+    int flag = on ? 1 : 0;
+    float r[4] = { rect.x, rect.y, rect.width, rect.height };
+    float sc[2] = { screen_w, screen_h };
+
+    if (rs->loc_capture != -1)
+        SetShaderValue(rs->world_shader, rs->loc_capture, &flag, SHADER_UNIFORM_INT);
+
+    if (rs->loc_capture_rect != -1)
+        SetShaderValue(rs->world_shader, rs->loc_capture_rect, r, SHADER_UNIFORM_VEC4);
+
+    if (rs->loc_capture_screen != -1)
+        SetShaderValue(rs->world_shader, rs->loc_capture_screen, sc, SHADER_UNIFORM_VEC2);
 }

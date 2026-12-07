@@ -66,6 +66,13 @@ typedef struct RenderTexture2D {
     Texture2D texture, depth;
 } RenderTexture2D;
 
+// Render-texture: в заглушке достаточно того, что объект «есть» и что
+// Begin/End не падают. Пиксели не рисуются — GL тут нет.
+RenderTexture2D LoadRenderTexture(int width, int height);
+void UnloadRenderTexture(RenderTexture2D target);
+void BeginTextureMode(RenderTexture2D target);
+void EndTextureMode(void);
+
 typedef struct Shader { unsigned int id; int *locs; } Shader;
 
 typedef struct MaterialMap {

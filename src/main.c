@@ -23,6 +23,7 @@
 #include "t_props.h"
 #include "t_qmap.h"
 #include "t_interact.h"
+#include "t_cctv.h"
 #include "t_npc.h"
 #include "t_dialog.h"
 #include "t_inventory.h"
@@ -46,6 +47,7 @@ typedef struct TEngine {
     TAssetSet   assets;
     TSpriteBank sprites;          // спрайты травы ("кресты")
     TNpcSet     npcs;             // модели людей: травница, торговец
+    TCctv       cctv;             // квадрат с пикселями поверх лица
     TInteract   interact;
     TQuests     quests;
     TDialogBank dialogs;
@@ -222,6 +224,10 @@ static bool engine_init(TEngine *e)
 
     // Шейдер мира
     trend_init(&e->render);
+
+    // Квадрат с пикселями: один маленький снимок 32x32, из которого и
+    // собирается пятно (см. t_cctv.h).
+    tcctv_init(&e->cctv);
 
     // Текстуры (файлы + процедурные)
     char assets_dir[1100];
@@ -696,6 +702,7 @@ static void engine_shutdown(TEngine *e)
     EnableCursor();
     taudio_shutdown(&e->audio);
     tnpc_shutdown(&e->npcs);
+    tcctv_shutdown(&e->cctv);
     tasset_shutdown(&e->assets);
     thud_shutdown(&e->hud);
     tworld_shutdown(&e->world);
@@ -1423,6 +1430,73 @@ static void engine_frame(TEngine *e)
     BeginDrawing();
     ClearBackground(fog_color);
 
+    // ---- Куда наводимся и чьё лицо закрывать --------------------------------
+    //  Считаем ДО отрисовки: размер квадрата зависит от камеры этого кадра,
+    //  а рисуем мы его уже поверх всего.
+    Rectangle cctv_box = { 0 };
+    int cctv_target = -1;
+    const char *cctv_name = "";
+
+    if (!e->freelook && !e->dead && !e->interact.bag.open && !e->trade.open)
+    {
+        const TInterObject *who = tinter_focused(&e->interact);
+
+        if (who && who->kind == THING_NPC)
+        {
+            const TNpcModel *role = tnpc_role_model(&e->npcs, who->npc_role);
+
+            if (role && role->loaded)
+            {
+                // Голова в мире: центр головы на модели, переведённый в мир.
+                Vector3 head_local = role->head_center;
+                Matrix mat = tnpc_model_matrix(role, who->position, who->yaw);
+
+                Vector3 head_world = Vector3Transform(head_local, mat);
+                float head_size = role->head_height*role->scale;
+
+                cctv_box = tcctv_box_for(head_world, head_size, cam,
+                                         GetScreenWidth(), GetScreenHeight());
+
+                cctv_target = e->interact.focused;
+                cctv_name = who->title;
+            }
+        }
+    }
+
+    tcctv_set_rect(&e->cctv, cctv_box, cctv_target, cctv_name, GetFrameTime());
+
+    // ---- Снимок кусочка вокруг головы --------------------------------------
+    //  Рисуем В ТОТ ЖЕ кадр, но сначала в маленькую текстуру: там мир
+    //  рисуется сам по себе, без UI. Снимать «уже нарисованное» нельзя —
+    //  render-texture читает только то, что в него нарисовали.
+    bool captured = tcctv_capture_begin(&e->cctv);
+
+    // Мир рисуется ДВАЖДЫ, но только когда в кадре есть лицо, которое надо
+    // закрыть:
+    //   1) в 32x32-текстуру — из этого снимка собирается пятно;
+    //   2) на экран — как обычно.
+    //
+    //  Кадры без цели не платят ничего. Кадр с целью платит 32x32 — это
+    //  меньше, чем один спрайт травы.
+    if (captured)
+    {
+        // Снимок — это НЕ уменьшенный кадр, а маленькое окошко: в 32x32
+        // рисуется только область вокруг головы. Поэтому прямоугольник
+        // окна передаётся шейдеру как uniform.
+        Rectangle region = tcctv_region_for(&e->cctv, e->cctv.box);
+
+        trend_set_capture(&e->render, true,
+                          region, (float)GetScreenWidth(), (float)GetScreenHeight());
+
+        BeginMode3D(cam);
+        tworld_draw(&e->world);
+        EndMode3D();
+
+        trend_set_capture(&e->render, false, (Rectangle){ 0 }, 0.0f, 0.0f);
+
+        tcctv_capture_end(&e->cctv);
+    }
+
     BeginMode3D(cam);
 
     tworld_draw(&e->world);
@@ -1447,6 +1521,13 @@ static void engine_frame(TEngine *e)
     tworld_draw_torches(&e->world, cam, &e->textures);
 
     EndMode3D();
+
+    // ---- Квадрат с пикселями поверх лица -----------------------------------
+    //  Рисуется ПОВЕРХ мира и ПОД интерфейсом: рамка, подпись и меню должны
+    //  быть видны, а лицо — закрыто. Пока идёт разговор, пятно не нужно:
+    //  игрок и так знает, с кем говорит, и лицо в кадре крупным планом.
+    if (!e->dialog.open)
+        tcctv_draw(&e->cctv);
 
     if (e->dead)
     {
