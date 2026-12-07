@@ -1854,6 +1854,76 @@ static void test_audio(void)
         stub_mouse_set(640.0f, 360.0f);
     }
 
+    // ---- Сумка: «открыл, а окна нет» — страховки -----------------------------
+    {
+        // Три способа потерять окно, и все три должны лечиться сами.
+        TInventory *inv = &shared_bag_storage;
+
+        // 1) Позиция испорчена в сохранении: за правым краем экрана
+        tinv_init(inv);
+        inv->win_x = 5000.0f;
+        inv->win_y = 4000.0f;
+        tinv_open(inv);
+
+        CHECK(tinv_window_on_screen(inv));       // вернулось на экран
+        Rectangle r = tinv_window_rect(inv);
+        CHECK(r.x >= 0.0f && r.x + r.width <= (float)GetScreenWidth());
+        CHECK(r.y >= 0.0f && r.y + r.height <= (float)GetScreenHeight());
+
+        // 2) Позиция отрицательная — тоже не теряем
+        tinv_init(inv);
+        inv->win_x = -900.0f;
+        inv->win_y = -900.0f;
+        tinv_open(inv);
+        CHECK(tinv_window_on_screen(inv));
+
+        // 3) Окно тащат, оно упирается в край; отпускаем далеко в стороне —
+        //    окно остаётся на экране, а не «уезжает за мышью».
+        tinv_init(inv);
+        tinv_open(inv);
+
+        Rectangle t = tinv_title_rect(inv);
+        stub_mouse_end_frame();
+        stub_mouse_set(t.x + 30.0f, t.y + 8.0f);
+        stub_mouse_button(MOUSE_BUTTON_LEFT, true);
+        tinv_input(inv, NULL);
+
+        stub_mouse_end_frame();
+        stub_mouse_set(5000.0f, 5000.0f);        // мышью в угол монитора
+        tinv_input(inv, NULL);
+
+        stub_mouse_end_frame();
+        stub_mouse_button(MOUSE_BUTTON_LEFT, false);
+        tinv_input(inv, NULL);
+        stub_mouse_end_frame();
+
+        CHECK(tinv_window_on_screen(inv));
+        CHECK(inv->open);                         // и не закрылось само
+
+        stub_mouse_set(640.0f, 360.0f);
+    }
+
+    // ---- Сумка: крестик закрывает ТОЛЬКО по нажатию и отпусканию на нём ------
+    {
+        TInventory *inv = &shared_bag_storage;
+        tinv_init(inv);
+        tinv_open(inv);
+
+        Rectangle c = tinv_close_rect(inv);
+
+        // Отпустили над крестиком, НЕ нажимая на него (тащили окно) —
+        // окно закрываться не должно.
+        stub_mouse_end_frame();
+        stub_mouse_set(c.x + 5.0f, c.y + 5.0f);
+        stub_mouse_button(MOUSE_BUTTON_LEFT, true);
+        stub_mouse_end_frame();
+        stub_mouse_button(MOUSE_BUTTON_LEFT, false);
+        tinv_input(inv, NULL);
+        CHECK(inv->open);
+
+        stub_mouse_set(640.0f, 360.0f);
+    }
+
     // ---- Сумка: крестик закрывает -------------------------------------------
     {
         TInventory *inv = &shared_bag_storage;

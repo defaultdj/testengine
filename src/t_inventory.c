@@ -482,10 +482,31 @@ void tinv_open(TInventory *inv)
     inv->drag_slot = -1;
     inv->dragging = false;
     inv->hover_trash = 0;
+    inv->close_armed = false;
 
     // Первое открытие — окно по центру. Дальше оно остаётся там, куда его
     // перетащили: игрок сам выбрал место.
-    if (inv->win_x < 0.0f || inv->win_y < 0.0f) tinv_center_window(inv);
+    if (inv->win_x < 0.0f || inv->win_y < 0.0f)
+    {
+        inv->win_x = 0.0f;
+        inv->win_y = 0.0f;
+        tinv_center_window(inv);
+    }
+
+    // Позиция могла испортиться (сменили разрешение игры, свернули окно,
+    // утащили за край в прошлой версии). Если окно не видно — возвращаем
+    // его на экран, а не оставляем игрока с пустым местом.
+    if (!tinv_window_on_screen(inv))
+    {
+        TLOG_WARN("сумка: окно было вне экрана (%.0f,%.0f) — ставлю по центру",
+                  inv->win_x, inv->win_y);
+        tinv_center_window(inv);
+    }
+
+    Rectangle opened = tinv_window_rect(inv);
+    TLOG_DEBUG("сумка открыта: окно %.0f,%.0f %.0fx%.0f, экран %dx%d",
+               opened.x, opened.y, opened.width, opened.height,
+               GetScreenWidth(), GetScreenHeight());
 }
 
 void tinv_close(TInventory *inv)
@@ -496,6 +517,7 @@ void tinv_close(TInventory *inv)
     inv->holding = -1;
     inv->drag_slot = -1;
     inv->dragging = false;
+    inv->close_armed = false;
 }
 
 // -----------------------------------------------------------------------------
@@ -607,9 +629,14 @@ Rectangle tinv_window_rect(TInventory *inv)
     // Окно держим на экране ЦЕЛИКОМ.
     //
     // Раньше проверялось только «заголовок не ушёл», и окно можно было
-    // утащить так, что на экране оставалась одна полоска. Закрыл-открыл —
-    // и оно «пропало»: открывалось там же, за краем.
+    // утащить так, что на экране оставалась одна полоска.
     float sw = (float)GetScreenWidth(), sh = (float)GetScreenHeight();
+
+    // Экран может оказаться «нулевым» — например, в первый кадр, пока окно
+    // ещё не получило размер, или когда его свернули в трей. Деление и
+    // прижатие к нулю тогда дают мусор, который мы бы ЗАПОМНИЛИ и увезли
+    // окно за край навсегда. В такой кадр ничего не трогаем.
+    if (sw < 16.0f || sh < 16.0f) return r;
 
     if (r.width  > sw) r.width  = sw;     // окно шире экрана — прижимаем
     if (r.height > sh) r.height = sh;
@@ -625,6 +652,23 @@ Rectangle tinv_window_rect(TInventory *inv)
     inv->win_y = r.y;
 
     return r;
+}
+
+// Окно вообще видно? Если нет — ставим по центру.
+// Это последняя страховка: что бы ни случилось с сохранённой позицией
+// (смена разрешения, свёрнутое окно, что-то ещё), сумка обязана найтись.
+bool tinv_window_on_screen(TInventory *inv)
+{
+    if (!inv) return false;
+
+    Rectangle r = tinv_window_rect(inv);
+    float sw = (float)GetScreenWidth(), sh = (float)GetScreenHeight();
+
+    if (sw < 16.0f || sh < 16.0f) return true;   // не знаем размеров — не трогаем
+
+    // Хотя бы кусок окна с заголовком должен быть виден
+    return r.x < sw - 40.0f && r.y < sh - 30.0f &&
+           r.x + r.width > 40.0f && r.y + r.height > 30.0f;
 }
 
 Rectangle tinv_title_rect(TInventory *inv)
@@ -864,11 +908,26 @@ bool tinv_input(TInventory *inv, THealth *health)
     }
 
     // ---- Крестик в заголовке -------------------------------------------------
-    if (CheckCollisionPointRec(mouse, tinv_close_rect(inv)) &&
-        IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
+    //  Жмём и отпускаем ВНУТРИ квадратика. Раньше хватало отпускания над
+    //  ним, и окно закрывалось случайно: тащишь окно, оно упирается в край
+    //  экрана, курсор уезжает относительно окна — и попадает на крестик.
     {
-        tinv_close(inv);
-        return false;
+        bool over = CheckCollisionPointRec(mouse, tinv_close_rect(inv));
+
+        if (over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) inv->close_armed = true;
+
+        if (inv->close_armed && IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
+        {
+            inv->close_armed = false;
+
+            if (over)
+            {
+                tinv_close(inv);
+                return false;
+            }
+        }
+
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !over) inv->close_armed = false;
     }
 
     if (inv->message_timer > 0.0f) inv->message_timer -= GetFrameTime();
