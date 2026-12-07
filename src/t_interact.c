@@ -920,8 +920,11 @@ static void herb_draw_one(const TInterObject *o, float time)
 
     float grow = o->used ? 0.20f : 1.0f;
 
+    // Куст теперь занимает тайл целиком (раньше в тайле была лишь
+    // четвертинка картинки), поэтому высоту плейна уменьшаем: иначе
+    // кустик травы вырастает в человеческий рост.
     float w = o->size.x * 1.45f;
-    float h = o->size.y * 2.1f * grow;
+    float h = o->size.y * 1.70f * grow;
 
     float sway = sinf(time*1.3f + o->base.x*0.7f) * 4.0f * 3.14159f/180.0f;
 

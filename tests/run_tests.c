@@ -1666,6 +1666,37 @@ static void test_audio(void)
         CHECK(bank.count == 2);
         CHECK(bank.list[1].segment == 1);
 
+        // ---- Картинка ЗАПОЛНЯЕТ тайл, а не жмётся в угол --------------------
+        // Раньше в тайл копировался только левый верхний угол размером с
+        // исходник: трава 44x44 занимала 26% ширины тайла, и в игре на
+        // земле лежал маленький обрывок. Проверяем: у загруженной картинки
+        // непрозрачные пиксели есть у нижнего края тайла и по его центру.
+        {
+            const unsigned char *px = bank.atlas_px;
+            int tile = TSPRITE_TILE;
+            int atlas = TSPRITE_ATLAS;
+
+            int lowest_row = -1;      // самая нижняя непрозрачная строка в тайле 0
+            int widest = 0;           // ширина непрозрачной части по горизонтали
+
+            for (int y = 0; y < tile; y++)
+            {
+                int row_w = 0;
+                for (int x = 0; x < tile; x++)
+                {
+                    unsigned char a = px[((size_t)y*atlas + x)*4 + 3];
+                    if (a > 8) { row_w++; if (y > lowest_row) lowest_row = y; }
+                }
+                if (row_w > widest) widest = row_w;
+            }
+
+            // Тайл 0 — sprite_herb_1.png, он квадратный 44x44, значит после
+            // вписывания занимает тайл по всей ширине. Старый код оставлял
+            // тут полоску шириной 44 из 170.
+            CHECK(lowest_row >= tile - 4);      // корни доходят до низа тайла
+            CHECK(widest >= tile - 2);          // и по ширине картинка заполняет тайл
+        }
+
         // Повторный запрос не создаёт новую запись
         tsprite_get(&bank, "sprite_herb_1", "assets");
         CHECK(bank.count == 2);

@@ -505,15 +505,39 @@ static bool sprite_atlas_put(TSpriteBank *bank, const Image *src, int slot)
 
     const unsigned char *srcpx = (const unsigned char *)src->data;
 
-    for (int y = 0; y < src->height && y < TSPRITE_TILE; y++)
-    {
-        for (int x = 0; x < src->width && x < TSPRITE_TILE; x++)
-        {
-            int sx = (x*src->width)/TSPRITE_TILE;
-            int sy = (y*src->height)/TSPRITE_TILE;
+    // КАК КЛАДЁМ КАРТИНКУ В ТАЙЛ.
+    //
+    // Раньше цикл шёл до min(src->width, TSPRITE_TILE): картинка шире 170
+    // просто обрезалась, а картинка уже 170 (а трава у нас 26-64 точки)
+    // занимала лишь левый верхний угол тайла. Вся остальная площадь
+    // оставалась прозрачной. В 3D это выглядело так, будто на земле лежит
+    // маленький обрывок травы, а не куст.
+    //
+    // Теперь картинка ВПИСЫВАЕТСЯ в тайл целиком: масштаб по большей
+    // стороне, по центру горизонтали, а по вертикали — по нижнему краю,
+    // потому что игра ставит спрайт на землю корнями вниз. Пустое место
+    // сверху законное: у низкой травы небо над ней прозрачное.
+    int sw = src->width, sh = src->height;
+    int fit = (sw > sh) ? sw : sh;              // большая сторона -> тайл
+    int dw = (sw*TSPRITE_TILE)/fit;
+    int dh = (sh*TSPRITE_TILE)/fit;
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+    if (dw > TSPRITE_TILE) dw = TSPRITE_TILE;
+    if (dh > TSPRITE_TILE) dh = TSPRITE_TILE;
 
-            const unsigned char *p = srcpx + ((size_t)sy*src->width + sx)*4;
-            unsigned char *d = bank->atlas_px + ((size_t)(oy + y)*TSPRITE_ATLAS + (ox + x))*4;
+    int dx0 = (TSPRITE_TILE - dw)/2;            // по центру
+    int dy0 = TSPRITE_TILE - dh;                // корни у нижнего края
+
+    for (int y = 0; y < dh; y++)
+    {
+        for (int x = 0; x < dw; x++)
+        {
+            int sx = (x*sw)/dw;
+            int sy = (y*sh)/dh;
+
+            const unsigned char *p = srcpx + ((size_t)sy*sw + sx)*4;
+            unsigned char *d = bank->atlas_px + ((size_t)(oy + dy0 + y)*TSPRITE_ATLAS + (ox + dx0 + x))*4;
 
             d[0] = p[0]; d[1] = p[1]; d[2] = p[2]; d[3] = p[3];
         }
