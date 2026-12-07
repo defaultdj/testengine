@@ -199,6 +199,13 @@ void tinter_set_herb_texture(Texture2D tex, int segment);
 bool tinter_herb_mesh_ready(void);
 int  tinter_herb_mesh_triangles(void);
 
+// Крест травы: сколько плоскостей и под каким углом. Должно быть 2 и 90°.
+// Три плоскости через 60° читались как «звёздочка» — с этого и началось
+// «трава стоит коряво».
+int   tinter_herb_planes(void);
+float tinter_herb_plane_angle(void);
+float tinter_herb_plane_yaw(void);
+
 // Матрица размещения куста (низ — в base, верх — над ним).
 Matrix tinter_herb_matrix(Vector3 base, float w, float h, float sway_rad);
 

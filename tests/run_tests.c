@@ -2046,6 +2046,46 @@ static void test_audio(void)
         }
     }
 
+    // ---- Атлас: поля вокруг картинки, чтобы не подмешивался сосед -----------
+    {
+        // Жалоба: «сверху буквально на пиксель выглядывает другой спрайт».
+        // Причина — картинка лежала в тайле от края до края, и биллинейное
+        // сглаживание на кромке подмешивало пиксель СОСЕДНЕГО тайла.
+        // Теперь каждая картинка вписана в тайл минус TSPRITE_PAD=2.
+        TSpriteBank bank = { 0 };
+
+        tsprite_get(&bank, "sprite_herb_1", "assets");
+        tsprite_get(&bank, "sprite_herb_2", "assets");     // соседний тайл
+
+        const unsigned char *px = bank.atlas_px;
+        int tile = TSPRITE_TILE;
+        int atlas = TSPRITE_ATLAS;
+
+        // Ни в одной из четырёх кромок тайла с травой нет непрозрачных точек:
+        // именно эти точки и «протекали» в соседний тайл.
+        int opaque_on_edge = 0;
+
+        for (int x = 0; x < tile; x++)
+        {
+            if (px[((size_t)0*atlas + x)*4 + 3] > 0) opaque_on_edge++;              // верх
+            if (px[((size_t)(tile-1)*atlas + x)*4 + 3] > 0) opaque_on_edge++;       // низ
+        }
+        for (int y = 0; y < tile; y++)
+        {
+            if (px[((size_t)y*atlas + 0)*4 + 3] > 0) opaque_on_edge++;              // лево
+            if (px[((size_t)y*atlas + tile-1)*4 + 3] > 0) opaque_on_edge++;         // право
+        }
+
+        CHECK(opaque_on_edge == 0);
+
+        // И сами поля действительно прозрачные на всю ширину TSPRITE_PAD
+        for (int y = 0; y < tile; y++)
+            for (int x = 0; x < TSPRITE_PAD; x++)
+                CHECK(px[((size_t)y*atlas + x)*4 + 3] == 0);
+
+        tsprite_shutdown(&bank);
+    }
+
     // ---- Иконки: русское название -> имя файла -------------------------------
     {
         char slug[64];
@@ -2627,8 +2667,13 @@ static void test_audio(void)
             // Тайл 0 — sprite_herb_1.png, он квадратный 44x44, значит после
             // вписывания занимает тайл по всей ширине. Старый код оставлял
             // тут полоску шириной 44 из 170.
-            CHECK(lowest_row >= tile - 4);      // корни доходят до низа тайла
-            CHECK(widest >= tile - 2);          // и по ширине картинка заполняет тайл
+            // Картинка вписана в тайл МИНУС поля (TSPRITE_PAD с каждой
+            // стороны): кромка картинки не должна касаться кромки тайла,
+            // иначе при сглаживании подмешивается соседний спрайт атласа.
+            CHECK(lowest_row >= tile - TSPRITE_PAD - 2);       // корни у низа
+            CHECK(lowest_row <= tile - TSPRITE_PAD + 1);       // но не в самое поле
+            CHECK(widest >= tile - 2*TSPRITE_PAD - 2);         // и по ширине почти всё
+            CHECK(widest <= tile - 2*TSPRITE_PAD + 1);         // но поля остаются прозрачными
         }
 
         // Повторный запрос не создаёт новую запись
@@ -2664,7 +2709,17 @@ static void test_audio(void)
         CHECK(tinter_herb_mesh_ready());
         // 3 плоскости через 60° x 2 стороны. Две плоскости под 90° давали
         // «одну плоскую карточку»: их силуэты совпадали с любого ракурса.
-        CHECK(tinter_herb_mesh_triangles() == 12);
+        CHECK(tinter_herb_mesh_triangles() == 8);   // крест: 2 плоскости x 2 стороны
+
+        // Крест, а не «звёздочка»: ровно две плоскости строго под 90°.
+        // Три через 60° давали три одинаковых силуэта со сдвигом — именно это
+        // и выглядело «трава стоит по-другому, коряво».
+        CHECK(tinter_herb_planes() == 2);
+        CHECK(fabsf(tinter_herb_plane_angle() - 90.0f) < 0.001f);
+
+        // И повёрнут на 45° к осям мира: сверху куст читается как «X», а не
+        // как «+». Выровненный по осям крест смотрится как доски вдоль сетки.
+        CHECK(fabsf(tinter_herb_plane_yaw() - 45.0f) < 0.001f);
 
         tsprite_shutdown(&bank);
         CHECK(bank.count == 0);

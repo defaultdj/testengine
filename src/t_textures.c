@@ -517,17 +517,23 @@ static bool sprite_atlas_put(TSpriteBank *bank, const Image *src, int slot)
     // стороне, по центру горизонтали, а по вертикали — по нижнему краю,
     // потому что игра ставит спрайт на землю корнями вниз. Пустое место
     // сверху законное: у низкой травы небо над ней прозрачное.
+    // Вписываем не в целый тайл, а в «тайл минус поля» (см. TSPRITE_PAD):
+    // кромка картинки не должна касаться кромки тайла, иначе сглаживание
+    // подмешивает соседний тайл атласа и над иконкой появляется полоска
+    // чужого спрайта.
+    const int inner = TSPRITE_TILE - 2*TSPRITE_PAD;
+
     int sw = src->width, sh = src->height;
     int fit = (sw > sh) ? sw : sh;              // большая сторона -> тайл
-    int dw = (sw*TSPRITE_TILE)/fit;
-    int dh = (sh*TSPRITE_TILE)/fit;
+    int dw = (sw*inner)/fit;
+    int dh = (sh*inner)/fit;
     if (dw < 1) dw = 1;
     if (dh < 1) dh = 1;
-    if (dw > TSPRITE_TILE) dw = TSPRITE_TILE;
-    if (dh > TSPRITE_TILE) dh = TSPRITE_TILE;
+    if (dw > inner) dw = inner;
+    if (dh > inner) dh = inner;
 
     int dx0 = (TSPRITE_TILE - dw)/2;            // по центру
-    int dy0 = TSPRITE_TILE - dh;                // корни у нижнего края
+    int dy0 = TSPRITE_TILE - TSPRITE_PAD - dh;  // корни у нижнего края (с полем)
 
     for (int y = 0; y < dh; y++)
     {
