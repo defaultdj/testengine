@@ -1670,6 +1670,25 @@ static void test_audio(void)
         // Трава должна получить НАСТОЯЩИЙ меш, а не рисоваться rlVertex3f.
         // Если сетка не создалась, на экране снова будут белые простыни —
         // ровно поэтому эту проверку и добавили.
+        // ГДЕ СТОИТ КУСТ. Ошибка в порядке умножения матриц уже увела всю
+        // траву гулять по карте: поворот применялся в мировых координатах.
+        Matrix m = tinter_herb_matrix((Vector3){ 2.0f, 0.0f, 3.0f }, 1.0f, 2.0f, 1.0f);
+        Vector3 lo = Vector3Transform((Vector3){ 0, 0, 0 }, m);
+        Vector3 hi = Vector3Transform((Vector3){ 0, 1, 0 }, m);
+
+        CHECK(fabsf(lo.x - 2.0f) < 0.001f);      // низ — ровно в точке объекта
+        CHECK(fabsf(lo.z - 3.0f) < 0.001f);
+        CHECK(fabsf(hi.y - 2.0f) < 0.001f);      // верх — на высоте 2
+        CHECK(fabsf(hi.x - 2.0f) < 0.001f);      // и НЕ уехал в сторону
+
+        // Поворот не должен сдвигать куст: он только крутит его на месте
+        Matrix m2 = tinter_herb_matrix((Vector3){ 2.0f, 0.0f, 3.0f }, 1.0f, 2.0f, 3.0f);
+        Vector3 lo2 = Vector3Transform((Vector3){ 0, 0, 0 }, m2);
+        CHECK(fabsf(lo2.x - 2.0f) < 0.001f);
+        CHECK(fabsf(lo2.z - 3.0f) < 0.001f);
+        Vector3 hi2 = Vector3Transform((Vector3){ 0, 1, 0 }, m2);
+        CHECK(fabsf(hi2.x - 2.0f) < 0.001f);
+
         tinter_set_herb_texture(bank.atlas, 0);
         CHECK(tinter_herb_mesh_ready());
         CHECK(tinter_herb_mesh_triangles() == 8);   // 2 плоскости x 2 стороны

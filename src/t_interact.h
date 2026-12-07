@@ -23,6 +23,7 @@
 
 #include "t_common.h"
 #include "t_inventory.h"
+#include "t_textures.h"
 
 #define TINTER_MAX_OBJECTS 128
 #define TINTER_MAX_ITEMS   64
@@ -191,6 +192,12 @@ void tinter_set_herb_texture(Texture2D tex, int segment);
 // трава нарисуется мусором.
 bool tinter_herb_mesh_ready(void);
 int  tinter_herb_mesh_triangles(void);
+
+// Матрица размещения куста (низ — в base, верх — над ним).
+Matrix tinter_herb_matrix(Vector3 base, float w, float h, float sway_rad);
+
+// Сколько разных спрайтов травы загружено (тайлы атласа 0..N-1).
+void tinter_set_herb_variants(int count);
 
 // Яркость травы (обычно то же значение, что render.ambient из конфига).
 void tinter_set_herb_lighting(float ambient);

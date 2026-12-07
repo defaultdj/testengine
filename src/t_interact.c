@@ -719,6 +719,27 @@ static int g_loc_herb_alpha_cut = -1;
 static float g_herb_ambient = 0.55f;
 static float g_herb_alpha_cut = 0.35f;
 
+// Каждому виду травы — свой тайл атласа. Индекс вида считаем по сумме букв
+// названия: «полынь» всегда выглядит как полынь, а не как случайный пучок.
+static int g_herb_variants = 1;
+
+void tinter_set_herb_variants(int count)
+{
+    g_herb_variants = (count >= 1 && count <= TSPRITE_SEGMENTS_MAX) ? count : 1;
+}
+
+static int herb_variant_of(const TInterObject *o)
+{
+    if (g_herb_variants <= 1) return 0;
+
+    const char *nm = o->item[0] ? o->item : o->name;
+
+    unsigned h = 0;
+    for (const char *c = nm; *c; c++) h = h*131u + (unsigned char)*c;
+
+    return (int)(h % (unsigned)g_herb_variants);
+}
+
 // Сетка: две плоскости крест-накрест. Треугольники заданы в обе стороны,
 // чтобы куст был виден с любой стороны даже при включённом отсечении.
 static void herb_mesh_build(void)
@@ -814,6 +835,16 @@ void tinter_set_herb_lighting(float ambient)
     g_herb_ambient = tm_clamp01(ambient);
 }
 
+// Матрица одного куста. Вынесена отдельно, чтобы автотест мог проверить:
+// низ куста стоит ровно в точке объекта, верх — над ним. Ошибка в порядке
+// умножения матриц уже один раз увела всю траву гулять по карте.
+Matrix tinter_herb_matrix(Vector3 base, float w, float h, float sway_rad)
+{
+    return MatrixMultiply(MatrixScale(w, h, w),
+             MatrixMultiply(MatrixRotateY(sway_rad),
+               MatrixTranslate(base.x, base.y, base.z)));
+}
+
 // Один куст: масштаб под размер объекта + покачивание вокруг Y.
 static void herb_draw_one(const TInterObject *o, float time)
 {
@@ -826,10 +857,27 @@ static void herb_draw_one(const TInterObject *o, float time)
 
     float sway = sinf(time*1.3f + o->base.x*0.7f) * 4.0f * 3.14159f/180.0f;
 
-    Matrix m = MatrixIdentity();
-    m = MatrixMultiply(m, MatrixTranslate(o->base.x, o->base.y, o->base.z));
-    m = MatrixMultiply(m, MatrixRotateY(sway));
-    m = MatrixMultiply(m, MatrixScale(w, h, w));
+    // ВНИМАНИЕ НА ПОРЯДОК. В raymath MatrixMultiply(A, B) возвращает A*B,
+    // а точка умножается справа: итог = A*B*v. Значит первым в списке идёт
+    // то, что применяется ПОСЛЕДНИМ к вершине, то есть внешнее.
+    //
+    // Раньше было m = m*T, потом m = m*R, потом m = m*S — то есть
+    // T*R*S: масштаб применялся к МИРОВЫМ координатам, и вместе с ним
+    // поворот уводил куст по дуге вокруг начала координат. Отсюда «трава
+    // ездит по полу» — она не качалась, а облетала центр карты.
+    //
+    // Правильно: масштаб в локальных осях, потом поворот, потом перенос.
+    Matrix m = tinter_herb_matrix(o->base, w, h, sway);
+
+    // Свой тайл для этого вида травы
+    if (g_loc_herb_segment != -1)
+    {
+        int seg = g_herb_segment + herb_variant_of(o);
+        if (seg >= TSPRITE_SEGMENTS_MAX) seg = g_herb_segment;
+
+        rlEnableShader(g_herb_shader.id);
+        rlSetUniform(g_loc_herb_segment, &seg, SHADER_UNIFORM_INT, 1);
+    }
 
     tmesh_draw(&g_herb_mesh, g_herb_material, m);
 }

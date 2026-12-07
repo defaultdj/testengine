@@ -190,8 +190,39 @@ static bool engine_init(TEngine *e)
     // нарисуем пучок сами. Дальше трава в мире рисуется двумя плоскостями
     // крест-накрест (см. herb_draw_one в t_interact.c).
     {
-        Texture2D herb = tsprite_get(&e->sprites, "sprite_herb_1", assets_dir);
+        // Шесть пучков: полынь, крапива, белладонна и остальные травы
+        // выглядят по-разному. Своя картинка кладётся в
+        // assets/textures/sprite_herb_N.png — больше ничего менять не надо.
+        static const char *herb_names[] = {
+            "sprite_herb_1", "sprite_herb_2", "sprite_herb_3",
+            "sprite_herb_4", "sprite_herb_5", "sprite_herb_6"
+        };
+
+        Texture2D herb = { 0 };
+        int loaded = 0;
+
+        for (int i = 0; i < 6; i++)
+        {
+            char file[1200];
+            snprintf(file, sizeof(file), "%s/textures/%s.png", assets_dir, herb_names[i]);
+
+            // Если файла нет — не рисуем «свою» траву, у нас уже есть шесть
+            // готовых заглушек. Лишние процедурные тайлы только мешают.
+            if (!FileExists(file)) continue;
+
+            Texture2D t = tsprite_get(&e->sprites, herb_names[i], assets_dir);
+            if (t.id > 0) { if (loaded == 0) herb = t; loaded++; }
+        }
+
+        if (loaded == 0)
+        {
+            // Файлов нет вообще — одна процедурная трава, чтобы грядки не пустовали
+            herb = tsprite_get(&e->sprites, "sprite_herb_1", assets_dir);
+            loaded = 1;
+        }
+
         tinter_set_herb_texture(herb, tsprite_segment(&e->sprites, herb));
+        tinter_set_herb_variants(loaded);
         tinter_set_herb_lighting(e->cfg.ambient);
     }
 

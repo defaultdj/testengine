@@ -530,6 +530,21 @@ int tsprite_segment(const TSpriteBank *bank, Texture2D tex)
     return sprite_segment_of(bank, tex);
 }
 
+// -----------------------------------------------------------------------------
+//  Получить спрайт по имени
+// -----------------------------------------------------------------------------
+//  assets/textures/<имя>.png — берём файл (CC0-заглушки лежат там же);
+//  нет файла — рисуем пучок кодом, чтобы игра не осталась без травы.
+//
+//  В ЛЮБОМ СЛУЧАЕ картинка кладётся в общий атлас 512x512 и масштабируется
+//  под тайл 170x170. Зачем через атлас даже файлы:
+//
+//   * разный размер файлов не важен — всё приводится к одному тайлу;
+//   * кустики разного размера на экране получаются одинаковыми по стилю;
+//   * всегда RGBA8888, и прозрачность точно сохраняется (при загрузке PNG
+//     растр может оказаться в формате без альфы — и спрайт становится
+//     непрозрачным квадратом).
+// -----------------------------------------------------------------------------
 Texture2D tsprite_get(TSpriteBank *bank, const char *name, const char *asset_dir)
 {
     Texture2D none = { 0 };
@@ -540,9 +555,17 @@ Texture2D tsprite_get(TSpriteBank *bank, const char *name, const char *asset_dir
 
     if (bank->count >= TSPRITE_MAX) return none;
 
-    Texture2D tex = { 0 };
+    if (bank->count >= TSPRITE_SEGMENTS)
+    {
+        TLOG_WARN("спрайтов больше %d — атлас полон, '%s' не добавлен",
+                  TSPRITE_SEGMENTS, name);
+        return none;
+    }
 
     // 1) своя картинка
+    Image src = { 0 };
+    bool from_file = false;
+
     if (asset_dir && asset_dir[0])
     {
         char path[700];
@@ -550,38 +573,44 @@ Texture2D tsprite_get(TSpriteBank *bank, const char *name, const char *asset_dir
 
         if (FileExists(path))
         {
-            tex = LoadTexture(path);
-            if (tex.id > 0) TLOG_INFO("спрайт '%s' взят из файла", name);
+            src = LoadImage(path);
+            from_file = IsImageValid(src);
+            if (!from_file) TLOG_WARN("картинка '%s' не загрузилась", path);
         }
     }
 
-    // 2) нарисовали сами — кладём в атлас
-    if (tex.id == 0)
+    // 2) не нашли — рисуем пучок сами
+    if (!from_file)
     {
         uint32_t seed = 0;
         for (const char *c = name; *c; c++) seed = seed*131u + (unsigned char)*c;
-
-        Image img = gen_herb_sprite(TSPRITE_TILE, seed ? seed : 1u);
-        int slot = bank->count % TSPRITE_SEGMENTS;
-
-        if (sprite_atlas_put(bank, &img, slot))
-        {
-            tex = bank->atlas;
-            tex.width  = TSPRITE_TILE;
-            tex.height = TSPRITE_TILE;
-        }
-
-        UnloadImage(img);
+        src = gen_herb_sprite(TSPRITE_TILE, seed ? seed : 1u);
+        from_file = false;
     }
 
-    if (tex.id == 0) return none;
+    if (!IsImageValid(src)) return none;
+
+    // Приводим к RGBA: у PNG с палитрой или grayscale альфы может не быть,
+    // и тогда фон станет чёрным прямоугольником.
+    if (src.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
+        ImageFormat(&src, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+
+    int slot = bank->count;
+    bool ok = sprite_atlas_put(bank, &src, slot);
+    UnloadImage(src);
+
+    if (!ok) return none;
 
     TSprite *sp = &bank->list[bank->count++];
-    sp->tex = tex;
-    sp->segment = (bank->count <= TSPRITE_SEGMENTS) ? (bank->count - 1) : 0;
+    sp->tex = bank->atlas;
+    sp->tex.width  = TSPRITE_TILE;
+    sp->tex.height = TSPRITE_TILE;
+    sp->segment = slot;
     sp->used = true;
     snprintf(sp->name, sizeof(sp->name), "%s", name);
 
-    return tex;
-}
+    TLOG_INFO("спрайт '%s': %s, тайл %d", name,
+              from_file ? "из файла" : "нарисован", slot);
 
+    return sp->tex;
+}

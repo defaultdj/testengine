@@ -775,6 +775,48 @@ bool IsAudioDeviceReady(void) { return true; }
 
 void UpdateTexture(Texture2D texture, const void *pixels) { (void)texture; (void)pixels; }
 
+// Заглушка: «читаем» PNG так же, как настоящий raylib — 4 байта на пиксель.
+// Размер берём из заголовка PNG, чтобы тест видел правдоподобную картинку.
+Image LoadImage(const char *fileName)
+{
+    Image img = { 0 };
+    FILE *f = fopen(fileName, "rb");
+    if (!f) return img;
+
+    unsigned char head[33] = { 0 };
+    size_t got = fread(head, 1, sizeof(head), f);
+    fclose(f);
+
+    if (got < 24) return img;
+
+    int w = (head[16] << 24) | (head[17] << 16) | (head[18] << 8) | head[19];
+    int h = (head[20] << 24) | (head[21] << 16) | (head[22] << 8) | head[23];
+
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return img;
+
+    img.width = w;
+    img.height = h;
+    img.format = 7;          // RGBA8
+    img.mipmaps = 1;
+    img.data = calloc((size_t)w*(size_t)h*4, 1);
+
+    // Края непрозрачные, середина прозрачная — чтобы тест видел реальную
+    // альфу, а не просто нули.
+    if (img.data)
+    {
+        unsigned char *px = (unsigned char *)img.data;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                size_t o = ((size_t)y*w + x)*4;
+                px[o+0] = 90; px[o+1] = 140; px[o+2] = 60;
+                px[o+3] = (x == 0 || y == 0) ? 255 : 0;
+            }
+    }
+
+    return img;
+}
+
 Sound LoadSoundFromWave(Wave wave)
 {
     Sound s = { 0 };

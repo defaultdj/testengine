@@ -350,6 +350,8 @@ void SetMaterialTexture(Material *material, int mapType, Texture2D texture);
 Texture2D LoadTexture(const char *fileName);
 Texture2D LoadTextureFromImage(Image image);
 void UpdateTexture(Texture2D texture, const void *pixels);
+Image LoadImage(const char *fileName);
+#define PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 7
 void UnloadTexture(Texture2D texture);
 bool IsTextureReady(Texture2D texture);
 void GenTextureMipmaps(Texture2D *texture);
