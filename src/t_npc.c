@@ -5,6 +5,8 @@
 #include "t_log.h"
 #include "t_math.h"
 
+#include "rlgl.h"
+
 #include <string.h>
 
 // -----------------------------------------------------------------------------
@@ -13,10 +15,10 @@
 //  Имя файла — это РОЛЬ, а не конкретный человек: две травницы в разных
 //  комнатах рисуются одной моделью. Добавили третьего торговца в карту —
 //  ничего не грузится заново.
-static const struct { TNpcRole role; const char *id; const char *file; } g_roles[] = {
-    { TNPC_HERBALIST, "травница",  "npc_herbalist" },
-    { TNPC_MERCHANT,  "торговец",  "npc_merchant"  },
-    { TNPC_GUARD,     "стражник",  "npc_guard"     },
+static const struct { const char *id; const char *file; } g_roles[] = {
+    { "травница", "npc_herbalist" },
+    { "торговец", "npc_merchant"  },
+    { "стражник", "npc_guard"     },
 };
 
 static const int g_role_count = (int)(sizeof(g_roles)/sizeof(g_roles[0]));
@@ -50,7 +52,7 @@ static bool looks_like_glb(const char *path)
 // -----------------------------------------------------------------------------
 //  Загрузка одной роли
 // -----------------------------------------------------------------------------
-static void load_role(TNpcSet *set, int slot, TNpcRole role, const char *file)
+static void load_role(TNpcSet *set, int slot, const char *file)
 {
     TNpcModel *m = &set->roles[slot];
 
@@ -158,7 +160,7 @@ void tnpc_init(TNpcSet *set, const char *asset_dir)
 
     for (int i = 0; i < g_role_count && i < TNPC_MAX_ROLES; i++)
     {
-        load_role(set, i, g_roles[i].role, g_roles[i].file);
+        load_role(set, i, g_roles[i].file);
         set->count++;
         if (set->roles[i].loaded) loaded++;
     }
@@ -185,7 +187,7 @@ void tnpc_update(TNpcSet *set, float dt)
         ModelAnimation *a = &m->anims[m->idle_index];
 
         // Ноль кадров бывает у битых клипов — делить на него нельзя.
-        int frames = (a->frameCount > 1) ? a->frameCount : 1;
+        int frames = (a->keyframeCount > 1) ? a->keyframeCount : 1;
 
         m->anim_time += dt * 24.0f;                   // клипы записаны в 24 к/с
 
@@ -287,14 +289,108 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
 
     Matrix mat = tnpc_model_matrix(role, position, yaw);
 
-    // Модель у всех экземпляров роли одна и та же: рисуем её N раз, меняя
-    // только матрицу модели. Никакого копирования мешей на каждого человека.
-    for (int m = 0; m < role->model.meshCount; m++)
+    // ПОЧЕМУ НЕ DrawMesh, А ВРУЧНУЮ.
+    //
+    //  Обычный DrawMesh рисует массив вершин из GPU — это СТАТИЧЕСКАЯ поза,
+    //  та, что записана в файле. Анимация idle живёт в двух местах:
+    //
+    //    * в model.boneMatrices — обновляет tnpc_update один раз на роль;
+    //    * в mesh.animVertices — позы вершин, посчитанные на CPU.
+    //
+    //  Рисуя VBO напрямую, мы бы показывали статую, которая «дышит» только
+    //  в памяти. Поэтому отдаём вершины из animVertices, если они есть.
+    //
+    //  Цена: у модели 3152 вершины, поток вершин на каждого человека.
+    //  Дешевле только один раз на всех — но тогда все травницы дышат
+    //  синхронно. Асинхронность стоит намного дороже (свой скелет на
+    //  каждого), поэтому берём этот вариант: он простой и на 10-20
+    //  человек остаётся в пределах «ничего не заметно».
+    // Те же матрицы, что передаёт raylib в DrawMesh: без них шейдер
+    // нарисует человека в начале координат или совсем без текстуры.
+    Matrix matModel = MatrixMultiply(mat, rlGetMatrixTransform());
+    Matrix mvp = MatrixMultiply(MatrixMultiply(matModel, rlGetMatrixModelview()),
+                                rlGetMatrixProjection());
+
+    for (int k = 0; k < role->model.meshCount; k++)
     {
-        int mi = role->model.meshMaterial ? role->model.meshMaterial[m] : 0;
+        int mi = role->model.meshMaterial ? role->model.meshMaterial[k] : 0;
         Material material = role->model.materials[mi];
 
-        DrawMesh(role->model.meshes[m], material, mat);
+        Mesh m = role->model.meshes[k];
+
+        // Нет позы или нет GL-буферов — обычный путь, статичная поза.
+        // В тестовой заглушке GL-полей нет вовсе — она и не рисует.
+#if defined(TENGINE_STUB_GL)
+        DrawMesh(m, material, mat);
+        continue;
+#else
+        if (!m.animVertices || m.vaoId == 0 || m.vboId == NULL)
+        {
+            DrawMesh(m, material, mat);
+            continue;
+        }
+#endif
+
+        rlEnableShader(material.shader.id);
+
+        if (material.shader.locs)
+        {
+            if (material.shader.locs[SHADER_LOC_MATRIX_MVP] != -1)
+                rlSetUniformMatrix(material.shader.locs[SHADER_LOC_MATRIX_MVP], mvp);
+
+            if (material.shader.locs[SHADER_LOC_MATRIX_MODEL] != -1)
+                rlSetUniformMatrix(material.shader.locs[SHADER_LOC_MATRIX_MODEL], matModel);
+
+            if (material.shader.locs[SHADER_LOC_MATRIX_NORMAL] != -1)
+                rlSetUniformMatrix(material.shader.locs[SHADER_LOC_MATRIX_NORMAL],
+                                   MatrixTranspose(MatrixInvert(matModel)));
+
+            if (material.shader.locs[SHADER_LOC_COLOR_DIFFUSE] != -1)
+            {
+                Color c = material.maps ? material.maps[MATERIAL_MAP_DIFFUSE].color : WHITE;
+                float col[4] = { c.r/255.0f, c.g/255.0f, c.b/255.0f, c.a/255.0f };
+                rlSetUniform(material.shader.locs[SHADER_LOC_COLOR_DIFFUSE], col,
+                             SHADER_UNIFORM_VEC4, 1);
+            }
+
+            if (material.maps)
+            {
+                Texture2D tex = material.maps[MATERIAL_MAP_DIFFUSE].texture;
+                if (tex.id > 0)
+                {
+                    rlActiveTextureSlot(0);
+                    rlEnableTexture(tex.id);
+                }
+                if (material.shader.locs[SHADER_LOC_MAP_DIFFUSE] != -1)
+                    rlSetUniform(material.shader.locs[SHADER_LOC_MAP_DIFFUSE], &(int){ 0 },
+                                 SHADER_UNIFORM_INT, 1);
+            }
+        }
+
+        // Скелетная поза: позиции и нормали, посчитанные на CPU в
+        // tnpc_update. Именно это и делает человека живым, а не статуей.
+#if !defined(TENGINE_STUB_GL)
+        rlEnableVertexArray(m.vaoId);
+
+        rlUpdateVertexBuffer(m.vboId[0], m.animVertices,
+                             m.vertexCount*3*(int)sizeof(float), 0);
+
+        if (m.normals && m.animNormals && m.vboId[2] != 0)
+            rlUpdateVertexBuffer(m.vboId[2], m.animNormals,
+                                 m.vertexCount*3*(int)sizeof(float), 0);
+#endif
+
+        // Рисуем по индексам, как в t_mesh.c: без этого модель
+        // превращается в «полосы».
+        if (m.indices) rlDrawVertexArrayElements(0, m.triangleCount*3, 0);
+        else           rlDrawVertexArray(0, m.vertexCount);
+
+        rlDisableVertexArray();
+
+        if (material.maps && material.maps[MATERIAL_MAP_DIFFUSE].texture.id > 0)
+            rlDisableTexture();
+
+        rlDisableShader();
     }
 }
 

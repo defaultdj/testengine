@@ -12,6 +12,11 @@
 #ifndef STUB_RAYLIB_H
 #define STUB_RAYLIB_H
 
+// Признак «мы собраны с заглушкой, OpenGL тут нет». Нужен коду, который
+// обычно лезет в GL напрямую (например, рисует скелетную анимацию вручную):
+// в заглушке таких полей у Mesh просто не существует.
+#define TENGINE_STUB_GL 1
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -387,9 +392,10 @@ BoundingBox GetModelBoundingBox(Model model);
 // объявлены в raylib.h; в заглушке они просто возвращают «нечего играть»,
 // и NPC рисуется статично — на то и заглушка.
 typedef struct ModelAnimation {
-    int boneCount;
-    int frameCount;
-    char name[32];
+    char name[32];          // как в настоящем raylib
+    unsigned int boneCount;
+    int keyframeCount;      // как в настоящем raylib: не frameCount
+    void *keyframePoses;
 } ModelAnimation;
 
 ModelAnimation *LoadModelAnimations(const char *fileName, int *animCount);
