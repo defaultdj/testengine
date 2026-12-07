@@ -202,7 +202,10 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             case THING_PLANT:   verb = o->used ? "ещё растёт" : "сорвать"; break;
             case THING_DOOR:    verb = "открыть дверь"; break;
             case THING_NOTE:    verb = "прочитать"; break;
-            case THING_NPC:     verb = "поговорить"; break;
+            case THING_NPC:
+                // У торговца не «поговорить», а «торговать»
+                verb = o->shop[0] ? "торговать" : "поговорить";
+                break;
             default: break;
         }
 

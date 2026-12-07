@@ -58,6 +58,7 @@ typedef struct TItemDef {
     float        heal;          // сколько лечит сразу (0 — не лечит)
     int          cure;          // снимает гной во всех ранах (1 — да)
     bool         usable;
+    int          price;         // сколько монет стоит у торговца (0 — не продаётся)
 } TItemDef;
 
 typedef struct TInvSlot {
@@ -102,6 +103,12 @@ typedef struct TInventory {
 // ---- Таблица предметов и рецептов -------------------------------------------
 void tinv_init_defs(void);
 const TItemDef *tinv_def(const char *name);
+
+// Сколько за вещь дают при продаже. Обычно половина цены, минимум 1.
+int tinv_sell_price(const char *name);
+
+// Цена покупки у торговца (0 — он такое не продаёт).
+int tinv_buy_price(const char *name);
 const char *tinv_cat_name(TInvCategory cat);
 
 int  tinv_recipe_count(void);

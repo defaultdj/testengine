@@ -26,6 +26,7 @@
 #include "t_dialog.h"
 #include "t_inventory.h"
 #include "t_health.h"
+#include "t_trade.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1430,6 +1431,109 @@ static void test_groups(void)
     free(bag);
 }
 
+
+// --- Торговля -------------------------------------------------------------------
+static void test_trade(void)
+{
+    fprintf(stderr, "\n[торговля]\n");
+
+    tinv_init_defs();
+
+    // Цены
+    CHECK(tinv_buy_price("бинт") == 12);
+    CHECK(tinv_sell_price("бинт") == 6);       // половина
+    CHECK(tinv_buy_price("ключа нет") == 0);
+    CHECK(tinv_sell_price("записка") == 0);    // нечего продавать
+
+    TTrade *t = malloc(sizeof(TTrade));
+    TInventory *inv = malloc(sizeof(TInventory));
+
+    ttrade_init(t, "Лавка");
+    CHECK(!strcmp(t->title, "Лавка"));
+    CHECK(t->stock_count == 0);
+
+    CHECK(ttrade_add_stock(t, "бинт", 2, 12));
+    CHECK(ttrade_add_stock(t, "ткань", 5, 0));    // цена из таблицы предметов
+    CHECK(t->stock_count == 2);
+    CHECK(ttrade_stock_price(t, 1) == 4);
+
+    tinv_init(inv);
+    ttrade_open(t);
+    CHECK(t->open);
+
+    // Без денег — не купить
+    CHECK(!ttrade_buy(t, inv, 0));
+    CHECK(t->stock[0].count == 2);
+    CHECK(strstr(t->message, "не хватает") != NULL);
+    fprintf(stderr, "  без денег: %s\n", t->message);
+
+    // С деньгами — покупается, товар кончается, деньги списываются
+    tinv_add_money(inv, 30);
+    CHECK(ttrade_buy(t, inv, 0));
+    CHECK(inv->money == 18);
+    CHECK(tinv_count(inv, "бинт") == 1);
+    CHECK(t->stock[0].count == 1);
+
+    CHECK(ttrade_buy(t, inv, 0));
+    CHECK(inv->money == 6);
+    CHECK(t->stock[0].count == 0);
+
+    // Товар кончился — больше не продаётся
+    CHECK(!ttrade_buy(t, inv, 0));
+    CHECK(strstr(t->message, "разобрали") != NULL);
+
+    // Продажа: платят половину
+    int money_before = inv->money;
+    CHECK(tinv_add(inv, "настойка", 1));
+    int slot = -1;
+    for (int i = 0; i < TINV_SLOTS; i++)
+        if (!strcmp(inv->slots[i].name, "настойка")) { slot = i; break; }
+    CHECK(slot >= 0);
+
+    CHECK(ttrade_sell(t, inv, slot));
+    CHECK(inv->money == money_before + 20);    // 40/2
+    CHECK(tinv_count(inv, "настойка") == 0);
+    fprintf(stderr, "  продал настойку за 20, монет стало %d\n", inv->money);
+
+    // Пустой слот не продаётся (после продажи настойки сумка уплотнилась
+    // и слот 0 занят, поэтому берём заведомо пустой — последний)
+    {
+        int empty = -1;
+        for (int i = 0; i < TINV_SLOTS; i++)
+            if (inv->slots[i].count <= 0) { empty = i; break; }
+        CHECK(empty >= 0);
+        CHECK(!ttrade_sell(t, inv, empty));
+    }
+    CHECK(!ttrade_sell(t, inv, -1));
+
+    // Полная сумка — не покупаем, деньги НЕ списываются
+    tinv_init(inv);
+    tinv_add_money(inv, 100);
+    for (int i = 0; i < TINV_SLOTS; i++)
+    {
+        char nm[16];
+        snprintf(nm, sizeof(nm), "вещь%d", i);
+        tinv_add(inv, nm, 1);
+    }
+    CHECK(tinv_free_slots(inv) == 0);
+
+    int money_full = inv->money;
+    CHECK(!ttrade_buy(t, inv, 1));                 // ткань, слота нет
+    CHECK(inv->money == money_full);               // деньги целы
+    CHECK(t->stock[1].count == 5);                 // товар не списан
+    CHECK(strstr(t->message, "полна") != NULL);
+
+    ttrade_close(t);
+    CHECK(!t->open);
+
+    // Пределы
+    CHECK(!ttrade_buy(t, inv, 99));
+    CHECK(!ttrade_buy(t, inv, -1));
+
+    free(t);
+    free(inv);
+}
+
 static void test_engine_boot(void)
 {
     fprintf(stderr, "\n[движок: запуск и кадры]\n");
@@ -1460,6 +1564,7 @@ int main(void)
     test_health();
     test_craft();
     test_groups();
+    test_trade();
     test_engine_boot();
 
     fprintf(stderr, "\n=== итог: %d успешно, %d провалов ===\n", g_pass, g_fail);

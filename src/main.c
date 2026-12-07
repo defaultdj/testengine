@@ -25,6 +25,7 @@
 #include "t_dialog.h"
 #include "t_inventory.h"
 #include "t_health.h"
+#include "t_trade.h"
 
 #include <unistd.h>
 
@@ -44,6 +45,7 @@ typedef struct TEngine {
     TQuests     quests;
     TDialogBank dialogs;
     TDialogState dialog;
+    TTrade      trade;
     THud        hud;
 
     bool        paused;
@@ -337,11 +339,16 @@ static bool engine_init(TEngine *e)
                     //   "name" "Травница"  "dialog" "травница"
                     const char *nm = "Незнакомец";
                     const char *dg = "травница";
+                    const char *sh = "";
                     for (int k = 0; k < ent->prop_count; k++)
                     {
                         if (!strcmp(ent->props[k].key, "name"))   nm = ent->props[k].value;
                         if (!strcmp(ent->props[k].key, "dialog")) dg = ent->props[k].value;
+                        if (!strcmp(ent->props[k].key, "shop"))   sh = ent->props[k].value;
                     }
+                    // У торговца разговора нет: сразу прилавок.
+                    if (sh[0]) snprintf(e->interact.objects[idx].shop,
+                                        sizeof(e->interact.objects[idx].shop), "%.47s", sh);
                     // Копируем через «усечённый» вариант: если в карте
                     // напишут слишком длинное имя, оно просто обрежется.
                     snprintf(e->interact.objects[idx].name,
@@ -404,6 +411,20 @@ static bool engine_init(TEngine *e)
     }
     tdialog_init(&e->dialog);
 
+    // ---- Лавка торговца ------------------------------------------------------
+    //  Товар простой и нужный: из этого делаются бинты и настойки.
+    //  Пока прилавок один и стоит в зале, но тип NPC в карте уже умеет
+    //  говорить, у кого какая лавка (свойство "shop").
+    ttrade_init(&e->trade, "Лавка Травницы");
+    ttrade_add_stock(&e->trade, "ткань", 6, 4);
+    ttrade_add_stock(&e->trade, "спирт", 5, 10);
+    ttrade_add_stock(&e->trade, "сосуд", 3, 8);
+    ttrade_add_stock(&e->trade, "бинт",  4, 12);
+    ttrade_add_stock(&e->trade, "хлеб",  3, 5);
+    ttrade_add_stock(&e->trade, "настойка", 1, 40);
+    ttrade_add_stock(&e->trade, "железо", 4, 6);
+    ttrade_add_stock(&e->trade, "палка",  5, 2);
+
     // Пропы (оружие, статуи) — из assets/level1.props, чтобы не лезть в код.
     // Если файла нет или модели ещё не экспортированы, движок поставит заглушку.
     tasset_init(&e->assets, assets_dir);
@@ -452,7 +473,8 @@ static void engine_shutdown(TEngine *e)
 // последнее состояние и трогаем курсор только при реальной смене.
 static void update_cursor_mode(TEngine *e)
 {
-    bool want_free = e->paused || e->dialog.open || e->interact.bag.open;   // курсор виден
+    bool want_free = e->paused || e->dialog.open || e->interact.bag.open
+                  || e->trade.open;   // курсор виден
     static bool have_state = false;
     static bool was_free = false;
 
@@ -486,6 +508,13 @@ static void handle_input(TEngine *e)
     }
     if (IsKeyPressed(KEY_F3)) e->paused = false;
     if (IsKeyPressed(KEY_F4)) e->hud.show_stats = !e->hud.show_stats;
+    // ---- Торговля -------------------------------------------------------------
+    if (e->trade.open)
+    {
+        ttrade_input(&e->trade, &e->interact.bag);
+        return;
+    }
+
     // ---- Сумка ---------------------------------------------------------------
     //  I (или Tab) открывает экран с сеткой. Пока сумка открыта, камера не
     //  крутится, а стрелки/WASD листают клетки.
@@ -536,6 +565,14 @@ static void handle_input(TEngine *e)
     if (IsKeyPressed(KEY_E) && !e->freelook && !e->paused)
     {
         const TInterObject *aim = tinter_focused(&e->interact);
+
+        // Торговец: вместо беседы открывается прилавок
+        if (aim && aim->kind == THING_NPC && aim->shop[0])
+        {
+            snprintf(e->trade.title, sizeof(e->trade.title), "%s", aim->name);
+            ttrade_open(&e->trade);
+            return;
+        }
 
         if (aim && aim->kind == THING_NPC && aim->dialog[0])
         {
@@ -696,7 +733,7 @@ static void engine_frame(TEngine *e)
         else e->interact.quest_line[0] = '\0';
     }
 
-    if (!e->paused && !e->dialog.open && !e->interact.bag.open)
+    if (!e->paused && !e->dialog.open && !e->interact.bag.open && !e->trade.open)
     {
         if (e->freelook)
         {
@@ -792,6 +829,9 @@ static void engine_frame(TEngine *e)
     // Разговор перекрывает всё: пока он открыт, обычная подсказка не нужна.
     if (e->dialog.open)
         tdialog_draw(&e->dialog, &e->quests, tquests_tracked(&e->quests));
+
+    if (e->trade.open)
+        ttrade_draw(&e->trade, &e->interact.bag);
 
     // Сумка рисуется последней: она затемняет игру и лежит поверх всего.
     if (e->interact.bag.open)

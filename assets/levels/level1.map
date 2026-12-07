@@ -236,6 +236,13 @@
 "angle" "270"
 }
 {
+"classname" "npc_talker"
+"origin" "80 0 420"
+"name" "Лавка Травницы"
+"shop" "лавка"
+"angle" "90"
+}
+{
 "classname" "item_chest"
 "origin" "260 0 240"
 "item" "монеты"

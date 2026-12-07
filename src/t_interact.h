@@ -61,6 +61,9 @@ typedef struct TInterObject {
     // Для NPC: чей это разговор и с какого шага начинать.
     // Пусто — значит это не NPC, а обычный предмет.
     char   dialog[48];
+
+    // Если задано — вместо разговора открывается прилавок с этим названием.
+    char   shop[48];
 } TInterObject;
 
 typedef struct TInteract {
