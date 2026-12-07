@@ -50,6 +50,103 @@ static bool looks_like_glb(const char *path)
 }
 
 // -----------------------------------------------------------------------------
+//  Рост по телу, а не по шляпе
+// -----------------------------------------------------------------------------
+//  Зачем это нужно, на живом примере. У волшебника тело — 2.0 м, а
+//  остроконечная шляпа торчит до 2.79. Если масштаб считать по полной
+//  высоте (1.78/2.79 = 0.64), до человеческого роста сжимается ШЛЯПА, а
+//  тело становится 1.28 м — на экране гном в колпаке.
+//
+//  Поэтому делим модель на горизонтальные слои по 10 см и ищем верхний
+//  слой, где модель ещё ШИРОКАЯ. Всё, что выше и при этом узкое, — шляпа,
+//  корона, рога. Это эвристика, но она не требует правки файлов и работает
+//  для любой модели: у обычного человека последний широкий слой и есть
+//  макушка, и результат совпадает с полной высотой.
+float tnpc_body_height(const Mesh *meshes, int mesh_count, float fallback)
+{
+    if (!meshes || mesh_count <= 0) return fallback;
+
+    const float step = 0.10f;
+    const int   max_layers = 512;
+
+    float top = 0.0f;
+
+    for (int m = 0; m < mesh_count; m++)
+        if (meshes[m].vertexCount > 0 && meshes[m].vertices)
+            for (int v = 0; v < meshes[m].vertexCount; v++)
+            {
+                float y = meshes[m].vertices[v*3 + 1];
+                if (y > top) top = y;
+            }
+
+    if (top < 0.2f) return fallback;
+
+    int layers = (int)(top/step) + 1;
+    if (layers > max_layers) layers = max_layers;
+
+    // Ширина каждого слоя по X и Z: шляпа узкая в обеих осях, плечи — нет.
+    typedef struct { float minx, maxx, minz, maxz; bool any; } Layer;
+
+    Layer *ls = (Layer *)calloc((size_t)layers, sizeof(Layer));
+    if (!ls) return fallback;
+
+    for (int m = 0; m < mesh_count; m++)
+    {
+        if (!meshes[m].vertices) continue;
+
+        for (int v = 0; v < meshes[m].vertexCount; v++)
+        {
+            float x = meshes[m].vertices[v*3 + 0];
+            float y = meshes[m].vertices[v*3 + 1];
+            float z = meshes[m].vertices[v*3 + 2];
+
+            int l = (int)(y/step);
+            if (l < 0) l = 0;
+            if (l >= layers) l = layers - 1;
+            if (y < 0.0f) continue;
+
+            Layer *L = &ls[l];
+            if (!L->any) { L->minx = L->maxx = x; L->minz = L->maxz = z; L->any = true; }
+            else
+            {
+                if (x < L->minx) L->minx = x;
+                if (x > L->maxx) L->maxx = x;
+                if (z < L->minz) L->minz = z;
+                if (z > L->maxz) L->maxz = z;
+            }
+        }
+    }
+
+    // Самая широкая точка модели — обычно плечи или подол халата.
+    float widest = 0.0f;
+    for (int l = 0; l < layers; l++)
+        if (ls[l].any)
+        {
+            float w = (ls[l].maxx - ls[l].minx) + (ls[l].maxz - ls[l].minz);
+            if (w > widest) widest = w;
+        }
+
+    if (widest < 0.05f) { free(ls); return fallback; }
+
+    // Идём сверху вниз: первый слой, который ещё широкий, и есть тело.
+    float body = fallback;
+    for (int l = layers - 1; l >= 0; l--)
+    {
+        if (!ls[l].any) continue;
+
+        float w = (ls[l].maxx - ls[l].minx) + (ls[l].maxz - ls[l].minz);
+        if (w >= widest*TNPC_BODY_WIDTH_RATIO) { body = (float)(l + 1)*step; break; }
+    }
+
+    free(ls);
+
+    if (body < 0.8f) body = fallback;      // защита от вырожденных моделей
+    if (body > top)  body = top;
+
+    return body;
+}
+
+// -----------------------------------------------------------------------------
 //  Загрузка одной роли
 // -----------------------------------------------------------------------------
 static void load_role(TNpcSet *set, int slot, const char *file)
@@ -71,6 +168,7 @@ static void load_role(TNpcSet *set, int slot, const char *file)
         m->bounds.min = (Vector3){ -0.3f, 0.0f, -0.25f };
         m->bounds.max = (Vector3){  0.3f, 1.75f, 0.25f };
         m->height = 1.75f;
+        m->body_height = 1.75f;
         m->scale  = 1.0f;
         return;
     }
@@ -83,6 +181,7 @@ static void load_role(TNpcSet *set, int slot, const char *file)
         m->bounds.min = (Vector3){ -0.3f, 0.0f, -0.25f };
         m->bounds.max = (Vector3){  0.3f, 1.75f, 0.25f };
         m->height = 1.75f;
+        m->body_height = 1.75f;
         m->scale  = 1.0f;
         return;
     }
@@ -95,10 +194,14 @@ static void load_role(TNpcSet *set, int slot, const char *file)
     m->height = m->bounds.max.y - m->bounds.min.y;
     if (m->height < 0.2f) m->height = 1.75f;      // защита от пустых габаритов
 
-    // Приводим к человеческому росту. Модели из набора — 2.1–2.3 м: они
-    // сделаны «на глаз» и рядом с игроком (глаза на 1.62) выглядят
-    // великанами. Масштаб считается один раз при загрузке.
-    m->scale = TNPC_TARGET_HEIGHT/m->height;
+    // Приводим к человеческому росту. Модели из набора сделаны «на глаз»
+    // и рядом с игроком (глаза на 1.62) выглядят великанами.
+    //
+    // Масштаб считается по РОСТУ ТЕЛА, а не по габаритам: иначе шляпа
+    // волшебника считается ростом, и тело сжимается до 1.28 м (подробно
+    // в tnpc_body_height).
+    m->body_height = tnpc_body_height(m->model.meshes, m->model.meshCount, m->height);
+    m->scale = TNPC_TARGET_HEIGHT/m->body_height;
     if (m->scale < 0.5f) m->scale = 0.5f;
     if (m->scale > 1.6f) m->scale = 1.6f;
 
@@ -141,8 +244,9 @@ static void load_role(TNpcSet *set, int slot, const char *file)
         TLOG_INFO("NPC '%s': без анимаций, стоит неподвижно", file);
     }
 
-    TLOG_INFO("NPC '%s': рост %.2f -> %.2f, мешей %d", file, (double)m->height,
-              (double)(m->height*m->scale), m->model.meshCount);
+    TLOG_INFO("NPC '%s': габариты %.2f, рост тела %.2f -> %.2f, мешей %d", file,
+              (double)m->height, (double)m->body_height,
+              (double)(m->body_height*m->scale), m->model.meshCount);
 }
 
 // -----------------------------------------------------------------------------
@@ -207,8 +311,11 @@ void tnpc_update(TNpcSet *set, float dt)
 //
 //  У камеры raylib «вперёд» — это -Z, и рука так и тянется написать
 //  yaw = atan2(dx, -dz). Для этих моделей это НЕВЕРНО: у них лицо в +Z.
-//  Проверяется по ступням — носки у princess, hero и pirate выдвинуты в +Z
-//  (z от -0.16 до +0.23), а носок всегда смотрит вперёд.
+//
+//  Проверено по геометрии, а не на глаз: у hero на грани +Z есть чёрные
+//  грани глаз (216) и белые блики (24), на грани -Z — ни одного, только
+//  волосы и затылок. У pirate то же самое: глаз на +Z, на -Z ничего.
+//  Ступни подтверждают: носки выдвинуты в +Z (z от -0.16 до +0.23).
 //
 //  Поворот вокруг Y на угол yaw переводит +Z в (sin yaw, 0, cos yaw).
 //  Значит нужен угол, при котором это направление смотрит на игрока:
