@@ -210,7 +210,7 @@ static int drop_loose_meshes(Model *model)
     for (int i = 0; i < model->meshCount; i++)
         if (model->meshes[i].boneCount > 0) skinned++;
 
-    if (skinned == 0) return 0;     // анимаций нет — оставляем как есть
+    if (skinned == 0) return 0;     // ни одного меша на скелете — не трогаем
 
     int keep = 0, dropped = 0;
 
