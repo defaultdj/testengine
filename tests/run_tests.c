@@ -1601,6 +1601,30 @@ static void test_audio(void)
         // Такого звука нет — false, без падения
         CHECK(!taudio_play_named(a, "ui/такого-нет", 1.0f, 1.0f));
         CHECK(!taudio_play_named(a, "", 1.0f, 1.0f));
+
+        // Петля: играет, помнит себя, останавливается
+        CHECK(a->pack_loop == -1);
+        CHECK(taudio_play_named_loop(a, "ambient/hum_room", 0.35f));
+        CHECK(a->pack_loop >= 0);
+        int loop_idx = a->pack_loop;
+        CHECK(!strcmp(a->pack[loop_idx].name, "ambient/hum_room"));
+
+        // Повторный вызов не плодит вторую петлю, только меняет громкость
+        CHECK(taudio_play_named_loop(a, "ambient/hum_room", 0.5f));
+        CHECK(a->pack_loop == loop_idx);
+
+        // «Кадр» проходит — taudio_update не должен падать
+        taudio_update(a);
+
+        // Нет такого звука — петля не заводится
+        CHECK(!taudio_play_named_loop(a, "ambient/нет", 0.5f));
+        CHECK(a->pack_loop == loop_idx);
+
+        taudio_stop_named_loop(a);
+        CHECK(a->pack_loop == -1);
+
+        // Пустой каталог custom/ — не ошибка: пак просто не загрузится
+        CHECK(taudio_load_pack(a, "assets", "нет-такой-папки") == 0);
     }
 
     taudio_shutdown(a);

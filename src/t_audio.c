@@ -434,38 +434,110 @@ int taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack)
 
     // Ничего не «сбрасываем»: счётчик уже вырос внутри обхода. Раньше здесь
     // pack_count обнулялся, и пак терялся целиком.
-    if (n <= 0) a->pack_count = before;
+    if (n <= 0)
+    {
+        a->pack_count = before;
+        return 0;
+    }
 
     snprintf(a->pack_name, sizeof(a->pack_name), "%s", pack);
 
-    TLOG_INFO("пак звуков «%s»: %d файлов", pack, n);
+    if (!strcmp(pack, "custom"))
+        TLOG_INFO("свои звуки: %d файлов (перекрывают пак «hl2like»)", n);
+    else
+        TLOG_INFO("пак звуков «%s»: %d файлов", pack, n);
     return n;
 }
 
 int taudio_pack_count(const TAudio *a) { return a ? a->pack_count : 0; }
 const char *taudio_pack_name(const TAudio *a) { return a ? a->pack_name : ""; }
 
+// Ищем с конца: паки грузятся по очереди, и последний важнее — так
+// папка custom/ может перекрыть любой звук из hl2like/, не трогая его.
+static int pack_find(const TAudio *a, const char *name)
+{
+    if (!a || !name || !name[0]) return -1;
+
+    for (int i = a->pack_count - 1; i >= 0; i--)
+        if (!strcmp(a->pack[i].name, name)) return i;
+
+    return -1;
+}
+
 bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume)
 {
-    if (!a || !a->ready || !name) return false;
+    if (!a || !a->ready) return false;
 
-    for (int i = 0; i < a->pack_count; i++)
+    int i = pack_find(a, name);
+    if (i < 0) return false;   // нет такого — вызывающий сыграет запасной
+
+    if (pitch <= 0.0f) pitch = 1.0f;
+    if (volume <= 0.0f) volume = 1.0f;
+
+    SetSoundVolume(a->pack[i].sound, a->volume*volume);
+    SetSoundPitch(a->pack[i].sound, clampf(pitch, 0.5f, 2.0f));
+    PlaySound(a->pack[i].sound);
+
+    a->played++;
+    return true;
+}
+
+// Петля: раньше мы просто звали PlaySound раз в начале игры, и гул
+// обрывался через 3 секунды. Теперь помним, что играем петлёй, и в
+// taudio_update перезапускаем, когда файл доиграл.
+bool taudio_play_named_loop(TAudio *a, const char *name, float volume)
+{
+    if (!a || !a->ready) return false;
+    if (volume <= 0.0f) volume = 1.0f;
+
+    // Уже играет эта же петля — только подкручиваем громкость
+    if (a->pack_loop >= 0 && a->pack_loop < a->pack_count &&
+        !strcmp(a->pack[a->pack_loop].name, name ? name : ""))
     {
-        if (strcmp(a->pack[i].name, name)) continue;
-
-        if (pitch <= 0.0f) pitch = 1.0f;
-        if (volume <= 0.0f) volume = 1.0f;
-
-        SetSoundVolume(a->pack[i].sound, a->volume*volume);
-        SetSoundPitch(a->pack[i].sound, clampf(pitch, 0.5f, 2.0f));
-        PlaySound(a->pack[i].sound);
-
-        a->played++;
+        a->pack_loop_volume = volume;
+        SetSoundVolume(a->pack[a->pack_loop].sound, a->volume*volume);
         return true;
     }
 
-    // Нет такого в паке — не беда, вызывающий код может проверить false
-    return false;
+    int i = pack_find(a, name);
+    if (i < 0) return false;
+
+    taudio_stop_named_loop(a);
+
+    SetSoundVolume(a->pack[i].sound, a->volume*volume);
+    SetSoundPitch(a->pack[i].sound, 1.0f);
+    PlaySound(a->pack[i].sound);
+
+    a->pack_loop = i;
+    a->pack_loop_volume = volume;
+    a->played++;
+    return true;
+}
+
+void taudio_stop_named_loop(TAudio *a)
+{
+    if (!a) return;
+
+    if (a->pack_loop >= 0 && a->pack_loop < a->pack_count)
+        StopSound(a->pack[a->pack_loop].sound);
+
+    a->pack_loop = -1;
+}
+
+// Зовётся каждый кадр: петля кончилась — начинаем снова.
+void taudio_update(TAudio *a)
+{
+    if (!a) return;
+    if (a->pack_loop < 0 || a->pack_loop >= a->pack_count) return;
+
+    Sound s = a->pack[a->pack_loop].sound;
+
+    if (!IsSoundPlaying(s))
+    {
+        SetSoundVolume(s, a->volume*a->pack_loop_volume);
+        SetSoundPitch(s, 1.0f);
+        PlaySound(s);
+    }
 }
 
 bool taudio_init(TAudio *a, const char *assets_dir)
@@ -473,6 +545,7 @@ bool taudio_init(TAudio *a, const char *assets_dir)
     if (!a) return false;
     memset(a, 0, sizeof(*a));
     a->volume = 0.7f;
+    a->pack_loop = -1;
 
     InitAudioDevice();
 
@@ -539,12 +612,18 @@ bool taudio_init(TAudio *a, const char *assets_dir)
     // встроенные всегда работают, даже если папки нет.
     taudio_load_pack(a, assets_dir, "hl2like");
 
+    // Личные звуки игрока. Грузим вторыми, поэтому они перекрывают пак:
+    // положил assets/audio/custom/ui/coin.wav — услышишь его, а не наш.
+    taudio_load_pack(a, assets_dir, "custom");
+
     return a->ready;
 }
 
 void taudio_shutdown(TAudio *a)
 {
     if (!a) return;
+
+    taudio_stop_named_loop(a);
 
     for (int i = 0; i < TSND_COUNT; i++)
         if (IsSoundValid(a->sounds[i])) UnloadSound(a->sounds[i]);

@@ -54,6 +54,8 @@ typedef struct TAudio {
     // Пак из assets/audio: сюда попадает всё, что нашлось на диске
     TSample pack[TAUDIO_MAX];
     int     pack_count;
+    int     pack_loop;              // индекс звука-петли (-1 = петли нет)
+    float   pack_loop_volume;       // её громкость 0..1
     char    pack_name[64];          // как называется пак (папка)
 } TAudio;
 
@@ -80,6 +82,12 @@ int  taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack);
 
 // Проиграть по имени из пака. Если нет — тихо ничего не делает.
 bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume);
+
+// Петля: сама перезапускается каждый кадр через taudio_update().
+// taudio_stop_named_loop() — выключить.
+bool taudio_play_named_loop(TAudio *a, const char *name, float volume);
+void taudio_stop_named_loop(TAudio *a);
+void taudio_update(TAudio *a);
 
 // Сколько звуков в паке и как пак называется.
 int  taudio_pack_count(const TAudio *a);

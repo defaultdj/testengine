@@ -887,6 +887,8 @@ static void engine_frame(TEngine *e)
             }
         }
 
+        taudio_update(&e->audio);
+
         tworld_update(&e->world, dt);
         tasset_update(&e->assets, dt);
         e->play_time += dt;
@@ -1026,8 +1028,9 @@ int tengine_main(void)
         return 1;
     }
 
-    // Фон: если пак на месте, играем настоящую петлю гула, иначе встроенную
-    if (!taudio_play_named(&e.audio, "ambient/hum_room", 1.0f, 0.35f))
+    // Фон: если пак на месте, заводим настоящую петлю гула (taudio_update
+    // перезапускает её), иначе — встроенный гул.
+    if (!taudio_play_named_loop(&e.audio, "ambient/hum_room", 0.35f))
         taudio_start_hum(&e.audio);
 
     while (!WindowShouldClose())
