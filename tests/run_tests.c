@@ -1574,6 +1574,35 @@ static void test_audio(void)
     // Громкость в разумных пределах
     CHECK(a->volume > 0.0f && a->volume <= 1.0f);
 
+    // ---- Пак с диска -------------------------------------------------------
+    // Заглушка raylib читает настоящую папку, поэтому проверяем реальный пак.
+    if (DirectoryExists("assets/audio/hl2like"))
+    {
+        CHECK(a->pack_count > 0);
+        fprintf(stderr, "  пак «%s»: %d звуков\n", a->pack_name, a->pack_count);
+
+        // Имена сложены как в Source: категория/файл
+        bool has_physics = false, has_ambient = false, has_ui = false;
+        for (int i = 0; i < a->pack_count; i++)
+        {
+            if (!strncmp(a->pack[i].name, "physics/", 8)) has_physics = true;
+            if (!strncmp(a->pack[i].name, "ambient/", 8)) has_ambient = true;
+            if (!strncmp(a->pack[i].name, "ui/", 3))      has_ui = true;
+        }
+        CHECK(has_physics);
+        CHECK(has_ambient);
+        CHECK(has_ui);
+
+        // Играем по имени
+        int played_before = a->played;
+        CHECK(taudio_play_named(a, "ui/coin", 1.0f, 1.0f));
+        CHECK(a->played == played_before + 1);
+
+        // Такого звука нет — false, без падения
+        CHECK(!taudio_play_named(a, "ui/такого-нет", 1.0f, 1.0f));
+        CHECK(!taudio_play_named(a, "", 1.0f, 1.0f));
+    }
+
     taudio_shutdown(a);
     CHECK(!a->ready);
 

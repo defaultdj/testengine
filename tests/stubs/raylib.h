@@ -25,6 +25,11 @@ typedef struct Rectangle { float x, y, width, height; } Rectangle;
 typedef struct BoundingBox { Vector3 min, max; } BoundingBox;
 typedef struct Ray { Vector3 position, direction; } Ray;
 
+typedef struct FilePathList {
+    unsigned int count;
+    char **paths;
+} FilePathList;
+
 typedef struct Wave {
     unsigned int frameCount;
     unsigned int sampleRate;
@@ -389,6 +394,9 @@ float GetMouseWheelMove(void);
 // --- Файлы и утилиты ---
 bool FileExists(const char *fileName);
 bool DirectoryExists(const char *dirPath);
+FilePathList LoadDirectoryFiles(const char *dirPath);
+void UnloadDirectoryFiles(FilePathList files);
+int  GetDirectoryFileCount(const char *dirPath);
 int TextCopy(char *dst, const char *src);
 int TextToInteger(const char *text);
 float TextToFloat(const char *text);

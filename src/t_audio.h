@@ -34,13 +34,27 @@ typedef enum {
     TSND_COUNT
 } TSoundId;
 
-#define TAUDIO_MAX 32
+#define TAUDIO_MAX 64
+#define TAUDIO_NAME_MAX 24
+
+// Пак звуков: то, что лежит в assets/audio/<папка>/, разложенное по
+// категориям как в Source (physics/, ambient/, buttons/, npc/, ui/).
+// Имя для вызова — "<категория>/<файл>", например "physics/wood_hit".
+typedef struct TSample {
+    char  name[TAUDIO_NAME_MAX*2];
+    Sound sound;
+} TSample;
 
 typedef struct TAudio {
     bool   ready;
-    Sound  sounds[TSND_COUNT];
+    Sound  sounds[TSND_COUNT];      // встроенные (синтез в коде)
     float  volume;
-    int    played;              // счётчик для тестов
+    int    played;                  // счётчик для тестов
+
+    // Пак из assets/audio: сюда попадает всё, что нашлось на диске
+    TSample pack[TAUDIO_MAX];
+    int     pack_count;
+    char    pack_name[64];          // как называется пак (папка)
 } TAudio;
 
 // Загрузить синтезированные звуки. Возвращает false, если звука нет вообще
@@ -57,5 +71,18 @@ void taudio_step(TAudio *a, float speed01);
 
 // Далёкий гул — одна петля, включается один раз.
 void taudio_start_hum(TAudio *a);
+
+// ---- Паки звуков ------------------------------------------------------------
+//  Загрузить папку assets/audio/<pack>/ целиком. Внутри могут быть
+//  подпапки — они становятся частью имени: physics/wood_hit.
+//  Возвращает число загруженных файлов (0 — папки нет, это не ошибка).
+int  taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack);
+
+// Проиграть по имени из пака. Если нет — тихо ничего не делает.
+bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume);
+
+// Сколько звуков в паке и как пак называется.
+int  taudio_pack_count(const TAudio *a);
+const char *taudio_pack_name(const TAudio *a);
 
 #endif // T_AUDIO_H

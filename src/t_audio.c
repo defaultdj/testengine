@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define AUDIO_RATE 22050
 
@@ -340,6 +341,133 @@ static void s_craft(TBuf *b, float a)    { (void)a; synth_craft(b); }
 static void s_deny(TBuf *b, float a)     { (void)a; synth_deny(b); }
 static void s_hum(TBuf *b, float a)      { (void)a; synth_hum(b); }
 
+// -----------------------------------------------------------------------------
+//  Паки звуков
+// -----------------------------------------------------------------------------
+//  Обходим папку пака: файлы и подпапки. Имя звука = «подпапка/файл» без .wav.
+//  Так структура повторяет Source (physics/, ambient/, buttons/, npc/, ui/),
+//  но содержимое — наше.
+static int scan_pack_dir(TAudio *a, const char *dir, const char *prefix, int depth)
+{
+    if (!a || depth > 3) return 0;
+
+    FilePathList files = LoadDirectoryFiles(dir);
+
+    int added = 0;
+
+    for (unsigned int i = 0; i < files.count; i++)
+    {
+        const char *path = files.paths[i];
+
+        // Имя файла без каталога
+        const char *base = path;
+        for (const char *p = path; *p; p++)
+            if (*p == '/') base = p + 1;
+
+        // Папка? Тогда заходим внутрь с префиксом
+        // DirectoryExists() есть не везде (и в тестовой заглушке ведёт себя
+        // иначе), поэтому проверяем по расширению: ведём себя предсказуемо.
+        size_t blen = strlen(base);
+        bool is_wav = (blen > 4) && !strcasecmp(base + blen - 4, ".wav");
+
+        if (!is_wav)
+        {
+            char sub_prefix[TAUDIO_NAME_MAX*2];
+            if (prefix[0]) snprintf(sub_prefix, sizeof(sub_prefix), "%s/%s", prefix, base);
+            else           snprintf(sub_prefix, sizeof(sub_prefix), "%s", base);
+
+            added += scan_pack_dir(a, path, sub_prefix, depth + 1);
+            continue;
+        }
+
+        // Берём только .wav
+        size_t len = strlen(base);
+        if (len < 5) continue;
+
+        if (a->pack_count >= TAUDIO_MAX)
+        {
+            TLOG_WARN("пак звуков полон: %d файлов", TAUDIO_MAX);
+            break;
+        }
+
+        Sound snd = LoadSound(path);
+        if (!IsSoundValid(snd))
+        {
+            TLOG_WARN("звук не загрузился: %s", path);
+            continue;
+        }
+
+        TSample *sm = &a->pack[a->pack_count++];
+
+        char stem[TAUDIO_NAME_MAX];
+        int copy = (int)(len - 4);
+        if (copy > (int)sizeof(stem) - 1) copy = (int)sizeof(stem) - 1;
+        memcpy(stem, base, (size_t)copy);
+        stem[copy] = '\0';
+
+        if (prefix[0]) snprintf(sm->name, sizeof(sm->name), "%s/%s", prefix, stem);
+        else           snprintf(sm->name, sizeof(sm->name), "%s", stem);
+
+        sm->sound = snd;
+        added++;
+    }
+
+    UnloadDirectoryFiles(files);
+    return added;
+}
+
+int taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack)
+{
+    if (!a || !assets_dir || !pack || !pack[0]) return 0;
+
+    char dir[700];
+    snprintf(dir, sizeof(dir), "%s/audio/%s", assets_dir, pack);
+
+    if (!DirectoryExists(dir))
+    {
+        TLOG_INFO("пака звуков «%s» нет — работаем на встроенных", pack);
+        return 0;
+    }
+
+    int before = a->pack_count;
+    int n = scan_pack_dir(a, dir, "", 0);
+
+    // Ничего не «сбрасываем»: счётчик уже вырос внутри обхода. Раньше здесь
+    // pack_count обнулялся, и пак терялся целиком.
+    if (n <= 0) a->pack_count = before;
+
+    snprintf(a->pack_name, sizeof(a->pack_name), "%s", pack);
+
+    TLOG_INFO("пак звуков «%s»: %d файлов", pack, n);
+    return n;
+}
+
+int taudio_pack_count(const TAudio *a) { return a ? a->pack_count : 0; }
+const char *taudio_pack_name(const TAudio *a) { return a ? a->pack_name : ""; }
+
+bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume)
+{
+    if (!a || !a->ready || !name) return false;
+
+    for (int i = 0; i < a->pack_count; i++)
+    {
+        if (strcmp(a->pack[i].name, name)) continue;
+
+        if (pitch <= 0.0f) pitch = 1.0f;
+        if (volume <= 0.0f) volume = 1.0f;
+
+        SetSoundVolume(a->pack[i].sound, a->volume*volume);
+        SetSoundPitch(a->pack[i].sound, clampf(pitch, 0.5f, 2.0f));
+        PlaySound(a->pack[i].sound);
+
+        a->played++;
+        return true;
+    }
+
+    // Нет такого в паке — не беда, вызывающий код может проверить false
+    return false;
+}
+
 bool taudio_init(TAudio *a, const char *assets_dir)
 {
     if (!a) return false;
@@ -406,6 +534,11 @@ bool taudio_init(TAudio *a, const char *assets_dir)
     SetMasterVolume(a->volume);
 
     TLOG_INFO("звук: собрано %d из %d", loaded, (int)TSND_COUNT);
+
+    // Пак с диска (если есть) — он расширяет набор, а не заменяет:
+    // встроенные всегда работают, даже если папки нет.
+    taudio_load_pack(a, assets_dir, "hl2like");
+
     return a->ready;
 }
 
@@ -415,6 +548,9 @@ void taudio_shutdown(TAudio *a)
 
     for (int i = 0; i < TSND_COUNT; i++)
         if (IsSoundValid(a->sounds[i])) UnloadSound(a->sounds[i]);
+
+    for (int i = 0; i < a->pack_count; i++)
+        if (IsSoundValid(a->pack[i].sound)) UnloadSound(a->pack[i].sound);
 
     memset(a, 0, sizeof(*a));
 

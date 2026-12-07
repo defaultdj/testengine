@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 #include <stdarg.h>
 #include <math.h>
 
@@ -796,6 +797,65 @@ bool FileExists(const char *fileName)
 }
 
 bool DirectoryExists(const char *dirPath) { (void)dirPath; return true; }
+
+// Листинг каталога — НАСТОЯЩИЙ, через dirent. Это важно: так тест пака
+// звуков проверяет реальную папку assets/audio/hl2like, а не выдумку.
+// ВАЖНО: каждый вызов отдаёт СВОЙ список. Раньше здесь был общий буфер,
+// и при вложенном обходе (папки внутри папки) внутренний вызов обнулял
+// список внешнего — на этом и падало.
+FilePathList LoadDirectoryFiles(const char *dirPath)
+{
+    FilePathList list = { 0 };
+
+    DIR *d = opendir(dirPath);
+    if (!d) return list;
+
+    struct dirent *entry;
+    unsigned int count = 0, cap = 16;
+    char **paths = malloc(cap * sizeof(char *));
+    if (!paths) { closedir(d); return list; }
+
+    while ((entry = readdir(d)) != NULL)
+    {
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+
+        if (count + 1 >= cap)
+        {
+            cap *= 2;
+            char **tmp = realloc(paths, cap * sizeof(char *));
+            if (!tmp) break;
+            paths = tmp;
+        }
+
+        size_t len = strlen(dirPath) + strlen(entry->d_name) + 2;
+        char *full = malloc(len);
+        if (!full) break;
+        snprintf(full, len, "%s/%s", dirPath, entry->d_name);
+
+        paths[count++] = full;
+    }
+
+    closedir(d);
+
+    list.count = count;
+    list.paths = paths;
+    return list;
+}
+
+void UnloadDirectoryFiles(FilePathList files)
+{
+    if (!files.paths) return;
+    for (unsigned int i = 0; i < files.count; i++) free(files.paths[i]);
+    free(files.paths);
+}
+
+int GetDirectoryFileCount(const char *dirPath)
+{
+    FilePathList l = LoadDirectoryFiles(dirPath);
+    int n = (int)l.count;
+    UnloadDirectoryFiles(l);
+    return n;
+}
 int TextCopy(char *dst, const char *src) { strcpy(dst, src); return (int)strlen(dst); }
 int TextToInteger(const char *text) { return atoi(text); }
 float TextToFloat(const char *text) { return (float)atof(text); }

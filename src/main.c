@@ -612,18 +612,38 @@ static void handle_input(TEngine *e)
             {
                 thud_message(&e->hud, "%s", msg);
 
-                if (kind == THING_CHEST)      taudio_play(&e->audio, TSND_CREAK, 0.95f);
-                else if (kind == THING_PLANT) taudio_play(&e->audio, TSND_PICKUP, 1.1f);
-                else if (kind == THING_NOTE)  taudio_play(&e->audio, TSND_PICKUP, 0.85f);
-                else                          taudio_play(&e->audio, TSND_PICKUP, 1.0f);
+                if (kind == THING_CHEST)
+                {
+                    if (!taudio_play_named(&e->audio, "ui/door_creak", 1.0f, 0.8f))
+                        taudio_play(&e->audio, TSND_CREAK, 0.95f);
+                }
+                else if (kind == THING_PLANT)
+                {
+                    if (!taudio_play_named(&e->audio, "ui/pickup", 1.15f, 0.7f))
+                        taudio_play(&e->audio, TSND_PICKUP, 1.1f);
+                }
+                else if (kind == THING_NOTE)
+                {
+                    if (!taudio_play_named(&e->audio, "buttons/click", 1.0f, 0.7f))
+                        taudio_play(&e->audio, TSND_PICKUP, 0.85f);
+                }
+                else
+                {
+                    if (!taudio_play_named(&e->audio, "physics/thud_soft", 1.0f, 0.5f))
+                        taudio_play(&e->audio, TSND_PICKUP, 1.0f);
+                }
 
                 // Если прибавилось монет — звеним отдельно
                 if (e->interact.bag.money > had_money)
-                    taudio_play(&e->audio, TSND_COIN, 1.0f);
+                {
+                    if (!taudio_play_named(&e->audio, "ui/coin", 1.0f, 0.85f))
+                        taudio_play(&e->audio, TSND_COIN, 1.0f);
+                }
             }
             else
             {
-                taudio_play(&e->audio, TSND_DENY, 1.0f);
+                if (!taudio_play_named(&e->audio, "buttons/beep_err", 1.0f, 0.5f))
+                    taudio_play(&e->audio, TSND_DENY, 1.0f);
             }
         }
     }
@@ -809,7 +829,16 @@ static void engine_frame(TEngine *e)
 
         if (e->player.step_due)
         {
-            taudio_step(&e->audio, e->player.bob_amount);
+            // Шаги: в паке три варианта камня — берём случайный, чтобы
+            // не было «метронома». Если пака нет — встроенный звук.
+            static int step_variant = 0;
+            step_variant = (step_variant + 1 + (int)(rand() % 2)) % 3;
+
+            char step_name[64];
+            snprintf(step_name, sizeof(step_name), "ui/step_stone_%d", step_variant + 1);
+
+            if (!taudio_play_named(&e->audio, step_name, 0.96f + 0.08f*(float)(rand()%10)/10.0f, 0.55f))
+                taudio_step(&e->audio, e->player.bob_amount);
         }
 
         // Капля где-то в темноте — изредка, чтобы тишина была «живой»
@@ -818,8 +847,43 @@ static void engine_frame(TEngine *e)
             drip_timer -= dt;
             if (drip_timer <= 0.0f)
             {
-                taudio_play(&e->audio, TSND_DRIP, 0.9f + (float)(rand() % 30)/100.0f);
+                if (!taudio_play_named(&e->audio, "physics/glass_break", 0.35f, 0.10f))
+                    taudio_play(&e->audio, TSND_DRIP, 0.9f + (float)(rand() % 30)/100.0f);
                 drip_timer = 9.0f + (float)(rand() % 12);
+            }
+        }
+
+        // Сердце стучит, когда плохо: чем меньше здоровья, тем чаще.
+        // Частота — по здоровью, а не по таймеру кадра.
+        {
+            float frac = thealth_fraction(&e->health);
+            static float beat_timer = 1.0f;
+            if (frac < 0.45f)
+            {
+                beat_timer -= dt;
+                if (beat_timer <= 0.0f)
+                {
+                    float pitch = 1.15f - 0.45f * frac;   // 0.95 .. 1.1
+                    if (!taudio_play_named(&e->audio, "ambient/heartbeat", pitch, 0.30f + 0.25f*(1.0f-frac)))
+                        taudio_play(&e->audio, TSND_BREATH, pitch);
+                    beat_timer = 0.45f + 2.0f * frac;      // 0.45 .. 1.35 с
+                }
+            }
+            else
+            {
+                beat_timer = 1.0f;
+            }
+        }
+
+        // Мир постанывает в темноте — редко, «где-то там».
+        {
+            static float groan_timer = 25.0f;
+            groan_timer -= dt;
+            if (groan_timer <= 0.0f)
+            {
+                const char *names[2] = { "ambient/groan_low", "ambient/groan_deep" };
+                taudio_play_named(&e->audio, names[rand() % 2], 0.8f, 0.35f);
+                groan_timer = 40.0f + (float)(rand() % 60);
             }
         }
 
@@ -962,7 +1026,9 @@ int tengine_main(void)
         return 1;
     }
 
-    taudio_start_hum(&e.audio);
+    // Фон: если пак на месте, играем настоящую петлю гула, иначе встроенную
+    if (!taudio_play_named(&e.audio, "ambient/hum_room", 1.0f, 0.35f))
+        taudio_start_hum(&e.audio);
 
     while (!WindowShouldClose())
     {
