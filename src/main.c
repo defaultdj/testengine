@@ -916,12 +916,24 @@ static void handle_input(TEngine *e)
         }
 
         // Q — «поговорить по-человечески». E у торговца занято прилавком.
+        //
+        //  Условие то же, что в подсказке на экране: если подсказка
+        //  обещает «Q — поговорить», Q обязан работать. Раньше здесь
+        //  требовалось ещё и dialog[0], а подсказка проверяла только
+        //  dialog[0] — при пустом имени поведение расходилось.
         if (IsKeyPressed(KEY_Q) && aim && aim->kind == THING_NPC &&
             aim->shop[0] && aim->dialog[0])
         {
-            if (!tdialog_open_for(&e->dialog, &e->dialogs, aim->dialog,
-                                  aim->name, npc_first_step(e, aim->dialog)))
+            const char *first = npc_first_step(e, aim->dialog);
+
+            if (!tdialog_open_for(&e->dialog, &e->dialogs, aim->dialog, aim->name, first))
+            {
+                // Человек есть, а разговора нет: честно говорим, что молчит,
+                // и НЕ открываем прилавок вместо разговора — иначе игрок
+                // просил поговорить, а получил торговлю.
                 thud_message(&e->hud, "%s молчит", aim->name);
+            }
+
             return;
         }
 
