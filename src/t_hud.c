@@ -358,17 +358,67 @@ void thud_draw_action_prompt(const char *text)
 //  Это дешевле (нет лишней геометрии в мире) и читается лучше: подпись
 //  всегда горизонтальна и не искажена перспективой.
 // -----------------------------------------------------------------------------
-// Прямоугольник одного тайла атласа спрайтов (6 тайлов: 3 колонки, 2 ряда).
-// Вынесено в HUD, потому что нужно и в полёте предмета, и в сумке, и в руках.
+//  Иконки предметов
+// -----------------------------------------------------------------------------
+//  Каждому предмету — свой тайл атласа. Раньше на всё был один тайл травы,
+//  поэтому и бинт, и хлеб, и железо выглядели одинаковым пучком.
+//
+//  Раньше картинка выбиралась одной функцией по имени, но список предметов
+//  живёт в таблице t_inventory.c, а тащить таблицу в HUD не хочется (HUD
+//  рисует, а не знает про мир). Поэтому здесь — простая ТАБЛИЦА СООТВЕТСТВИЯ
+//  «имя файла → тайл», которую заполняет main.c при загрузке
+//  (thud_set_item_sprite). Нет записи — берём общий тайл травы.
+#define THUD_ITEM_MAX 32
+
+typedef struct THudItemIcon {
+    char name[32];
+    int  segment;
+} THudItemIcon;
+
+static THudItemIcon g_icons[THUD_ITEM_MAX];
+static int      g_icon_count;
+
 static Texture2D g_item_atlas;
 static int g_item_herb_seg = -1;
 static int g_item_coin_seg = -1;
 
-void thud_set_item_atlas(Texture2D atlas, int herb_segment, int coin_segment)
+void thud_reset_item_sprites(void)
+{
+    g_icon_count = 0;
+    g_item_herb_seg = -1;
+    g_item_coin_seg = -1;
+}
+
+void thud_set_item_atlas(Texture2D atlas)
 {
     g_item_atlas = atlas;
+}
+
+void thud_set_item_fallback(int herb_segment, int coin_segment)
+{
     g_item_herb_seg = herb_segment;
     g_item_coin_seg = coin_segment;
+}
+
+void thud_set_item_sprite(const char *item_name, int segment)
+{
+    if (!item_name || !item_name[0] || segment < 0) return;
+
+    // Уже есть — просто обновляем тайл
+    for (int i = 0; i < g_icon_count; i++)
+    {
+        if (!strcmp(g_icons[i].name, item_name))
+        {
+            g_icons[i].segment = segment;
+            return;
+        }
+    }
+
+    if (g_icon_count >= THUD_ITEM_MAX) return;
+
+    snprintf(g_icons[g_icon_count].name, sizeof(g_icons[0].name), "%s", item_name);
+    g_icons[g_icon_count].segment = segment;
+    g_icon_count++;
 }
 
 Texture2D thud_item_atlas(void) { return g_item_atlas; }
@@ -376,13 +426,17 @@ Texture2D thud_item_atlas(void) { return g_item_atlas; }
 int thud_item_segment(const char *item_name)
 {
     if (g_item_atlas.id <= 0) return -1;
-    if (g_item_coin_seg < 0 && g_item_herb_seg < 0) return -1;
+    if (!item_name || !item_name[0]) return -1;
 
-    if (item_name && (strstr(item_name, "монет") || strstr(item_name, "деньг")))
+    // Своя иконка предмета
+    for (int i = 0; i < g_icon_count; i++)
+        if (!strcmp(g_icons[i].name, item_name)) return g_icons[i].segment;
+
+    // Деньги
+    if (strstr(item_name, "монет") || strstr(item_name, "деньг"))
         return g_item_coin_seg;
 
-    // Пока картинка одна на все травы; когда появятся отдельные —
-    // достаточно расширить эту функцию.
+    // Всё остальное — общий тайл травы (лучше, чем ничего)
     return g_item_herb_seg;
 }
 
@@ -391,13 +445,14 @@ Rectangle thud_atlas_tile(Texture2D atlas, int segment)
     Rectangle r = { 0, 0, 0, 0 };
     if (atlas.id <= 0 || segment < 0) return r;
 
-    // Тайл 170 из текстуры 512 — НЕ треть. Считаем через реальные числа,
-    // иначе спрайт «съезжает» на соседний и показывает обрезки.
+    // Тайл 100 из текстуры 512 — не пятая часть (512/5 = 102.4). Считаем
+    // через реальные числа из t_textures.h, иначе спрайт «съезжает» на
+    // соседний тайл и показывает обрезки — эту ошибку уже проходили.
     int tile = TSPRITE_TILE;
-    if (segment > 5 || tile > atlas.width) tile = atlas.width/3;
+    if (tile > atlas.width/TSPRITE_COLS) tile = atlas.width/TSPRITE_COLS;
 
-    int col = segment % 3;
-    int row = segment / 3;
+    int col = segment % TSPRITE_COLS;
+    int row = segment / TSPRITE_COLS;
 
     r.x = (float)(col*tile);
     r.y = (float)(row*tile);

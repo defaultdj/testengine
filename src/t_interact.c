@@ -759,6 +759,7 @@ static int g_loc_herb_segment = -1;
 static int g_loc_herb_ambient = -1;
 static int g_loc_herb_alpha_cut = -1;
 static int g_loc_herb_cell = -1;
+static int g_loc_herb_cols = -1;
 
 static float g_herb_ambient = 0.55f;
 static float g_herb_alpha_cut = 0.35f;
@@ -914,6 +915,7 @@ void tinter_set_herb_texture(Texture2D tex, int segment)
             g_loc_herb_ambient   = GetShaderLocation(g_herb_shader, "ambient");
             g_loc_herb_alpha_cut = GetShaderLocation(g_herb_shader, "alphaCut");
             g_loc_herb_cell      = GetShaderLocation(g_herb_shader, "atlasCell");
+            g_loc_herb_cols      = GetShaderLocation(g_herb_shader, "atlasCols");
 
             g_herb_material = LoadMaterialDefault();
             g_herb_material.shader = g_herb_shader;
@@ -1173,6 +1175,15 @@ void tinter_draw_plants(const TInteract *in, Camera3D cam, float time)
     // Размер тайла в долях атласа — считаем из чисел, а не «на глаз»:
     // 170/512 = 0.332, а не 0.333. Разница в 0.001 на тайле даёт сдвиг
     // примерно на пол-пикселя, а на глаз — «съехавший атлас».
+    // Сколько тайлов в ряду атласа. Раньше это было «3» прямо в шейдере,
+    // и после перехода на сетку 5x5 пришлось бы править GLSL. Теперь
+    // число приходит из C — одна правка в одном месте.
+    if (g_loc_herb_cols != -1)
+    {
+        int cols = TSPRITE_COLS;
+        rlSetUniform(g_loc_herb_cols, &cols, SHADER_UNIFORM_INT, 1);
+    }
+
     if (g_loc_herb_cell != -1)
     {
         float cell[2] = { (float)TSPRITE_TILE/(float)TSPRITE_ATLAS,
@@ -1416,8 +1427,10 @@ void tinter_draw_pickup_fx(const TInteract *in, Camera3D cam)
         float alpha = (t > 0.8f) ? (1.0f - t)*5.0f : 1.0f;
 
         // Летит НАСТОЯЩИЙ спрайт предмета из атласа, а не нарисованная
-        // палочка: игрок сразу видит, что именно подобрал.
-        int seg = p->money ? g_item_coin_seg : g_item_herb_seg;
+        // палочка: игрок сразу видит, что именно подобрал. Своя иконка
+        // берётся из HUD — там таблица «название -> тайл», заполненная
+        // при загрузке (thud_set_item_sprite).
+        int seg = p->money ? g_item_coin_seg : thud_item_segment(p->label);
 
         float draw = 34.0f * (1.0f + 0.35f*sinf(t*3.14159f)) * (1.0f - 0.30f*t);
 

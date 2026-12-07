@@ -107,6 +107,57 @@ void tinv_init_defs(void)
     TLOG_INFO("предметов: %d, рецептов: %d", g_def_count, g_recipe_count);
 }
 
+int tinv_def_count(void) { return g_def_count; }
+
+const TItemDef *tinv_def_at(int index)
+{
+    if (index < 0 || index >= g_def_count) return NULL;
+    return &g_defs[index];
+}
+
+// Русское название -> имя файла. Таблицей, а не транслитерацией: файлов
+// всё равно конечное число, и «ё» с «й» проще прописать руками, чем
+// угадывать, что имел в виду автор файла.
+static const struct { const char *ru, *slug; } g_slugs[] = {
+    { "трава",      "trava" },
+    { "полынь",     "polyn" },
+    { "белладонна", "belladonna" },
+    { "крапива",    "krapiva" },
+    { "мухомор",    "mukhomor" },
+    { "хлеб",       "hleb" },
+    { "бинт",       "bint" },
+    { "настойка",   "nastoyka" },
+    { "спирт",      "spirt" },
+    { "сосуд",      "sosud" },
+    { "основа",     "osnova" },
+    { "ключ",       "klyuch" },
+    { "ткань",      "tkan" },
+    { "железо",     "zhelezo" },
+    { "палка",      "palka" },
+    { "верёвка",    "veryovka" },
+    { "веревка",    "veryovka" },
+    { "записка",    "zapiska" },
+    { "монеты",     "monety" },
+    { "яд",         "yad" },
+    { "факел",      "fakel" },
+    { "кирка",      "kirka" },
+};
+
+bool tinv_file_slug(const char *name, char *out, int out_cap)
+{
+    if (!name || !name[0] || !out || out_cap <= 0) return false;
+
+    for (int i = 0; i < T_ARRAY_COUNT(g_slugs); i++)
+    {
+        if (strcmp(name, g_slugs[i].ru)) continue;
+
+        snprintf(out, (size_t)out_cap, "%s", g_slugs[i].slug);
+        return true;
+    }
+
+    return false;
+}
+
 const TItemDef *tinv_def(const char *name)
 {
     if (!name) return NULL;
@@ -526,6 +577,12 @@ void tinv_open(TInventory *inv)
     inv->hover_trash = 0;
     inv->close_armed = false;
 
+    for (int i = 0; i < TINV_TOAST_MAX; i++)
+    {
+        inv->toasts[i].t = 0.0f;
+        inv->toasts[i].text[0] = '\0';
+    }
+
     // Где стоять: сначала память интерфейса (её пишем на диск), потом —
     // по центру. Позиция не сбрасывается между запусками игры.
     if (!restore_position(inv) && (inv->win_x < 0.0f || inv->win_y < 0.0f))
@@ -812,6 +869,10 @@ bool tinv_drop_slot(TInventory *inv, int slot)
     return true;
 }
 
+// Показ сообщения: строка внизу окна + жёлтая всплывающая надпись.
+// Объявлена заранее: её зовут и окно вопроса, и само сумка.
+static void say(TInventory *inv, const char *text);
+
 // -----------------------------------------------------------------------------
 //  Окно «сколько выбросить»
 // -----------------------------------------------------------------------------
@@ -949,9 +1010,11 @@ bool tinv_ask_confirm(TInventory *inv)
     // тем ниже и тяжелее: 12 трав звучат не так, как одна.
     want_sound(inv, TINV_SND_DROP, want > 5 ? 88 : (want > 1 ? 96 : 104));
 
-    snprintf(inv->message, sizeof(inv->message),
-             "выбросил: %s x%d", nm, want);
-    inv->message_timer = 2.5f;
+    {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "выбросил: %s x%d", nm, want);
+        say(inv, msg);
+    }
 
     return true;
 }
@@ -970,8 +1033,9 @@ void tinv_ask_drop(TInventory *inv, int slot)
         tinv_drop_slot(inv, slot);
         want_sound(inv, TINV_SND_DROP, 104);
 
-        snprintf(inv->message, sizeof(inv->message), "выбросил: %s", nm);
-        inv->message_timer = 2.5f;
+        char msg[128];
+        snprintf(msg, sizeof(msg), "выбросил: %s", nm);
+        say(inv, msg);
         return;
     }
 
@@ -1091,10 +1155,68 @@ static bool item_actionable(const char *name)
     return def && def->usable;
 }
 
+// -----------------------------------------------------------------------------
+//  Всплывающие надписи
+// -----------------------------------------------------------------------------
+void tinv_toast(TInventory *inv, const char *text)
+{
+    if (!inv || !text || !text[0]) return;
+
+    // Ищем свободное место. Если все заняты — переиспользуем самое старое,
+    // чтобы на экране не копилась очередь из двадцати строк.
+    int slot = -1;
+
+    for (int i = 0; i < TINV_TOAST_MAX; i++)
+    {
+        if (inv->toasts[i].t <= 0.0f) { slot = i; break; }
+    }
+
+    if (slot < 0)
+    {
+        float oldest = 2.0f;
+        for (int i = 0; i < TINV_TOAST_MAX; i++)
+            if (inv->toasts[i].t < oldest) { oldest = inv->toasts[i].t; slot = i; }
+    }
+
+    if (slot < 0) slot = 0;
+
+    TInvToast *tt = &inv->toasts[slot];
+    snprintf(tt->text, sizeof(tt->text), "%s", text);
+    tt->t = 1.0f;
+
+    // Выезжаем из-под заголовка окна, чуть правее левого края.
+    Rectangle w = tinv_window_rect(inv);
+    tt->pos = (Vector2){ w.x + w.width + 12.0f, w.y + 28.0f + (float)slot*18.0f };
+
+    // Если справа нет места — уходим влево от окна
+    float tw = 0.0f;
+    if (thud_font_ready()) tw = MeasureTextEx(thud_font(), tt->text, 13.0f, 1.0f).x;
+
+    if (tt->pos.x + tw > (float)GetScreenWidth() - 8.0f)
+        tt->pos.x = w.x - tw - 12.0f;
+    if (tt->pos.x < 4.0f) tt->pos.x = 4.0f;
+}
+
+void tinv_toasts_update(TInventory *inv, float dt)
+{
+    if (!inv) return;
+
+    for (int i = 0; i < TINV_TOAST_MAX; i++)
+    {
+        if (inv->toasts[i].t <= 0.0f) continue;
+
+        inv->toasts[i].t -= dt/1.8f;
+        if (inv->toasts[i].t < 0.0f) inv->toasts[i].t = 0.0f;
+    }
+}
+
 static void say(TInventory *inv, const char *text)
 {
     snprintf(inv->message, sizeof(inv->message), "%s", text);
     inv->message_timer = 2.5f;
+
+    // И жёлтой надписью у окна — она заметнее мелкой строки внизу.
+    tinv_toast(inv, text);
 }
 
 static void use_item(TInventory *inv, int slot, THealth *health)
@@ -1259,6 +1381,7 @@ bool tinv_input(TInventory *inv, THealth *health)
     }
 
     if (inv->message_timer > 0.0f) inv->message_timer -= GetFrameTime();
+    tinv_toasts_update(inv, GetFrameTime());
 
     // Сдвиг окна, если его тащат за заголовок
     inv->win_x = win.x;
@@ -1817,6 +1940,33 @@ void tinv_draw(TInventory *inv)
 
             tui_text(label, (Vector2){ m.x + 8.0f, m.y + 4.0f }, 13.0f, t->text);
         }
+    }
+
+    // ---- Всплывающие надписи у окна ------------------------------------------
+    //  Жёлтым, как в старых играх: выезжают снизу вверх и гаснут. Рисуем
+    //  ДО меню и окна вопроса, чтобы они были поверх всего.
+    for (int i = 0; i < TINV_TOAST_MAX; i++)
+    {
+        const TInvToast *tt = &inv->toasts[i];
+        if (tt->t <= 0.0f || !tt->text[0]) continue;
+
+        // t идёт 1 -> 0. Первые 15% — появляемся, последние 30% — гаснем.
+        float a = (tt->t > 0.85f) ? (1.0f - tt->t)/0.15f
+                : (tt->t < 0.30f) ? tt->t/0.30f : 1.0f;
+        if (a < 0.0f) a = 0.0f;
+        if (a > 1.0f) a = 1.0f;
+
+        float rise = (1.0f - tt->t) * 10.0f;
+
+        Vector2 p = { tt->pos.x, tt->pos.y - rise };
+
+        Color c = (Color){ 232, 196, 92, (unsigned char)(255.0f*a) };
+
+        // Тень в 1 точку — на светлом фоне надпись читается
+        thud_draw_text(tt->text, (Vector2){ p.x + 1.0f, p.y + 1.0f }, 13.0f,
+                       (Color){ 16, 14, 12, (unsigned char)(200.0f*a) });
+
+        thud_draw_text(tt->text, p, 13.0f, c);
     }
 
     // ---- Сообщение внизу окна -----------------------------------------------

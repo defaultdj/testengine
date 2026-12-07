@@ -43,9 +43,15 @@ void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm);
 // Прямоугольник тайла в атласе спрайтов (общий для полёта предмета, сумки).
 Rectangle thud_atlas_tile(Texture2D atlas, int segment);
 
-// Спрайты предметов для сумки: атлас и номер тайла по имени предмета.
-// Заполняется один раз при загрузке (см. main.c).
-void      thud_set_item_atlas(Texture2D atlas, int herb_segment, int coin_segment);
+// Спрайты предметов для сумки.
+//
+// У КАЖДОГО предмета своя иконка: main.c при загрузке читает таблицу
+// предметов, грузит assets/textures/item_<латиницей>.png и говорит HUD,
+// какой тайл атласа соответствует какому названию.
+void      thud_reset_item_sprites(void);
+void      thud_set_item_atlas(Texture2D atlas);
+void      thud_set_item_fallback(int herb_segment, int coin_segment);
+void      thud_set_item_sprite(const char *item_name, int segment);
 Texture2D thud_item_atlas(void);
 int       thud_item_segment(const char *item_name);
 

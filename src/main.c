@@ -231,8 +231,44 @@ static bool engine_init(TEngine *e)
         Texture2D coin = tsprite_get(&e->sprites, "sprite_coin_1", assets_dir);
         int coin_seg = (coin.id > 0) ? tsprite_segment(&e->sprites, coin) : -1;
 
-        tinter_set_item_sprites(e->sprites.atlas, tsprite_segment(&e->sprites, herb), coin_seg);
-        thud_set_item_atlas(e->sprites.atlas, tsprite_segment(&e->sprites, herb), coin_seg);
+        int herb_seg = tsprite_segment(&e->sprites, herb);
+
+        tinter_set_item_sprites(e->sprites.atlas, herb_seg, coin_seg);
+
+        // ---- Иконки предметов -------------------------------------------------
+        //  У КАЖДОГО предмета своя картинка: бинт, хлеб, железо и трава не
+        //  должны выглядеть одинаковым пучком. Грузим по таблице предметов:
+        //  имя файла — item_<латиницей>.png. Нет файла — остаётся общий тайл.
+        thud_reset_item_sprites();
+        thud_set_item_atlas(e->sprites.atlas);
+        thud_set_item_fallback(herb_seg, coin_seg);
+
+        int icons = 0;
+
+        for (int i = 0; i < tinv_def_count(); i++)
+        {
+            const TItemDef *def = tinv_def_at(i);
+            if (!def) continue;
+
+            char slug[64];
+            if (!tinv_file_slug(def->name, slug, sizeof(slug))) continue;
+
+            // tsprite_get сам проверит наличие файла: нет — вернёт
+            // процедурный пучок травы, и это лучше, чем пустой слот.
+            char file[160];
+            snprintf(file, sizeof(file), "item_%s", slug);
+
+            Texture2D tex = tsprite_get(&e->sprites, file, assets_dir);
+            if (tex.id <= 0) continue;
+
+            int seg = tsprite_segment(&e->sprites, tex);
+            if (seg < 0) continue;
+
+            thud_set_item_sprite(def->name, seg);
+            icons++;
+        }
+
+        TLOG_INFO("иконок предметов: %d из %d", icons, tinv_def_count());
     }
 
     // ---- Уровень --------------------------------------------------------

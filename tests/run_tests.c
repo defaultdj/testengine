@@ -1857,6 +1857,161 @@ static void test_audio(void)
         stub_mouse_set(640.0f, 360.0f);
     }
 
+    // ---- Иконки: у каждого предмета свой тайл -------------------------------
+    {
+        // Раньше все предметы выглядели одинаковым пучком травы: на всё был
+        // один тайл. Теперь таблица «название -> тайл» заполняется при
+        // загрузке, и бинт с хлебом выглядят по-разному.
+        thud_reset_item_sprites();
+        thud_set_item_atlas((Texture2D){ .id = 1, .width = TSPRITE_ATLAS,
+                                         .height = TSPRITE_ATLAS });
+        thud_set_item_fallback(0, 1);          // трава / монеты
+
+        thud_set_item_sprite("бинт", 5);
+        thud_set_item_sprite("хлеб", 6);
+        thud_set_item_sprite("железо", 7);
+
+        CHECK(thud_item_segment("бинт") == 5);
+        CHECK(thud_item_segment("хлеб") == 6);
+        CHECK(thud_item_segment("железо") == 7);
+
+        // Разные предметы — разные картинки
+        CHECK(thud_item_segment("бинт") != thud_item_segment("хлеб"));
+
+        // Монеты — свой тайл из «запасных»
+        CHECK(thud_item_segment("монеты") == 1);
+
+        // Неизвестный предмет — общий тайл травы, а не -1
+        CHECK(thud_item_segment("что-то странное") == 0);
+
+        // Повторная регистрация обновляет тайл, а не добавляет второй
+        thud_set_item_sprite("бинт", 9);
+        CHECK(thud_item_segment("бинт") == 9);
+    }
+
+    // ---- Иконки: русское название -> имя файла -------------------------------
+    {
+        char slug[64];
+
+        CHECK(tinv_file_slug("бинт", slug, sizeof(slug)));
+        CHECK(!strcmp(slug, "bint"));
+
+        CHECK(tinv_file_slug("железо", slug, sizeof(slug)));
+        CHECK(!strcmp(slug, "zhelezo"));
+
+        // «верёвка» и «веревка» — один и тот же файл
+        CHECK(tinv_file_slug("верёвка", slug, sizeof(slug)));
+        CHECK(!strcmp(slug, "veryovka"));
+        CHECK(tinv_file_slug("веревка", slug, sizeof(slug)));
+        CHECK(!strcmp(slug, "veryovka"));
+
+        // Нет названия — честно говорим «нет»
+        CHECK(!tinv_file_slug("неведомая штука", slug, sizeof(slug)));
+
+        // Каждому предмету из таблицы — СВОЁ имя файла (иначе одинаковые
+        // иконки у разных вещей, ровно жалоба заказчика).
+        CHECK(tinv_def_count() > 10);
+
+        for (int i = 0; i < tinv_def_count(); i++)
+        {
+            const TItemDef *d = tinv_def_at(i);
+            CHECK(d != NULL);
+            if (!d) continue;
+
+            char mine[64];
+            if (!tinv_file_slug(d->name, mine, sizeof(mine))) continue;
+
+            // Ни один другой предмет не должен указывать на тот же файл
+            for (int j = i + 1; j < tinv_def_count(); j++)
+            {
+                const TItemDef *o = tinv_def_at(j);
+                if (!o) continue;
+
+                char other[64];
+                if (!tinv_file_slug(o->name, other, sizeof(other))) continue;
+
+                CHECK(strcmp(mine, other) != 0);
+            }
+        }
+    }
+
+    // ---- Иконки: файлы картинок на месте -------------------------------------
+    {
+        // Каждый предмет из таблицы обязан иметь свой PNG. Иначе игра
+        // нарисует общий пучок травы — и снова «всё выглядит как трава».
+        for (int i = 0; i < tinv_def_count(); i++)
+        {
+            const TItemDef *d = tinv_def_at(i);
+            if (!d) continue;
+
+            char slug[64];
+            if (!tinv_file_slug(d->name, slug, sizeof(slug))) continue;
+
+            char path[256];
+            snprintf(path, sizeof(path), "assets/textures/item_%s.png", slug);
+
+            if (!FileExists(path))
+                fprintf(stderr, "  нет картинки: %s\n", path);
+
+            CHECK(FileExists(path));
+        }
+    }
+
+    // ---- Выброс: звук играется ПОСЛЕ выбора количества ----------------------
+    {
+        TInventory *inv = &shared_bag_storage;
+        tinv_init(inv);
+        tinv_open(inv);
+        tinv_add(inv, "трава", 6);
+        tinv_take_sound(inv);                       // съедаем «открытие»
+
+        // Тащим в мусорку: окно вопроса, звук — только «вопрос открылся»
+        tinv_ask_drop(inv, 0);
+        CHECK(tinv_ask_is_open(inv));
+        CHECK(tinv_take_sound(inv) == TINV_SND_OPEN);
+
+        // Пока крутим ползунок — звук выбрасывания НЕ играется
+        tinv_ask_set_value(inv, 3);
+        int snd = tinv_take_sound(inv);
+        CHECK(snd != TINV_SND_DROP);
+
+        // Подтвердили — вот теперь бросок
+        CHECK(tinv_ask_confirm(inv));
+        CHECK(tinv_take_sound(inv) == TINV_SND_DROP);
+        CHECK(tinv_count(inv, "трава") == 3);
+    }
+
+    // ---- Выброс: жёлтая надпись у окна --------------------------------------
+    {
+        TInventory *inv = &shared_bag_storage;
+        tinv_init(inv);
+        tinv_open(inv);
+        tinv_add(inv, "хлеб", 1);
+
+        // Один предмет выбрасывается сразу — надпись должна появиться
+        tinv_ask_drop(inv, 0);
+
+        bool found = false;
+        for (int i = 0; i < TINV_TOAST_MAX; i++)
+        {
+            if (inv->toasts[i].t > 0.0f && strstr(inv->toasts[i].text, "хлеб"))
+                found = true;
+        }
+        CHECK(found);
+
+        // Надпись живёт и гаснет
+        float life = inv->toasts[0].t;
+        CHECK(life > 0.0f);
+
+        tinv_toasts_update(inv, 3.0f);              // больше, чем вся жизнь
+        CHECK(inv->toasts[0].t == 0.0f);
+
+        // Надпись не уезжает за правый край экрана
+        tinv_toast(inv, "очень длинная надпись про выброшенный предмет");
+        CHECK(inv->toasts[0].pos.x >= 0.0f);
+        CHECK(inv->toasts[0].pos.x < (float)GetScreenWidth());
+    }
+
     // ---- Память окон: где стояла сумка --------------------------------------
     {
         TUiState st;
@@ -2359,10 +2514,10 @@ static void test_audio(void)
         CHECK(bank.atlas.id == 0);
     }
 
-    // ---- Атлас: тайлы 170, а не «треть текстуры» ----------------------------
+    // ---- Атлас: тайлы считаются из сетки, а не «на глаз» --------------------
     {
-        // 170 из 512 — это 0.332, а не 0.333. Шейдер раньше считал 1/3,
-        // и спрайты съезжали на соседний тайл.
+        // Тайл 100 в текстуре 512 — это НЕ 512/5 (102.4) и НЕ треть.
+        // Шейдер раньше считал 1/3, и спрайты съезжали на соседний тайл.
         Texture2D atlas = { 0 };
         atlas.id = 1;
         atlas.width = TSPRITE_ATLAS;
@@ -2370,13 +2525,20 @@ static void test_audio(void)
 
         Rectangle t0 = thud_atlas_tile(atlas, 0);
         Rectangle t1 = thud_atlas_tile(atlas, 1);
-        Rectangle t3 = thud_atlas_tile(atlas, 3);
+        Rectangle t5 = thud_atlas_tile(atlas, TSPRITE_COLS);   // второй ряд
 
         CHECK(t0.x == 0.0f && t0.y == 0.0f);
         CHECK(t0.width == (float)TSPRITE_TILE);
         CHECK(t1.x == (float)TSPRITE_TILE);
-        CHECK(t3.y == (float)TSPRITE_TILE);
-        CHECK((float)TSPRITE_TILE / (float)TSPRITE_ATLAS < 1.0f / 3.0f);
+        CHECK(t5.y == (float)TSPRITE_TILE);
+        CHECK(t5.x == 0.0f);
+
+        // Тайлы не наезжают друг на друга и влезают в текстуру
+        CHECK((float)TSPRITE_TILE * TSPRITE_COLS <= (float)TSPRITE_ATLAS);
+        CHECK((float)TSPRITE_TILE * TSPRITE_ROWS <= (float)TSPRITE_ATLAS);
+
+        // Мест хватает и траве, и всем предметам
+        CHECK(TSPRITE_SEGMENTS >= 20);
     }
 
     // ---- Рамка: появление и звук наведения --------------------------------

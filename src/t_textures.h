@@ -30,21 +30,25 @@ typedef enum {
 // (stone_wall, brick_red, metal_plate...), и каждое превращается в текстуру.
 #define TTEX_MAX_EXTRA 32
 
-// Спрайты для «крестов» в мире (трава, кусты): 4 вида, рисуются двумя
-// плоскостями крест-накрест. Свои картинки — assets/textures/sprite_herb_1.png
-// ВСЕ спрайты травы живут в одном атласе 512x512, по 6 тайлов 3x2.
+// Спрайты: трава в мире и иконки предметов в сумке. Свои картинки —
+// assets/textures/sprite_herb_*.png и item_*.png.
+//
+// ВСЕ спрайты живут в одном атласе 512x512. Тайл — 100 точек, сетка 5x5:
+// 5*100 = 500 из 512, остаток 12 точек — запас, чтобы соседний тайл не
+// «протекал» на краях при сглаживании. Тайлов 25: этого хватает и на шесть
+// видов травы, и на все предметы (их девятнадцать).
 // Зачем именно атлас: соседние кустики травы накладываются друг на друга,
 // и в обычном альфа-смешивании точки соприкосновения становятся ВИДИМО
 // темнее (альфа двух спрайтов складывается дважды — известная беда
 // полупрозрачных плоскостей). Если всё в одной текстуре, рисуем её первым
 // проходом без записи в буфер глубины — и наложение перестаёт темнить.
-#define TSPRITE_TILE     170
+#define TSPRITE_TILE     100
 #define TSPRITE_ATLAS    512
-#define TSPRITE_COLS     3
-#define TSPRITE_ROWS     2
+#define TSPRITE_COLS     5
+#define TSPRITE_ROWS     5
 #define TSPRITE_SEGMENTS (TSPRITE_COLS*TSPRITE_ROWS)
 #define TSPRITE_SEGMENTS_MAX TSPRITE_SEGMENTS
-#define TSPRITE_MAX      8
+#define TSPRITE_MAX      32
 #define TSPRITE_NAME_MAX 40
 
 typedef struct TSprite {

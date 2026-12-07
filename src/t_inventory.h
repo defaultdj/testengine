@@ -78,6 +78,18 @@ typedef enum {
     TINV_MENU_ITEM
 } TInvMenuMode;
 
+// ---- Всплывающая надпись у окна ---------------------------------------------
+//  Как в старых играх: «выбросил: трава» жёлтым появляется у окна сумки,
+//  медленно поднимается и гаснет. Не мешает смотреть на слоты и не висит
+//  в центре экрана.
+#define TINV_TOAST_MAX 4
+
+typedef struct TInvToast {
+    char  text[96];
+    float t;            // 0..1: жизнь надписи, 1.8 секунды
+    Vector2 pos;        // откуда выехала
+} TInvToast;
+
 typedef struct TInventory {
     TInvSlot slots[TINV_SLOTS];
     int      money;              // отдельный счётчик, не занимает слот
@@ -131,6 +143,9 @@ typedef struct TInventory {
     bool     ask_dragging;    // тащим ползунок
     int      ask_drag_dx;     // где схватили ползунок
 
+    // Всплывающие надписи у окна («выбросил: трава»).
+    TInvToast toasts[TINV_TOAST_MAX];
+
     // Звук: интерфейс сам просит его проиграть, а main.c его проигрывает.
     // Так модуль интерфейса не тащит за собой аудиосистему и остаётся
     // тестируемым без аудио.
@@ -141,6 +156,15 @@ typedef struct TInventory {
 // ---- Таблица предметов и рецептов -------------------------------------------
 void tinv_init_defs(void);
 const TItemDef *tinv_def(const char *name);
+
+// Сколько предметов в таблице и как зовут i-й. Нужно загрузке иконок:
+// каждый предмет должен получить свою картинку, а не общий пучок травы.
+int tinv_def_count(void);
+const TItemDef *tinv_def_at(int index);
+
+// Латиницей, для имени файла: «полынь» -> «polyn».
+// Возвращает false, если для названия нет готового латинского имени.
+bool tinv_file_slug(const char *name, char *out, int out_cap);
 
 // Сколько за вещь дают при продаже. Обычно половина цены, минимум 1.
 int tinv_sell_price(const char *name);
@@ -228,6 +252,11 @@ typedef enum {
 } TInvSound;
 
 int tinv_take_sound(TInventory *inv);      // забрать запрос (и обнулить)
+
+// Показать всплывающую надпись у окна (жёлтым, как в старых играх).
+void tinv_toast(TInventory *inv, const char *text);
+// Обновить время жизни надписей (вызывается из tinv_input).
+void tinv_toasts_update(TInventory *inv, float dt);
 
 // ---- Окно «сколько выбросить» -----------------------------------------------
 // Спросить, сколько выбрасывать. Если предмет один — выбрасывает сразу.
