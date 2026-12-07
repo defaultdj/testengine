@@ -120,6 +120,22 @@ typedef struct TInventory {
     // Куда писать память о положении окна (saves/ui.json). Пустая строка —
     // не писать (так работают тесты).
     char     ui_state_path[1200];
+
+    // ---- Окно «сколько выбросить -------------------------------------------
+    //  Если предметов в стопке больше одного, простое перетаскивание в
+    //  мусорку выбрасывало бы всю стопку молча — а вдруг игрок хотел один.
+    //  Поэтому сначала спрашиваем: модальное окно с ползунком 1..все.
+    bool     ask_open;        // окно вопроса на экране
+    int      ask_slot;        // из какого слота выбрасываем
+    int      ask_value;       // сколько выбрасываем (1..count)
+    bool     ask_dragging;    // тащим ползунок
+    int      ask_drag_dx;     // где схватили ползунок
+
+    // Звук: интерфейс сам просит его проиграть, а main.c его проигрывает.
+    // Так модуль интерфейса не тащит за собой аудиосистему и остаётся
+    // тестируемым без аудио.
+    int     sound_request;    // 0 — ничего, иначе TSnd-ui код
+    int     sound_pitch_pct;  // 100 — обычная высота
 } TInventory;
 
 // ---- Таблица предметов и рецептов -------------------------------------------
@@ -198,6 +214,42 @@ Rectangle tinv_title_rect(TInventory *inv);
 // Куда попал клик: индекс слота, TINV_HIT_MONEY, TINV_HIT_TRASH или -1.
 #define TINV_HIT_MONEY (-2)
 #define TINV_HIT_TRASH (-3)
+// ---- Звуки интерфейса -------------------------------------------------------
+// Модуль их только «просит» (sound_request), а играет main.c: t_inventory не
+// должен зависеть от аудиосистемы и оставаться тестируемым без аудио.
+typedef enum {
+    TINV_SND_NONE = 0,
+    TINV_SND_OPEN,        // сумка открылась
+    TINV_SND_CLOSE,       // закрылась
+    TINV_SND_PICK,        // взял предмет
+    TINV_SND_DROP,        // выбросил
+    TINV_SND_TICK,        // ползунок щёлкнул
+    TINV_SND_CLICK        // нажал кнопку
+} TInvSound;
+
+int tinv_take_sound(TInventory *inv);      // забрать запрос (и обнулить)
+
+// ---- Окно «сколько выбросить» -----------------------------------------------
+// Спросить, сколько выбрасывать. Если предмет один — выбрасывает сразу.
+void tinv_ask_drop(TInventory *inv, int slot);
+
+bool tinv_ask_is_open(const TInventory *inv);
+// Подтвердить выбор (кнопка «выбросить»).
+bool tinv_ask_confirm(TInventory *inv);
+// Отменить (крестик / Esc).
+void tinv_ask_cancel(TInventory *inv);
+
+// Прямоугольники модального окна — для клика и для тестов.
+Rectangle tinv_ask_rect(TInventory *inv);
+Rectangle tinv_ask_track(TInventory *inv);     // жёлоб ползунка
+Rectangle tinv_ask_ok(TInventory *inv);
+Rectangle tinv_ask_cancel_btn(TInventory *inv);
+
+// Сколько выбрасываем при таком положении ползунка (для тестов).
+int tinv_ask_value_at(TInventory *inv, float mouse_x);
+// Поставить ползунок на конкретное число (для тестов и клавиатуры).
+void tinv_ask_set_value(TInventory *inv, int value);
+
 int tinv_hit_slot(TInventory *inv, Vector2 point);
 
 // Прямоугольник слота по индексу (для тестов и подсветки).

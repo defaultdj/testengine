@@ -567,6 +567,57 @@ static void update_cursor_mode(TEngine *e)
     e->ignore_mouse_frames = 2;
 }
 
+// Звуки интерфейса. Сумка их только «просит» (tinv_take_sound), а играет
+// здесь: так модуль интерфейса не зависит от аудиосистемы.
+static void play_bag_sounds(TEngine *e)
+{
+    int what = tinv_take_sound(&e->interact.bag);
+    if (!what) return;
+
+    float pitch = (float)e->interact.bag.sound_pitch_pct/100.0f;
+    if (pitch < 0.5f) pitch = 0.5f;
+    if (pitch > 2.0f) pitch = 2.0f;
+
+    switch ((TInvSound)what)
+    {
+        case TINV_SND_OPEN:
+            // Скрип крышки: тяжёлый стук + мягкий щелчок. Как открывают
+            // старую сумку на ремне, а не «дзынь» из современной игры.
+            if (!taudio_play_named(&e->audio, "physics/wood_hit", pitch*0.85f, 0.34f))
+                taudio_play(&e->audio, TSND_PICKUP, pitch);
+            taudio_play_named(&e->audio, "buttons/click", pitch*1.25f, 0.22f);
+            break;
+
+        case TINV_SND_CLOSE:
+            if (!taudio_play_named(&e->audio, "physics/thud_soft", pitch*0.9f, 0.30f))
+                taudio_play(&e->audio, TSND_PICKUP, pitch);
+            break;
+
+        case TINV_SND_PICK:
+            if (!taudio_play_named(&e->audio, "ui/pickup", pitch, 0.45f))
+                taudio_play(&e->audio, TSND_PICKUP, pitch);
+            break;
+
+        case TINV_SND_DROP:
+            // Падение вещи на пол: глухой стук. Высота зависит от количества.
+            if (!taudio_play_named(&e->audio, "physics/body_fall", pitch, 0.40f))
+                taudio_play(&e->audio, TSND_PICKUP, pitch*0.8f);
+            break;
+
+        case TINV_SND_TICK:
+            if (!taudio_play_named(&e->audio, "buttons/click", pitch, 0.14f))
+                taudio_play(&e->audio, TSND_PICKUP, pitch);
+            break;
+
+        case TINV_SND_CLICK:
+            if (!taudio_play_named(&e->audio, "buttons/click", pitch, 0.30f))
+                taudio_play(&e->audio, TSND_PICKUP, pitch);
+            break;
+
+        default: break;
+    }
+}
+
 static void handle_input(TEngine *e)
 {
     if (IsKeyPressed(KEY_ESCAPE))
@@ -598,11 +649,16 @@ static void handle_input(TEngine *e)
     {
         if (!tinv_input(&e->interact.bag, &e->health))
             e->interact.bag.message[0] = '\0';
+
+        play_bag_sounds(e);
         return;
     }
 
     if ((IsKeyPressed(KEY_I) || IsKeyPressed(KEY_TAB)) && !e->freelook && !e->paused)
+    {
         tinv_open(&e->interact.bag);
+        play_bag_sounds(e);      // звук открытия — сразу, не ждём кадра ввода
+    }
 
     // ---- Разговор -----------------------------------------------------------
     //  Пока идёт беседа, игра «на паузе» для передвижения: цифры 1..4

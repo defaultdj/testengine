@@ -1726,6 +1726,137 @@ static void test_audio(void)
         CHECK(fit.height > 12.0f);
     }
 
+    // ---- Сумка: звуки открытия и выбрасывания -------------------------------
+    {
+        TInventory *inv = &shared_bag_storage;
+
+        // Открыли — просим звук открытия
+        tinv_init(inv);
+        CHECK(tinv_take_sound(inv) == TINV_SND_NONE);
+
+        tinv_open(inv);
+        CHECK(tinv_take_sound(inv) == TINV_SND_OPEN);
+        CHECK(tinv_take_sound(inv) == TINV_SND_NONE);   // запрос одноразовый
+
+        // Закрыли — звук закрытия
+        tinv_close(inv);
+        CHECK(tinv_take_sound(inv) == TINV_SND_CLOSE);
+
+        // Выбросили один предмет — звук падения
+        tinv_init(inv);
+        tinv_open(inv);
+        tinv_take_sound(inv);                            // съедаем «открытие»
+        tinv_add(inv, "трава", 1);
+
+        tinv_ask_drop(inv, 0);
+        CHECK(!inv->ask_open);                           // один — без вопроса
+        CHECK(tinv_count(inv, "трава") == 0);
+        CHECK(tinv_take_sound(inv) == TINV_SND_DROP);
+    }
+
+    // ---- Сумка: окно «сколько выбросить» с ползунком -------------------------
+    {
+        TInventory *inv = &shared_bag_storage;
+        tinv_init(inv);
+        tinv_open(inv);
+        tinv_add(inv, "трава", 12);
+
+        CHECK(!tinv_ask_is_open(inv));
+
+        // Стопка из 12: спрашиваем
+        tinv_ask_drop(inv, 0);
+        CHECK(tinv_ask_is_open(inv));
+        CHECK(inv->ask_value == 1);
+        CHECK(tinv_count(inv, "трава") == 12);           // пока не выброшено
+
+        // Ползунок: слева — один, справа — все
+        Rectangle t = tinv_ask_track(inv);
+        CHECK(tinv_ask_value_at(inv, t.x) == 1);
+        CHECK(tinv_ask_value_at(inv, t.x + t.width) == 12);
+        CHECK(tinv_ask_value_at(inv, t.x + t.width*0.5f) >= 5);
+        CHECK(tinv_ask_value_at(inv, t.x + t.width*0.5f) <= 8);
+
+        // Значение зажимается в границы стопки
+        tinv_ask_set_value(inv, 99);
+        CHECK(inv->ask_value == 12);
+        tinv_ask_set_value(inv, -5);
+        CHECK(inv->ask_value == 1);
+
+        // Отмена — ничего не выбрасываем
+        tinv_ask_set_value(inv, 5);
+        tinv_ask_cancel(inv);
+        CHECK(!tinv_ask_is_open(inv));
+        CHECK(tinv_count(inv, "трава") == 12);
+
+        // Подтверждение — выбрасываем РОВНО выбранное
+        tinv_ask_drop(inv, 0);
+        tinv_ask_set_value(inv, 4);
+        CHECK(tinv_ask_confirm(inv));
+        CHECK(tinv_count(inv, "трава") == 8);
+
+        // Кнопки окна внутри него самого
+        Rectangle r = tinv_ask_rect(inv);
+        Rectangle ok = tinv_ask_ok(inv);
+        Rectangle no = tinv_ask_cancel_btn(inv);
+
+        CHECK(ok.x > r.x && ok.x + ok.width <= r.x + r.width);
+        CHECK(no.x >= r.x && no.x + no.width <= r.x + r.width);
+        CHECK(ok.y + ok.height <= r.y + r.height);
+        CHECK(no.x < ok.x);                              // отмена слева
+
+        // Окно вопроса не уезжает за экран
+        CHECK(r.x >= 0.0f && r.y >= 0.0f);
+        CHECK(r.x + r.width <= (float)GetScreenWidth() + 0.01f);
+        CHECK(r.y + r.height <= (float)GetScreenHeight() + 0.01f);
+    }
+
+    // ---- Сумка: пока вопрос на экране, сумка мышью не управляется -----------
+    {
+        TInventory *inv = &shared_bag_storage;
+        tinv_init(inv);
+        tinv_open(inv);
+        tinv_add(inv, "трава", 5);
+
+        tinv_ask_drop(inv, 0);
+        CHECK(tinv_ask_is_open(inv));
+
+        // Клик по слоту, который лежит ПОД окном вопроса, не должен тащить
+        // предмет: модальное окно перехватывает мышь. Клик мимо окна
+        // закрывает вопрос — так ведут себя все модальные окна.
+        Rectangle s0 = tinv_slot_rect(inv, 0);
+
+        stub_mouse_end_frame();
+        stub_mouse_set(s0.x + 10.0f, s0.y + 10.0f);
+        stub_mouse_button(MOUSE_BUTTON_LEFT, true);
+        tinv_input(inv, NULL);
+        stub_mouse_end_frame();
+
+        CHECK(inv->drag_slot == -1);                     // ничего не схватили
+        CHECK(!tinv_ask_is_open(inv));                   // вопрос отменился
+        CHECK(inv->open);                                // сумка осталась
+        CHECK(tinv_count(inv, "трава") == 5);            // и ничего не выброшено
+
+        // Клик ВНУТРИ окна вопроса — вопрос остаётся на месте
+        tinv_ask_drop(inv, 0);
+        CHECK(tinv_ask_is_open(inv));
+
+        Rectangle q = tinv_ask_rect(inv);
+        stub_mouse_button(MOUSE_BUTTON_LEFT, false);
+        stub_mouse_end_frame();
+        stub_mouse_set(q.x + q.width*0.5f, q.y + 20.0f);
+        stub_mouse_button(MOUSE_BUTTON_LEFT, true);
+        tinv_input(inv, NULL);
+        stub_mouse_button(MOUSE_BUTTON_LEFT, false);
+        tinv_input(inv, NULL);
+        stub_mouse_end_frame();
+
+        CHECK(tinv_ask_is_open(inv));                    // не закрылся
+        CHECK(tinv_count(inv, "трава") == 5);
+        tinv_ask_cancel(inv);
+        stub_mouse_end_frame();
+        stub_mouse_set(640.0f, 360.0f);
+    }
+
     // ---- Память окон: где стояла сумка --------------------------------------
     {
         TUiState st;
@@ -1979,7 +2110,17 @@ static void test_audio(void)
         stub_mouse_end_frame();
 
         CHECK(inv->drag_slot == -1);
-        CHECK(tinv_count(inv, "трава") == 1);   // один выбросили, один остался
+
+        // Стопка из двух: игра сначала СПРАШИВАЕТ, сколько выбросить,
+        // а не высыпает всё молча.
+        CHECK(inv->ask_open);
+        CHECK(tinv_count(inv, "трава") == 2);   // пока ничего не выброшено
+
+        // Подтверждаем — выбрасывается ровно один
+        tinv_ask_set_value(inv, 1);
+        CHECK(tinv_ask_confirm(inv));
+        CHECK(inv->ask_open == false);
+        CHECK(tinv_count(inv, "трава") == 1);
     }
 
     // ---- Сумка: окно не теряется за краем экрана ---------------------------

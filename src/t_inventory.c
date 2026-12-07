@@ -470,6 +470,23 @@ bool tinv_craft(TInventory *inv, const char *a, const char *b,
 // -----------------------------------------------------------------------------
 //  Открыть / закрыть
 // -----------------------------------------------------------------------------
+// Попросить звук. Игра проиграет его при следующем кадре.
+static void want_sound(TInventory *inv, TInvSound id, int pitch_pct)
+{
+    if (!inv) return;
+    inv->sound_request = (int)id;
+    inv->sound_pitch_pct = pitch_pct;
+}
+
+int tinv_take_sound(TInventory *inv)
+{
+    if (!inv) return 0;
+
+    int id = inv->sound_request;
+    inv->sound_request = 0;
+    return id;
+}
+
 // Запомнить позицию окна: и в памяти интерфейса (её сохранят на диск при
 // закрытии окна и при выходе), и в самой сумке.
 static void remember_position(TInventory *inv, float x, float y)
@@ -518,6 +535,8 @@ void tinv_open(TInventory *inv)
         tinv_center_window(inv);
     }
 
+    want_sound(inv, TINV_SND_OPEN, 100);
+
     // Позиция могла испортиться (сменили разрешение игры, свернули окно,
     // утащили за край в прошлой версии). Если окно не видно — возвращаем
     // его на экран, а не оставляем игрока с пустым местом.
@@ -543,12 +562,15 @@ void tinv_close(TInventory *inv)
     tuistate_set(tuistate(), TUI_WIN_BAG, inv->win_x, inv->win_y);
     tuistate_save(tuistate(), inv->ui_state_path);
 
+    want_sound(inv, TINV_SND_CLOSE, 96);
+
     inv->open = false;
     inv->menu_mode = TINV_MENU_NONE;
     inv->holding = -1;
     inv->drag_slot = -1;
     inv->dragging = false;
     inv->close_armed = false;
+    inv->ask_open = false;
 }
 
 // -----------------------------------------------------------------------------
@@ -791,6 +813,271 @@ bool tinv_drop_slot(TInventory *inv, int slot)
 }
 
 // -----------------------------------------------------------------------------
+//  Окно «сколько выбросить»
+// -----------------------------------------------------------------------------
+//  Стопка из 12 трав: тащишь в мусорку — и что, все 12? Молча выбрасывать
+//  такое нельзя. Поэтому сначала маленькое окно с ползунком: сколько.
+//
+//  Окно модальное: пока оно на экране, сумка мышь не обрабатывает. Иначе
+//  случайное движение под окном перетаскивало бы вещи.
+#define TINV_ASK_W      260.0f
+#define TINV_ASK_H      132.0f
+
+bool tinv_ask_is_open(const TInventory *inv)
+{
+    return inv && inv->ask_open;
+}
+
+Rectangle tinv_ask_rect(TInventory *inv)
+{
+    Rectangle w = tinv_window_rect(inv);
+
+    // По центру экрана: это вопрос, а не часть сумки.
+    Rectangle r;
+    r.width = TINV_ASK_W;
+    r.height = TINV_ASK_H;
+    r.x = ((float)GetScreenWidth() - r.width)*0.5f;
+    r.y = ((float)GetScreenHeight() - r.height)*0.5f;
+
+    // Но если сумка рядом — не перекрываем её середину
+    if (r.x > w.x && r.x < w.x + w.width) r.x = w.x + w.width + 8.0f;
+    if (r.x + r.width > (float)GetScreenWidth() - 4.0f)
+        r.x = (float)GetScreenWidth() - r.width - 4.0f;
+    if (r.x < 4.0f) r.x = 4.0f;
+
+    return r;
+}
+
+Rectangle tinv_ask_track(TInventory *inv)
+{
+    Rectangle r = tinv_ask_rect(inv);
+
+    Rectangle t;
+    t.x = r.x + 14.0f;
+    t.y = r.y + 62.0f;
+    t.width = r.width - 28.0f;
+    t.height = 14.0f;
+    return t;
+}
+
+static Rectangle ask_button(TInventory *inv, bool ok)
+{
+    Rectangle r = tinv_ask_rect(inv);
+
+    Rectangle b;
+    b.width = 92.0f;
+    b.height = 24.0f;
+    b.y = r.y + r.height - 34.0f;
+    b.x = ok ? (r.x + r.width - b.width - 12.0f)
+             : (r.x + 12.0f);
+    return b;
+}
+
+Rectangle tinv_ask_ok(TInventory *inv) { return ask_button(inv, true); }
+Rectangle tinv_ask_cancel_btn(TInventory *inv) { return ask_button(inv, false); }
+
+int tinv_ask_value_at(TInventory *inv, float mouse_x)
+{
+    if (!inv || inv->ask_slot < 0 || inv->ask_slot >= TINV_SLOTS) return 1;
+
+    int max = inv->slots[inv->ask_slot].count;
+    if (max <= 0) return 1;
+
+    Rectangle t = tinv_ask_track(inv);
+
+    float k = (mouse_x - t.x)/t.width;
+    if (k < 0.0f) k = 0.0f;
+    if (k > 1.0f) k = 1.0f;
+
+    int v = 1 + (int)(k*(float)(max - 1) + 0.5f);
+    if (v < 1) v = 1;
+    if (v > max) v = max;
+
+    return v;
+}
+
+void tinv_ask_set_value(TInventory *inv, int value)
+{
+    if (!inv || inv->ask_slot < 0 || inv->ask_slot >= TINV_SLOTS) return;
+
+    int max = inv->slots[inv->ask_slot].count;
+
+    if (value < 1) value = 1;
+    if (value > max) value = max;
+
+    if (value != inv->ask_value) want_sound(inv, TINV_SND_TICK, 110);
+
+    inv->ask_value = value;
+}
+
+void tinv_ask_cancel(TInventory *inv)
+{
+    if (!inv) return;
+
+    if (inv->ask_open) want_sound(inv, TINV_SND_CLOSE, 110);
+
+    inv->ask_open = false;
+    inv->ask_slot = -1;
+    inv->ask_value = 1;
+    inv->ask_dragging = false;
+}
+
+bool tinv_ask_confirm(TInventory *inv)
+{
+    if (!inv || !inv->ask_open) return false;
+
+    int slot = inv->ask_slot;
+    if (slot < 0 || slot >= TINV_SLOTS) { tinv_ask_cancel(inv); return false; }
+
+    int want = inv->ask_value;
+    int have = inv->slots[slot].count;
+
+    if (want < 1) want = 1;
+    if (want > have) want = have;
+
+    char nm[TINV_NAME_MAX];
+    snprintf(nm, sizeof(nm), "%s", inv->slots[slot].name);
+
+    for (int i = 0; i < want; i++) tinv_drop_slot(inv, slot);
+
+    inv->ask_open = false;
+    inv->ask_slot = -1;
+    inv->ask_value = 1;
+    inv->ask_dragging = false;
+
+    // Звук падения — как у настоящей вещи на пол. Чем больше выбросили,
+    // тем ниже и тяжелее: 12 трав звучат не так, как одна.
+    want_sound(inv, TINV_SND_DROP, want > 5 ? 88 : (want > 1 ? 96 : 104));
+
+    snprintf(inv->message, sizeof(inv->message),
+             "выбросил: %s x%d", nm, want);
+    inv->message_timer = 2.5f;
+
+    return true;
+}
+
+void tinv_ask_drop(TInventory *inv, int slot)
+{
+    if (!inv || slot < 0 || slot >= TINV_SLOTS) return;
+    if (inv->slots[slot].count <= 0) return;
+
+    // Один предмет — не о чем спрашивать: выбрасываем сразу.
+    if (inv->slots[slot].count == 1)
+    {
+        char nm[TINV_NAME_MAX];
+        snprintf(nm, sizeof(nm), "%s", inv->slots[slot].name);
+
+        tinv_drop_slot(inv, slot);
+        want_sound(inv, TINV_SND_DROP, 104);
+
+        snprintf(inv->message, sizeof(inv->message), "выбросил: %s", nm);
+        inv->message_timer = 2.5f;
+        return;
+    }
+
+    inv->ask_open = true;
+    inv->ask_slot = slot;
+    inv->ask_value = 1;
+    inv->ask_dragging = false;
+
+    want_sound(inv, TINV_SND_OPEN, 118);
+}
+
+// Ввод в модальном окне. Возвращает true, если событие съедено (сумка
+// тогда ничего не делает).
+static bool ask_input(TInventory *inv)
+{
+    if (!inv || !inv->ask_open) return false;
+
+    Vector2 mouse = GetMousePosition();
+    Rectangle r = tinv_ask_rect(inv);
+
+    // Клик мимо окна — отмена: так ведут себя модальные окна в системе.
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !CheckCollisionPointRec(mouse, r))
+    {
+        tinv_ask_cancel(inv);
+        return true;
+    }
+
+    if (IsKeyPressed(KEY_ESCAPE))
+    {
+        tinv_ask_cancel(inv);
+        return true;
+    }
+
+    if (IsKeyPressed(KEY_ENTER))
+    {
+        tinv_ask_confirm(inv);
+        return true;
+    }
+
+    // Крестик окна вопроса
+    {
+        Rectangle close = { r.x + r.width - 19.0f, r.y + 3.0f, 16.0f, 16.0f };
+        if (CheckCollisionPointRec(mouse, close) && IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
+        {
+            tinv_ask_cancel(inv);
+            return true;
+        }
+    }
+
+    // Кнопки
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+    {
+        if (CheckCollisionPointRec(mouse, tinv_ask_ok(inv)))
+        {
+            tinv_ask_confirm(inv);
+            return true;
+        }
+
+        if (CheckCollisionPointRec(mouse, tinv_ask_cancel_btn(inv)))
+        {
+            tinv_ask_cancel(inv);
+            return true;
+        }
+
+        // Схватили ползунок или жёлоб
+        Rectangle t = tinv_ask_track(inv);
+        Rectangle grab = { t.x, t.y - 6.0f, t.width, t.height + 12.0f };
+
+        if (CheckCollisionPointRec(mouse, grab))
+        {
+            inv->ask_dragging = true;
+            tinv_ask_set_value(inv, tinv_ask_value_at(inv, mouse.x));
+            return true;
+        }
+    }
+
+    if (inv->ask_dragging)
+    {
+        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+        {
+            tinv_ask_set_value(inv, tinv_ask_value_at(inv, mouse.x));
+        }
+        else
+        {
+            inv->ask_dragging = false;
+        }
+        return true;
+    }
+
+    // Стрелки — по одному. Медленно, зато точно.
+    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_UP))
+    {
+        tinv_ask_set_value(inv, inv->ask_value + 1);
+        return true;
+    }
+
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_DOWN))
+    {
+        tinv_ask_set_value(inv, inv->ask_value - 1);
+        return true;
+    }
+
+    return true;
+}
+
+// -----------------------------------------------------------------------------
 //  Ввод
 // -----------------------------------------------------------------------------
 // Можно ли предмет «использовать» прямо сейчас.
@@ -923,6 +1210,11 @@ bool tinv_input(TInventory *inv, THealth *health)
 
     Vector2 mouse = GetMousePosition();
     Rectangle win = tinv_window_rect(inv);
+
+    // ---- Модальное окно «сколько выбросить» ----------------------------------
+    //  Пока оно на экране, сумка не реагирует на мышь вообще: иначе
+    //  случайное движение под окном перетаскивало бы вещи.
+    if (inv->ask_open) return ask_input(inv);
 
     // ---- Закрыть -------------------------------------------------------------
     if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_I) || IsKeyPressed(KEY_TAB))
@@ -1102,11 +1394,8 @@ bool tinv_input(TInventory *inv, THealth *health)
 
         if (to == TINV_HIT_TRASH)
         {
-            char nm[TINV_NAME_MAX];
-            snprintf(nm, sizeof(nm), "%s", inv->slots[from].name);
-            tinv_drop_slot(inv, from);
-            snprintf(inv->message, sizeof(inv->message), "выбросил: %s", nm);
-            inv->message_timer = 2.5f;
+            // Больше одного — сначала спросим, сколько.
+            tinv_ask_drop(inv, from);
             return true;
         }
 
@@ -1430,6 +1719,81 @@ void tinv_draw(TInventory *inv)
             if (eff_buf[0])
                 tui_text(eff_buf, (Vector2){ dx + pad, dy + dh - pad - size_tx }, size_tx,
                          (Color){ 206, 176, 112, 255 });
+        }
+    }
+
+    // ---- Окно «сколько выбросить» -------------------------------------------
+    if (inv->ask_open && inv->ask_slot >= 0 && inv->ask_slot < TINV_SLOTS)
+    {
+        Rectangle r = tinv_ask_rect(inv);
+
+        // Затемняем игру под окном: это вопрос, на который нужно ответить.
+        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), (Color){ 0, 0, 0, 90 });
+
+        TUiWindow Q = tui_window(r, "ВЫБРОСИТЬ", true);
+        tui_close_hover(Q);
+
+        const TInvSlot *s3 = &inv->slots[inv->ask_slot];
+        int max = s3->count;
+
+        // Что именно выбрасываем
+        draw_item_icon(s3->name, (Rectangle){ r.x + 12.0f, r.y + 34.0f, 26.0f, 26.0f });
+
+        {
+            char title[96];
+            snprintf(title, sizeof(title), "%s", s3->name);
+            tui_text(title, (Vector2){ r.x + 46.0f, r.y + 34.0f }, 14.0f,
+                     (Color){ 232, 220, 190, 255 });
+
+            char sub[64];
+            snprintf(sub, sizeof(sub), "в стопке %d", max);
+            tui_text(sub, (Vector2){ r.x + 46.0f, r.y + 50.0f }, 11.0f,
+                     (Color){ 160, 150, 130, 255 });
+        }
+
+        // Ползунок в 95-м стиле: жёлоб вдавлен, бегунок выпирает.
+        Rectangle t = tinv_ask_track(inv);
+        tui_sunken(t);
+
+        {
+            float k = (max > 1) ? (float)(inv->ask_value - 1)/(float)(max - 1) : 0.0f;
+            if (k < 0.0f) k = 0.0f;
+            if (k > 1.0f) k = 1.0f;
+
+            // Заполнение слева — видно, сколько выбрано
+            if (k > 0.0f)
+                DrawRectangle((int)t.x + 2, (int)t.y + 2,
+                              (int)((t.width - 4.0f)*k), (int)t.height - 4,
+                              (Color){ 78, 70, 52, 255 });
+
+            float knob_w = 10.0f;
+            float knob_x = t.x + 1.0f + (t.width - knob_w - 2.0f)*k;
+
+            Rectangle knob = { knob_x, t.y - 2.0f, knob_w, t.height + 4.0f };
+            tui_raised(knob);
+        }
+
+        // Число справа от ползунка: «3 / 12» — сразу понятно
+        {
+            char amount[48];
+            snprintf(amount, sizeof(amount), "%d / %d", inv->ask_value, max);
+
+            Vector2 am = MeasureTextEx(thud_font(), amount, 13.0f, 1.0f);
+            tui_text(amount,
+                     (Vector2){ t.x + t.width - am.x, t.y + t.height + 3.0f },
+                     13.0f, (Color){ 236, 210, 132, 255 });
+        }
+
+        // Кнопки
+        {
+            Rectangle ok = tinv_ask_ok(inv);
+            Rectangle no = tinv_ask_cancel_btn(inv);
+
+            tui_raised(ok);
+            tui_text_center("выбросить", ok, 12.0f, (Color){ 226, 200, 150, 255 });
+
+            tui_raised(no);
+            tui_text_center("отмена", no, 12.0f, (Color){ 200, 192, 170, 255 });
         }
     }
 
