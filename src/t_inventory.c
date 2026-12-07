@@ -69,6 +69,20 @@ static TItemDef g_defs[] = {
 
     { "записка",      TINV_CAT_MISC, "Клочок бумаги с чьим-то почерком.",
       "", 0.0f, 0, false, 0 },
+
+    // --- то, что получается крафтом ------------------------------------------
+    //  Эти три предмета делаются (палка + ткань = факел, основа + мухомор = яд,
+    //  палка + железо = кирка) и лежат в сундуках. Их не было в таблице —
+    //  а значит, у них не было ни описания, ни иконки, и в сумке они
+    //  выглядели чужим тайлом травы. Заодно у них появилось описание.
+    { "факел",        TINV_CAT_TOOL, "Палка с тряпкой, пропитанной жиром. Горит долго, света даёт мало.",
+      "", 0.0f, 0, false, 0 },
+
+    { "яд",           TINV_CAT_POTION, "Тёмная жижа из мухомора. Не для питья.",
+      "", 0.0f, 0, false, 12 },
+
+    { "кирка",        TINV_CAT_TOOL, "Железная кирка на кривой палке. Камень берёт, кирпич — нет.",
+      "", 0.0f, 0, false, 0 },
 };
 
 static const int g_def_count = T_ARRAY_COUNT(g_defs);
@@ -884,6 +898,71 @@ static void say(TInventory *inv, const char *text);
 #define TINV_ASK_W      260.0f
 #define TINV_ASK_H      132.0f
 
+// -----------------------------------------------------------------------------
+//  Всплывающие надписи
+// -----------------------------------------------------------------------------
+void tinv_toast(TInventory *inv, const char *text)
+{
+    if (!inv || !text || !text[0]) return;
+
+    // Ищем свободное место. Если все заняты — переиспользуем самое старое,
+    // чтобы на экране не копилась очередь из двадцати строк.
+    int slot = -1;
+
+    for (int i = 0; i < TINV_TOAST_MAX; i++)
+        if (inv->toasts[i].t <= 0.0f) { slot = i; break; }
+
+    if (slot < 0)
+    {
+        float oldest = 2.0f;
+        for (int i = 0; i < TINV_TOAST_MAX; i++)
+            if (inv->toasts[i].t < oldest) { oldest = inv->toasts[i].t; slot = i; }
+    }
+
+    if (slot < 0) slot = 0;
+
+    TInvToast *tt = &inv->toasts[slot];
+    snprintf(tt->text, sizeof(tt->text), "%s", text);
+    tt->t = 1.0f;
+    tt->rise = 0.0f;
+
+    // Наклон как в песочнице: каждая следующая строка под своим углом,
+    // чтобы столбик надписей не выглядел линеечкой.
+    static const float angles[TINV_TOAST_MAX] = { -12.0f, -9.0f, -15.0f, -11.0f };
+    tt->angle = angles[slot % TINV_TOAST_MAX];
+
+    // Появляемся у окна: справа, чуть выше середины. Если места нет — слева.
+    Rectangle w = tinv_window_rect(inv);
+
+    float tw = 0.0f;
+    if (thud_font_ready()) tw = MeasureTextEx(thud_font(), tt->text, 14.0f, 1.0f).x;
+
+    float x = w.x + w.width + 14.0f;
+    float y = w.y + 40.0f + (float)slot*20.0f;
+
+    if (x + tw > (float)GetScreenWidth() - 8.0f) x = w.x - tw - 14.0f;
+    if (x < 6.0f) x = 6.0f;
+
+    tt->pos = (Vector2){ x, y };
+}
+
+void tinv_toasts_update(TInventory *inv, float dt)
+{
+    if (!inv) return;
+
+    for (int i = 0; i < TINV_TOAST_MAX; i++)
+    {
+        if (inv->toasts[i].t <= 0.0f) continue;
+
+        inv->toasts[i].t -= dt/2.2f;
+        if (inv->toasts[i].t < 0.0f) inv->toasts[i].t = 0.0f;
+
+        // Улетает вверх, замедляясь: 22 точки за всю жизнь.
+        inv->toasts[i].rise = (1.0f - inv->toasts[i].t) * 22.0f;
+    }
+}
+
+
 bool tinv_ask_is_open(const TInventory *inv)
 {
     return inv && inv->ask_open;
@@ -1044,7 +1123,11 @@ void tinv_ask_drop(TInventory *inv, int slot)
     inv->ask_value = 1;
     inv->ask_dragging = false;
 
-    want_sound(inv, TINV_SND_OPEN, 118);
+    // Только тихий щелчок «окошко появилось». Никакого стука падения:
+    // вещь ещё НЕ выброшена — её только собираются выбросить. Раньше здесь
+    // играл звук открытия сумки (глухой удар), и он звучал ровно в момент
+    // «бросил в мусорку», то есть опережал само выбрасывание.
+    want_sound(inv, TINV_SND_TICK, 118);
 }
 
 // Ввод в модальном окне. Возвращает true, если событие съедено (сумка
@@ -1156,66 +1239,15 @@ static bool item_actionable(const char *name)
 }
 
 // -----------------------------------------------------------------------------
-//  Всплывающие надписи
+//  Сообщения
 // -----------------------------------------------------------------------------
-void tinv_toast(TInventory *inv, const char *text)
-{
-    if (!inv || !text || !text[0]) return;
-
-    // Ищем свободное место. Если все заняты — переиспользуем самое старое,
-    // чтобы на экране не копилась очередь из двадцати строк.
-    int slot = -1;
-
-    for (int i = 0; i < TINV_TOAST_MAX; i++)
-    {
-        if (inv->toasts[i].t <= 0.0f) { slot = i; break; }
-    }
-
-    if (slot < 0)
-    {
-        float oldest = 2.0f;
-        for (int i = 0; i < TINV_TOAST_MAX; i++)
-            if (inv->toasts[i].t < oldest) { oldest = inv->toasts[i].t; slot = i; }
-    }
-
-    if (slot < 0) slot = 0;
-
-    TInvToast *tt = &inv->toasts[slot];
-    snprintf(tt->text, sizeof(tt->text), "%s", text);
-    tt->t = 1.0f;
-
-    // Выезжаем из-под заголовка окна, чуть правее левого края.
-    Rectangle w = tinv_window_rect(inv);
-    tt->pos = (Vector2){ w.x + w.width + 12.0f, w.y + 28.0f + (float)slot*18.0f };
-
-    // Если справа нет места — уходим влево от окна
-    float tw = 0.0f;
-    if (thud_font_ready()) tw = MeasureTextEx(thud_font(), tt->text, 13.0f, 1.0f).x;
-
-    if (tt->pos.x + tw > (float)GetScreenWidth() - 8.0f)
-        tt->pos.x = w.x - tw - 12.0f;
-    if (tt->pos.x < 4.0f) tt->pos.x = 4.0f;
-}
-
-void tinv_toasts_update(TInventory *inv, float dt)
-{
-    if (!inv) return;
-
-    for (int i = 0; i < TINV_TOAST_MAX; i++)
-    {
-        if (inv->toasts[i].t <= 0.0f) continue;
-
-        inv->toasts[i].t -= dt/1.8f;
-        if (inv->toasts[i].t < 0.0f) inv->toasts[i].t = 0.0f;
-    }
-}
-
 static void say(TInventory *inv, const char *text)
 {
+    // Только жёлтая надпись у окна. Раньше сообщение дублировалось: та же
+    // строка висела ещё и внизу окна, и текст наезжал сам на себя.
     snprintf(inv->message, sizeof(inv->message), "%s", text);
-    inv->message_timer = 2.5f;
+    inv->message_timer = 0.0f;      // строка внизу окна больше не нужна
 
-    // И жёлтой надписью у окна — она заметнее мелкой строки внизу.
     tinv_toast(inv, text);
 }
 
@@ -1943,30 +1975,34 @@ void tinv_draw(TInventory *inv)
     }
 
     // ---- Всплывающие надписи у окна ------------------------------------------
-    //  Жёлтым, как в старых играх: выезжают снизу вверх и гаснут. Рисуем
-    //  ДО меню и окна вопроса, чтобы они были поверх всего.
+    //  Жёлтым, ПОД УГЛОМ, как в известной песочнице: строка выпрыгивает
+    //  у окна сумки и улетает вверх, тая. DrawTextPro умеет поворот —
+    //  обычный DrawTextEx рисует строго горизонтально.
     for (int i = 0; i < TINV_TOAST_MAX; i++)
     {
         const TInvToast *tt = &inv->toasts[i];
         if (tt->t <= 0.0f || !tt->text[0]) continue;
 
-        // t идёт 1 -> 0. Первые 15% — появляемся, последние 30% — гаснем.
-        float a = (tt->t > 0.85f) ? (1.0f - tt->t)/0.15f
-                : (tt->t < 0.30f) ? tt->t/0.30f : 1.0f;
+        // Сразу яркая, последнюю четверть гаснет
+        float a = (tt->t < 0.28f) ? tt->t/0.28f : 1.0f;
         if (a < 0.0f) a = 0.0f;
         if (a > 1.0f) a = 1.0f;
 
-        float rise = (1.0f - tt->t) * 10.0f;
+        Font font = thud_font();
 
-        Vector2 p = { tt->pos.x, tt->pos.y - rise };
+        // Вращаем вокруг левого нижнего угла строки — так надпись «стоит»
+        // на месте, а не ездит по кругу.
+        Vector2 pos  = { tt->pos.x, tt->pos.y - tt->rise };
+        Vector2 orig = { 0.0f, MeasureTextEx(font, tt->text, 14.0f, 1.0f).y };
 
-        Color c = (Color){ 232, 196, 92, (unsigned char)(255.0f*a) };
+        // Тень в 1.5 точки — на светлом полу текст иначе теряется
+        DrawTextPro(font, tt->text,
+                    (Vector2){ pos.x + 1.5f, pos.y + 1.5f }, orig,
+                    tt->angle, 14.0f, 1.0f,
+                    (Color){ 16, 14, 12, (unsigned char)(190.0f*a) });
 
-        // Тень в 1 точку — на светлом фоне надпись читается
-        thud_draw_text(tt->text, (Vector2){ p.x + 1.0f, p.y + 1.0f }, 13.0f,
-                       (Color){ 16, 14, 12, (unsigned char)(200.0f*a) });
-
-        thud_draw_text(tt->text, p, 13.0f, c);
+        DrawTextPro(font, tt->text, pos, orig, tt->angle, 14.0f, 1.0f,
+                    (Color){ 236, 200, 92, (unsigned char)(255.0f*a) });
     }
 
     // ---- Сообщение внизу окна -----------------------------------------------

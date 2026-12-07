@@ -110,6 +110,14 @@ void DrawText(const char *text, int x, int y, int size, Color color)
     bump("DrawText");
     (void)text; (void)x; (void)y; (void)size; (void)color;
 }
+void DrawTextPro(Font font, const char *text, Vector2 position, Vector2 origin,
+                 float rotation, float fontSize, float spacing, Color tint)
+{
+    bump("DrawTextPro");
+    (void)font; (void)text; (void)position; (void)origin;
+    (void)rotation; (void)fontSize; (void)spacing; (void)tint;
+}
+
 void DrawTextEx(Font font, const char *text, Vector2 position, float fontSize,
                 float spacing, Color tint)
 {

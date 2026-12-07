@@ -1889,6 +1889,136 @@ static void test_audio(void)
         CHECK(thud_item_segment("бинт") == 9);
     }
 
+    // ---- Трава: у каждого вида своя картинка ---------------------------------
+    {
+        // Хеш по названию раньше сваливал «траву», «крапиву» и «белладонну»
+        // в один тайл, и все кусты на карте выглядели одинаково.
+        static const char *names[6] = {
+            "полынь", "крапива", "белладонна", "трава", "мухомор", "полынь"
+        };
+
+        tinter_set_herb_names(names, 6);
+        tinter_set_herb_variants(6);
+
+        int a = tinter_herb_variant_of_name("полынь");
+        int b = tinter_herb_variant_of_name("крапива");
+        int c = tinter_herb_variant_of_name("белладонна");
+        int d = tinter_herb_variant_of_name("мухомор");
+        int e = tinter_herb_variant_of_name("трава");
+
+        CHECK(a == 0);                       // номер картинки = номер файла - 1
+        CHECK(b == 1);
+        CHECK(c == 2);
+        CHECK(e == 3);
+        CHECK(d == 4);
+
+        // Никакие два вида не сидят в одном тайле
+        CHECK(a != b && a != c && a != d && a != e);
+        CHECK(b != c && b != d && b != e);
+        CHECK(c != d && c != e && d != e);
+
+        // Незнакомая трава всё равно получает какой-то тайл в пределах видов
+        int x = tinter_herb_variant_of_name("невиданная трава");
+        CHECK(x >= 0 && x < 6);
+
+        // Сетка атласа обязана вмещать все спрайты: 6 трав + 21 иконка + монета
+        CHECK(TSPRITE_SEGMENTS >= 28);
+        CHECK(TSPRITE_TILE >= 128);          // мелкий тайл = мыльная трава
+
+        tinter_set_herb_names(NULL, 0);
+        tinter_set_herb_variants(1);
+    }
+
+    // ---- Иконки: файлов хватает на все предметы ------------------------------
+    {
+        // Реальный прогон загрузки: 6 трав + монета + по картинке на каждый
+        // предмет. Раньше атлас был 5x5 = 25 тайлов, а спрайтов 28 — хвост
+        // (факел, яд, кирка) молча не грузился и показывал чужой тайл.
+        TSpriteBank bank = { 0 };
+
+        static const char *herbs[6] = {
+            "sprite_herb_1", "sprite_herb_2", "sprite_herb_3",
+            "sprite_herb_4", "sprite_herb_5", "sprite_herb_6"
+        };
+
+        int loaded_herbs = 0;
+        for (int i = 0; i < 6; i++)
+        {
+            Texture2D t = tsprite_get(&bank, herbs[i], "assets");
+            if (t.id > 0) loaded_herbs++;
+        }
+        CHECK(loaded_herbs == 6);
+
+        // Все шесть видов — в РАЗНЫХ тайлах
+        for (int i = 0; i < 6; i++)
+            for (int j = i + 1; j < 6; j++)
+                CHECK(tsprite_segment_by_name(&bank, herbs[i]) !=
+                      tsprite_segment_by_name(&bank, herbs[j]));
+
+        tsprite_get(&bank, "sprite_coin_1", "assets");
+        CHECK(tsprite_segment_by_name(&bank, "sprite_coin_1") >= 0);
+
+        thud_reset_item_sprites();
+        thud_set_item_atlas(bank.atlas);
+
+        int icons = 0;
+
+        for (int i = 0; i < tinv_def_count(); i++)
+        {
+            const TItemDef *d = tinv_def_at(i);
+            if (!d) continue;
+
+            char slug[64];
+            char file[128];
+
+            CHECK(tinv_file_slug(d->name, slug, sizeof(slug)));
+            if (!tinv_file_slug(d->name, slug, sizeof(slug))) continue;
+
+            snprintf(file, sizeof(file), "item_%s", slug);
+
+            int seg = -1;
+            Texture2D t = tsprite_get_named(&bank, file, "assets", &seg);
+
+            // Файл на месте, спрайт лёг в атлас, тайл осмысленный
+            CHECK(t.id > 0);
+            CHECK(seg >= 0);
+
+            if (t.id > 0 && seg >= 0) { thud_set_item_sprite(d->name, seg); icons++; }
+        }
+
+        // НИ ОДНОГО пропуска: у каждого предмета своя картинка
+        CHECK(icons == tinv_def_count());
+
+        // И все тайлы разные — иначе «кривые иконки» вернутся
+        for (int i = 0; i < tinv_def_count(); i++)
+        {
+            const TItemDef *a = tinv_def_at(i);
+            int sa = thud_item_segment(a->name);
+
+            CHECK(sa >= 0);
+
+            for (int j = i + 1; j < tinv_def_count(); j++)
+            {
+                const TItemDef *b = tinv_def_at(j);
+                int sb = thud_item_segment(b->name);
+
+                if (!strcmp(a->name, b->name)) continue;
+                if (sa == sb)
+                    printf("  ОДИН ТАЙЛ: %s и %s = %d\n", a->name, b->name, sa);
+
+                CHECK(sa != sb);
+            }
+        }
+
+        // Травяные иконки не должны совпадать с травой в мире по ошибке —
+        // это разные спрайты (но это не запрет на совпадение файлов).
+        CHECK(thud_item_segment("бинт") != thud_item_segment("хлеб"));
+        CHECK(thud_item_segment("железо") != thud_item_segment("трава"));
+
+        tsprite_shutdown(&bank);
+        thud_reset_item_sprites();
+    }
+
     // ---- Иконки: русское название -> имя файла -------------------------------
     {
         char slug[64];
@@ -1968,7 +2098,7 @@ static void test_audio(void)
         // Тащим в мусорку: окно вопроса, звук — только «вопрос открылся»
         tinv_ask_drop(inv, 0);
         CHECK(tinv_ask_is_open(inv));
-        CHECK(tinv_take_sound(inv) == TINV_SND_OPEN);
+        CHECK(tinv_take_sound(inv) == TINV_SND_TICK);   // не удар, а щелчок
 
         // Пока крутим ползунок — звук выбрасывания НЕ играется
         tinv_ask_set_value(inv, 3);

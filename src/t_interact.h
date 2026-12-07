@@ -210,6 +210,13 @@ int tinter_item_segment(const char *item);
 // Сколько разных спрайтов травы загружено (тайлы атласа 0..N-1).
 void tinter_set_herb_variants(int count);
 
+// Таблица «название травы -> её картинка»: names[i] выглядит как
+// sprite_herb_(i+1). Без неё трава выбирается по хешу и виды слипаются.
+void tinter_set_herb_names(const char **names, int count);
+
+// Номер картинки травы по названию (для автотеста и для отладки).
+int tinter_herb_variant_of_name(const char *name);
+
 // Яркость травы (обычно то же значение, что render.ambient из конфига).
 void tinter_set_herb_lighting(float ambient);
 

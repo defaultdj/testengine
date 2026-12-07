@@ -788,25 +788,68 @@ int tinter_item_segment(const char *item)
     return g_item_herb_seg;
 }
 
-// Каждому виду травы — свой тайл атласа. Индекс вида считаем по сумме букв
-// названия: «полынь» всегда выглядит как полынь, а не как случайный пучок.
-static int g_herb_variants = 1;
+// Каждому виду травы — свой тайл атласа.
+//
+// Сначала вид выбирался по сумме букв названия (хеш % 6). Беда в том, что
+// кириллица в UTF-8 даёт мало остатков: «трава», «крапива» и «белладонна»
+// попадали в ОДИН тайл, а «полынь» с «мухомором» — в два других. В игре это
+// и выглядело как «ты сломал траву, все кусты одинаковые».
+//
+// Теперь таблица «название травы -> номер её картинки» приходит из main.c,
+// где известен порядок загрузки sprite_herb_1..6. Хеш остаётся запасным
+// путём для незнакомых названий.
+#define TINTER_HERB_NAMES 8
+
+static int  g_herb_variants = 1;
+static char g_herb_name[TINTER_HERB_NAMES][TSPRITE_NAME_MAX * 3];
+static int  g_herb_name_count;
 
 void tinter_set_herb_variants(int count)
 {
     g_herb_variants = (count >= 1 && count <= TSPRITE_SEGMENTS_MAX) ? count : 1;
 }
 
-static int herb_variant_of(const TInterObject *o)
+// Точное соответствие: names[i] — название травы, чья картинка лежит в
+// тайле (первый_тайл_травы + i). Зовётся один раз из main.c после загрузки.
+void tinter_set_herb_names(const char **names, int count)
+{
+    g_herb_name_count = 0;
+
+    if (!names) return;
+
+    if (count > TINTER_HERB_NAMES) count = TINTER_HERB_NAMES;
+
+    for (int i = 0; i < count; i++)
+    {
+        if (!names[i] || !names[i][0]) continue;
+        snprintf(g_herb_name[g_herb_name_count], sizeof(g_herb_name[0]),
+                 "%s", names[i]);
+        g_herb_name_count++;
+    }
+}
+
+// Какая картинка у травы с таким названием. Вынесено из herb_variant_of,
+// чтобы автотест мог проверить, что полынь, крапива и белладонна не
+// слиплись в один тайл (именно это и случилось с хешем).
+int tinter_herb_variant_of_name(const char *nm)
 {
     if (g_herb_variants <= 1) return 0;
+    if (!nm || !nm[0]) return 0;
 
-    const char *nm = o->item[0] ? o->item : o->name;
+    // 1) Точное имя из таблицы — самый надёжный путь.
+    for (int i = 0; i < g_herb_name_count; i++)
+        if (!strcmp(g_herb_name[i], nm) && i < g_herb_variants) return i;
 
+    // 2) Незнакомая трава — раскидываем по хешу, как раньше.
     unsigned h = 0;
     for (const char *c = nm; *c; c++) h = h*131u + (unsigned char)*c;
 
     return (int)(h % (unsigned)g_herb_variants);
+}
+
+static int herb_variant_of(const TInterObject *o)
+{
+    return tinter_herb_variant_of_name(o->item[0] ? o->item : o->name);
 }
 
 // Сетка куста: ТРИ плоскости через 60° вокруг вертикали.

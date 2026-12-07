@@ -554,6 +554,31 @@ int tsprite_segment(const TSpriteBank *bank, Texture2D tex)
     return sprite_segment_of(bank, tex);
 }
 
+// Искать тайл ПО ИМЕНИ спрайта.
+//
+// Зачем: все спрайты живут в одном атласе, поэтому у них у всех ОДИН id
+// текстуры. Искать по id бессмысленно — вернётся первый попавшийся тайл,
+// то есть тайл 0. Именно так «все иконки стали одним пучком травы», а до
+// этого — «вся трава стала одним видом». Имя — единственный признак,
+// который у спрайтов разный.
+int tsprite_segment_by_name(const TSpriteBank *bank, const char *name)
+{
+    if (!bank || !name || !name[0]) return -1;
+
+    for (int i = 0; i < bank->count; i++)
+        if (!strcmp(bank->list[i].name, name)) return bank->list[i].segment;
+
+    return -1;
+}
+
+Texture2D tsprite_get_named(TSpriteBank *bank, const char *name, const char *asset_dir,
+                            int *out_segment)
+{
+    Texture2D tex = tsprite_get(bank, name, asset_dir);
+    if (out_segment) *out_segment = tsprite_segment_by_name(bank, name);
+    return tex;
+}
+
 // -----------------------------------------------------------------------------
 //  Получить спрайт по имени
 // -----------------------------------------------------------------------------

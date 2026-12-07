@@ -222,18 +222,54 @@ static bool engine_init(TEngine *e)
             loaded = 1;
         }
 
-        tinter_set_herb_texture(herb, tsprite_segment(&e->sprites, herb));
+        // ВАЖНО: тайл берём ПО ИМЕНИ, а не по текстуре.
+        // Все спрайты живут в одном атласе, поэтому у них ОДИН id текстуры,
+        // и поиск по id всегда возвращал тайл 0 — вся трава и все иконки
+        // становились одной картинкой.
+        int first_herb_seg = -1;
+        for (int i = 0; i < 6; i++)
+        {
+            int seg = tsprite_segment_by_name(&e->sprites, herb_names[i]);
+            if (seg >= 0) { first_herb_seg = seg; break; }
+        }
+
+        if (first_herb_seg < 0)
+            first_herb_seg = tsprite_segment_by_name(&e->sprites, "sprite_herb_1");
+
+        if (first_herb_seg < 0) first_herb_seg = 0;
+
+        // Какой тайл какой траве. Загружены ВСЕ шесть (гербарий мира —
+        // полынь, крапива, белладонна, мухомор), поэтому таблица идёт
+        // подряд: sprite_herb_1 -> полынь, 2 -> крапива, 3 -> белладонна,
+        // 4 -> мухомор, 5 -> трава, 6 -> (запас).
+        // Раньше вид выбирался хешем по названию, и три травы из пяти
+        // получали один и тот же тайл — «трава снова непонятно какая».
+        static const char *herb_item_names[] = {
+            "полынь", "крапива", "белладонна", "трава", "мухомор", "полынь"
+        };
+
+        tinter_set_herb_names(herb_item_names, 6);
+        tinter_set_herb_texture(herb, first_herb_seg);
         tinter_set_herb_variants(loaded);
         tinter_set_herb_lighting(e->cfg.ambient);
 
-        // Монета: свой тайл в том же атласе. Ею рисуются летящий предмет
-        // и слот денег в сумке.
-        Texture2D coin = tsprite_get(&e->sprites, "sprite_coin_1", assets_dir);
-        int coin_seg = (coin.id > 0) ? tsprite_segment(&e->sprites, coin) : -1;
+        // Монета: свой тайл в том же атласе.
+        //
+        // ВАЖНО: раньше монета вообще не грузилась в атлас — её тайл
+        // искали по имени, а имени в атласе не было (вернётся -1), и слот
+        // денег оставался с иконкой травы. Теперь спрайт загружаем.
+        {
+            char coin_file[1200];
+            snprintf(coin_file, sizeof(coin_file),
+                     "%s/textures/sprite_coin_1.png", assets_dir);
 
-        int herb_seg = tsprite_segment(&e->sprites, herb);
+            if (FileExists(coin_file))
+                tsprite_get(&e->sprites, "sprite_coin_1", assets_dir);
+        }
 
-        tinter_set_item_sprites(e->sprites.atlas, herb_seg, coin_seg);
+        int coin_seg = tsprite_segment_by_name(&e->sprites, "sprite_coin_1");
+
+        tinter_set_item_sprites(e->sprites.atlas, first_herb_seg, coin_seg);
 
         // ---- Иконки предметов -------------------------------------------------
         //  У КАЖДОГО предмета своя картинка: бинт, хлеб, железо и трава не
@@ -241,7 +277,7 @@ static bool engine_init(TEngine *e)
         //  имя файла — item_<латиницей>.png. Нет файла — остаётся общий тайл.
         thud_reset_item_sprites();
         thud_set_item_atlas(e->sprites.atlas);
-        thud_set_item_fallback(herb_seg, coin_seg);
+        thud_set_item_fallback(first_herb_seg, coin_seg);
 
         int icons = 0;
 
@@ -253,16 +289,18 @@ static bool engine_init(TEngine *e)
             char slug[64];
             if (!tinv_file_slug(def->name, slug, sizeof(slug))) continue;
 
-            // tsprite_get сам проверит наличие файла: нет — вернёт
-            // процедурный пучок травы, и это лучше, чем пустой слот.
             char file[160];
             snprintf(file, sizeof(file), "item_%s", slug);
 
-            Texture2D tex = tsprite_get(&e->sprites, file, assets_dir);
-            if (tex.id <= 0) continue;
+            // Файл обязателен: без него получится процедурный «пучок травы»,
+            // то есть снова одинаковые иконки. Лучше честно пропустить.
+            char path[1400];
+            snprintf(path, sizeof(path), "%s/textures/%s.png", assets_dir, file);
+            if (!FileExists(path)) continue;
 
-            int seg = tsprite_segment(&e->sprites, tex);
-            if (seg < 0) continue;
+            int seg = -1;
+            Texture2D tex = tsprite_get_named(&e->sprites, file, assets_dir, &seg);
+            if (tex.id <= 0 || seg < 0) continue;
 
             thud_set_item_sprite(def->name, seg);
             icons++;
@@ -907,6 +945,10 @@ static void engine_frame(TEngine *e)
     update_cursor_mode(e);
     handle_input(e);
     thud_update(&e->hud, dt);
+
+    // Жёлтые надписи у окна сумки живут своей жизнью: покачиваются и тают,
+    // даже когда игрок ничего не нажимает. Без этого они висели бы вечно.
+    tinv_toasts_update(&e->interact.bag, dt);
 
     // Сверяем сумку с заданиями: как только травы хватает, задание само
     // становится «готово к сдаче». Это дешёвая операция, можно каждый кадр.

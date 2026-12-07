@@ -221,6 +221,8 @@ void DrawBillboardRec(Camera3D camera, Texture2D texture, Rectangle source,
                       Vector3 position, Vector2 size, Color tint);
 void DrawGrid(int slices, float spacing);
 void DrawText(const char *text, int x, int y, int size, Color color);
+void DrawTextPro(Font font, const char *text, Vector2 position, Vector2 origin,
+                 float rotation, float fontSize, float spacing, Color tint);
 void DrawTextEx(Font font, const char *text, Vector2 position, float fontSize,
                 float spacing, Color tint);
 Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing);
