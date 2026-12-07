@@ -61,6 +61,7 @@ const char *tinter_kind_name(TThingKind kind)
         case THING_PLANT:   return "растение";
         case THING_DOOR:    return "дверь";
         case THING_NOTE:    return "записка";
+        case THING_NPC:     return "человек";
         default:            return "предмет";
     }
 }

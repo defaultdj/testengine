@@ -2096,6 +2096,15 @@ static void test_audio(void)
         }
     }
 
+    // ---- Названия видов объектов -------------------------------------------
+    //  Над человеком висела подпись «предмет»: THING_NPC не был описан в
+    //  таблице названий и проваливался в default. Такие «мелочи» видно
+    //  сразу, а искать их в коде — долго.
+    CHECK(!strcmp(tinter_kind_name(THING_NPC), "человек"));
+    CHECK(!strcmp(tinter_kind_name(THING_CHEST), "сундук"));
+    CHECK(!strcmp(tinter_kind_name(THING_PLANT), "растение"));
+    CHECK(strcmp(tinter_kind_name(THING_NPC), "предмет") != 0);
+
     // ---- NPC: модели, рост, поворот к игроку --------------------------------
     {
         TNpcSet set;
