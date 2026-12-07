@@ -25,6 +25,22 @@ typedef struct Rectangle { float x, y, width, height; } Rectangle;
 typedef struct BoundingBox { Vector3 min, max; } BoundingBox;
 typedef struct Ray { Vector3 position, direction; } Ray;
 
+typedef struct Wave {
+    unsigned int frameCount;
+    unsigned int sampleRate;
+    unsigned int sampleSize;
+    unsigned int channels;
+    void *data;
+} Wave;
+
+typedef struct Sound {
+    unsigned int frameCount;
+    unsigned int sampleRate;
+    unsigned int sampleSize;
+    unsigned int channels;
+    void *stream;       // в заглушке не используется
+} Sound;
+
 typedef struct Texture2D {
     unsigned int id;
     int width, height, mipmaps, format;
@@ -206,6 +222,9 @@ Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing
 void DrawRectangle(int x, int y, int w, int h, Color color);
 void DrawRectangleLines(int x, int y, int w, int h, Color color);
 void DrawRectangleRec(Rectangle rec, Color color);
+void DrawCircle(int centerX, int centerY, float radius, Color color);
+void DrawCircleLines(int centerX, int centerY, float radius, Color color);
+void DrawTriangle(Vector2 v1, Vector2 v2, Vector2 v3, Color color);
 void DrawRectangleLinesEx(Rectangle rec, float thick, Color color);
 void DrawLine3D(Vector3 a, Vector3 b, Color c);
 void DrawCube(Vector3 position, float width, float height, float depth, Color color);
@@ -343,6 +362,21 @@ bool IsMouseButtonDown(int button);
 Vector2 GetMousePosition(void);
 bool IsMouseButtonPressed(int button);
 bool CheckCollisionPointRec(Vector2 point, Rectangle rec);
+
+// --- звук (в заглушке: устройство «открывается», звуки валидны) --------------
+void  InitAudioDevice(void);
+void  CloseAudioDevice(void);
+void  SetMasterVolume(float volume);
+bool  IsAudioDeviceReady(void);
+Sound LoadSoundFromWave(Wave wave);
+Sound LoadSound(const char *fileName);
+bool  IsSoundValid(Sound sound);
+void  PlaySound(Sound sound);
+void  StopSound(Sound sound);
+void  SetSoundVolume(Sound sound, float volume);
+void  SetSoundPitch(Sound sound, float pitch);
+void  UnloadSound(Sound sound);
+bool  IsSoundPlaying(Sound sound);
 bool IsMouseButtonDown(int button);
 bool IsMouseButtonReleased(int button);
 Vector2 GetMouseDelta(void);

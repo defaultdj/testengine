@@ -144,6 +144,23 @@ void tplayer_update_with(TPlayer *p, TCollideFn collide, const void *ctx,
 
     p->bob_phase += real_speed*dt*2.2f;
     if (p->bob_phase > 2.0f*PI) p->bob_phase -= 2.0f*PI;
+
+    // Шаги: по одному на каждые ~0,75 м пути. Считаем накоплением, чтобы
+    // при разном FPS шаги не ускорялись и не превращались в очередь.
+    p->step_due = false;
+    if (real_speed > 0.35f)
+    {
+        p->step_accum += real_speed*dt/1.55f;    // 1.55 м на два шага
+        if (p->step_accum >= 1.0f)
+        {
+            p->step_accum = 0.0f;
+            p->step_due = true;
+        }
+    }
+    else
+    {
+        p->step_accum = 0.0f;
+    }
 }
 
 void tplayer_look(TPlayer *p, float dx, float dy, float sensitivity, bool invert_y)

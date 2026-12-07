@@ -354,3 +354,94 @@ void thud_draw_text(const char *text, Vector2 pos, float size, Color color)
     if (!text || !text[0]) return;
     draw_text_shadow(thud_font(), text, pos, size, color);
 }
+
+// -----------------------------------------------------------------------------
+//  «Знакомый» счётчик в углу
+// -----------------------------------------------------------------------------
+//  В играх эпохи Source число здоровья/патронов висело в углу крупно,
+//  с полупрозрачной подложкой. Делаем то же, но со своей пиктограммой.
+void thud_draw_counter(const char *label, int value, int max_value,
+                       Vector2 pos, float size, Color color, float alpha)
+{
+    if (alpha <= 0.01f) return;
+    if (!thud_font_ready()) return;
+
+    unsigned char a = (unsigned char)(alpha*255.0f);
+
+    char text[64];
+    if (max_value > 0) snprintf(text, sizeof(text), "%d", value);
+    else               snprintf(text, sizeof(text), "%d", value);
+
+    Vector2 m = MeasureTextEx(thud_font(), text, size, 1.0f);
+
+    float pad = size*0.28f;
+    float w = m.x + pad*2.0f + size*0.9f;
+    float h = size + pad*1.1f;
+
+    DrawRectangle((int)(pos.x - pad), (int)(pos.y - pad*0.55f), (int)w, (int)h,
+                  (Color){ 10, 10, 12, (unsigned char)(a*150/255) });
+
+    Color icon_c = { color.r, color.g, color.b, a };
+    DrawRectangleLines((int)(pos.x - pad), (int)(pos.y - pad*0.55f), (int)w, (int)h,
+                       (Color){ color.r, color.g, color.b, (unsigned char)(a*90/255) });
+
+    // Пиктограмма слева
+    thud_draw_icon(THUD_ICON_HEALTH, (Vector2){ pos.x + 2.0f, pos.y + 1.0f }, size*0.62f, icon_c);
+
+    Color text_c = { color.r, color.g, color.b, a };
+    draw_text_shadow(thud_font(), text,
+                     (Vector2){ pos.x + size*0.85f, pos.y }, size, text_c);
+
+    // Подпись — мелко сверху
+    if (label && label[0])
+        draw_text_shadow(thud_font(), label,
+                         (Vector2){ pos.x - pad + 2.0f, pos.y - pad*0.55f - 15.0f },
+                         13.0f, (Color){ 180, 172, 150, (unsigned char)(a*180/255) });
+}
+
+// -----------------------------------------------------------------------------
+//  Пиктограммы из линий
+// -----------------------------------------------------------------------------
+//  Картинок в репозитории нет намеренно: рисуем значки геометрией, чтобы
+//  их нельзя было «узнать» как чужие иконки.
+void thud_draw_icon(THudIcon icon, Vector2 pos, float size, Color color)
+{
+    float s = size;
+    int x = (int)pos.x, y = (int)pos.y;
+
+    switch (icon)
+    {
+        case THUD_ICON_HEALTH:
+        {
+            // Сердце из двух кругов и треугольника — грубо, но читается
+            DrawCircle(x + (int)(s*0.32f), y + (int)(s*0.32f), s*0.30f, color);
+            DrawCircle(x + (int)(s*0.68f), y + (int)(s*0.32f), s*0.30f, color);
+            DrawTriangle((Vector2){ pos.x + s*0.02f, pos.y + s*0.36f },
+                         (Vector2){ pos.x + s*0.98f, pos.y + s*0.36f },
+                         (Vector2){ pos.x + s*0.50f, pos.y + s*0.95f }, color);
+            break;
+        }
+
+        case THUD_ICON_MONEY:
+        {
+            DrawCircleLines(x + (int)(s*0.5f), y + (int)(s*0.5f), s*0.42f, color);
+            DrawRectangle(x + (int)(s*0.46f), y + (int)(s*0.22f), 2, (int)(s*0.56f), color);
+            break;
+        }
+
+        case THUD_ICON_HERB:
+        {
+            // Стебель и два листа
+            DrawRectangle(x + (int)(s*0.46f), y + (int)(s*0.15f), 2, (int)(s*0.7f), color);
+            DrawTriangle((Vector2){ pos.x + s*0.46f, pos.y + s*0.30f },
+                         (Vector2){ pos.x + s*0.05f, pos.y + s*0.45f },
+                         (Vector2){ pos.x + s*0.46f, pos.y + s*0.60f }, color);
+            DrawTriangle((Vector2){ pos.x + s*0.50f, pos.y + s*0.40f },
+                         (Vector2){ pos.x + s*0.92f, pos.y + s*0.55f },
+                         (Vector2){ pos.x + s*0.50f, pos.y + s*0.70f }, color);
+            break;
+        }
+
+        default: break;
+    }
+}

@@ -23,6 +23,11 @@ typedef struct TPlayer {
     float   bob_phase;     // фаза покачивания головы
     float   bob_amount;    // насколько сейчас качается (0..1)
 
+    // Шаги: счётчик набегает при ходьбе, main.c по нему играет звук.
+    // Ноль после «шаг прозвучал» — так звук не зависит от частоты кадров.
+    float   step_accum;    // 0..1, дошло до 1 — пора шагнуть
+    bool    step_due;      // true — только что доли набежали
+
     // Служебное
     float   walk_speed;
     float   run_multiplier;

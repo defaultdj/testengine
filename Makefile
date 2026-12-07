@@ -67,9 +67,11 @@ else
                   third_party/raylib/src/rmodels.c \
                   third_party/raylib/src/rshapes.c \
                   third_party/raylib/src/rtext.c \
-                  third_party/raylib/src/rtextures.c
+                  third_party/raylib/src/rtextures.c \
+                  third_party/raylib/src/raudio.c
     CFLAGS     += -DPLATFORM_DESKTOP -Ithird_party/raylib/src/external/glfw/include
-    RAYLIB_LIB := -lGL -lpthread -ldl -lrt -lX11 -lXrandr -lXinerama -lXcursor -lXi
+    # -lasound нужен, потому что мы собираем raudio.c (звук) из исходников.
+    RAYLIB_LIB := -lGL -lpthread -ldl -lrt -lX11 -lXrandr -lXinerama -lXcursor -lXi -lasound
     RAYLIB_NAME := вендорная (third_party/raylib)
 endif
 

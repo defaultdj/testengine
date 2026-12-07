@@ -43,6 +43,21 @@ Font  thud_font(void);
 // Нарисовать текст с тенью любым размером — общая функция для диалогов.
 void  thud_draw_text(const char *text, Vector2 pos, float size, Color color);
 
+// Крупное число в углу, как счётчик здоровья в играх 2004 года.
+// Появляется только когда меняется, потом держится пару секунд.
+void  thud_draw_counter(const char *label, int value, int max_value,
+                        Vector2 pos, float size, Color color, float alpha);
+
+// Значок: простая пиктограмма из линий (без картинок в репозитории).
+typedef enum {
+    THUD_ICON_HEALTH = 0,
+    THUD_ICON_MONEY,
+    THUD_ICON_HERB,
+    THUD_ICON_COUNT
+} THudIcon;
+
+void thud_draw_icon(THudIcon icon, Vector2 pos, float size, Color color);
+
 // Небольшая панель в правом верхнем углу: что уже собрано в сумке.
 // lines — готовые строки («монеты  ×12»), count — сколько их.
 void thud_draw_bag_panel(const char **lines, int count);

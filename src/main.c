@@ -26,6 +26,7 @@
 #include "t_inventory.h"
 #include "t_health.h"
 #include "t_trade.h"
+#include "t_audio.h"
 
 #include <unistd.h>
 
@@ -46,6 +47,7 @@ typedef struct TEngine {
     TDialogBank dialogs;
     TDialogState dialog;
     TTrade      trade;
+    TAudio      audio;
     THud        hud;
 
     bool        paused;
@@ -393,6 +395,10 @@ static bool engine_init(TEngine *e)
     //  сколько, что дать в награду.
     thealth_init(&e->health, 100.0f);
 
+    // Звук: все сэмплы синтезируются, внешних файлов нет (см. t_audio.c).
+    if (!taudio_init(&e->audio, assets_dir))
+        TLOG_WARN("звук недоступен — играем в тишине");
+
     tinv_init_defs();
     tquests_init(&e->quests);
     // Просим «травы» (любые), а не конкретно «траву»: иначе как только на
@@ -456,6 +462,7 @@ static bool engine_init(TEngine *e)
 static void engine_shutdown(TEngine *e)
 {
     EnableCursor();
+    taudio_shutdown(&e->audio);
     tasset_shutdown(&e->assets);
     thud_shutdown(&e->hud);
     tworld_shutdown(&e->world);
@@ -548,7 +555,11 @@ static void handle_input(TEngine *e)
                 {
                     tdialog_choose(&e->dialog, n, &e->quests, &e->interact,
                                    msg, sizeof(msg));
-                    if (msg[0]) thud_message(&e->hud, "%s", msg);
+                    if (msg[0])
+                    {
+                        thud_message(&e->hud, "%s", msg);
+                        taudio_play(&e->audio, TSND_PICKUP, 0.9f);
+                    }
                     break;
                 }
             }
@@ -592,9 +603,28 @@ static void handle_input(TEngine *e)
         }
         else
         {
+            // Запоминаем, что было в прицеле: по виду объекта выбираем звук
+            TThingKind kind = aim ? aim->kind : THING_KIND_COUNT;
+            bool had_money = (e->interact.bag.money > 0);
+
             char msg[192];
             if (tinter_use(&e->interact, msg, sizeof(msg)) && msg[0])
+            {
                 thud_message(&e->hud, "%s", msg);
+
+                if (kind == THING_CHEST)      taudio_play(&e->audio, TSND_CREAK, 0.95f);
+                else if (kind == THING_PLANT) taudio_play(&e->audio, TSND_PICKUP, 1.1f);
+                else if (kind == THING_NOTE)  taudio_play(&e->audio, TSND_PICKUP, 0.85f);
+                else                          taudio_play(&e->audio, TSND_PICKUP, 1.0f);
+
+                // Если прибавилось монет — звеним отдельно
+                if (e->interact.bag.money > had_money)
+                    taudio_play(&e->audio, TSND_COIN, 1.0f);
+            }
+            else
+            {
+                taudio_play(&e->audio, TSND_DENY, 1.0f);
+            }
         }
     }
 
@@ -777,6 +807,22 @@ static void engine_frame(TEngine *e)
                 tplayer_update(&e->player, &e->level, move, IsKeyDown(KEY_LEFT_SHIFT), dt);
         }
 
+        if (e->player.step_due)
+        {
+            taudio_step(&e->audio, e->player.bob_amount);
+        }
+
+        // Капля где-то в темноте — изредка, чтобы тишина была «живой»
+        {
+            static float drip_timer = 6.0f;
+            drip_timer -= dt;
+            if (drip_timer <= 0.0f)
+            {
+                taudio_play(&e->audio, TSND_DRIP, 0.9f + (float)(rand() % 30)/100.0f);
+                drip_timer = 9.0f + (float)(rand() % 12);
+            }
+        }
+
         tworld_update(&e->world, dt);
         tasset_update(&e->assets, dt);
         e->play_time += dt;
@@ -841,6 +887,35 @@ static void engine_frame(TEngine *e)
     // начале гноя или заживления, потом тает.
     thealth_draw_bar(&e->health);
 
+    // Знакомый счётчик в правом нижнем углу: здоровье крупным числом.
+    // Держится пару секунд и уходит — чтобы не залеплять экран.
+    {
+        static float counter_timer = 0.0f;
+        static float seen_hp = -1.0f;
+
+        if (seen_hp < 0.0f) seen_hp = e->health.hp;
+        if (fabsf(seen_hp - e->health.hp) > 0.4f)
+        {
+            seen_hp = e->health.hp;
+            counter_timer = 3.0f;
+        }
+
+        if (counter_timer > 0.0f) counter_timer -= GetFrameTime();
+
+        float alpha = (counter_timer > 1.0f) ? 1.0f : (counter_timer / 1.0f);
+        if (alpha > 0.01f)
+        {
+            float right = (float)GetScreenWidth() - 130.0f;
+            float bottom = (float)GetScreenHeight() - 74.0f;
+
+            Color c = (Color){ 200, 210, 190, 255 };
+            if (e->health.hp < e->health.hp_max*0.30f) c = (Color){ 214, 96, 78, 255 };
+
+            thud_draw_counter("здоровье", (int)(e->health.hp + 0.5f), (int)e->health.hp_max,
+                              (Vector2){ right, bottom }, 34.0f, c, alpha);
+        }
+    }
+
     // --- HUD ------------------------------------------------------------------
     static char stats[1024];
     int cx, cy;
@@ -886,6 +961,8 @@ int tengine_main(void)
         tlog_close();
         return 1;
     }
+
+    taudio_start_hum(&e.audio);
 
     while (!WindowShouldClose())
     {

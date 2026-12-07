@@ -27,6 +27,7 @@
 #include "t_inventory.h"
 #include "t_health.h"
 #include "t_trade.h"
+#include "t_audio.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1534,6 +1535,56 @@ static void test_trade(void)
     free(inv);
 }
 
+
+// --- Звук ---------------------------------------------------------------------
+static void test_audio(void)
+{
+    fprintf(stderr, "\n[звук]\n");
+
+    TAudio *a = malloc(sizeof(TAudio));
+    CHECK(a != NULL);
+
+    // Заглушка raylib изображает рабочее аудио: все звуки «собираются».
+    CHECK(taudio_init(a, "assets"));
+    CHECK(a->ready);
+
+    int valid = 0;
+    for (int i = 0; i < TSND_COUNT; i++)
+        if (IsSoundValid(a->sounds[i])) valid++;
+
+    CHECK(valid == TSND_COUNT);
+    fprintf(stderr, "  собрано звуков: %d из %d\n", valid, TSND_COUNT);
+
+    // Воспроизведение считается
+    int before = a->played;
+    taudio_play(a, TSND_PICKUP, 1.0f);
+    CHECK(a->played == before + 1);
+
+    // Плохой аргумент не роняет
+    taudio_play(a, TSND_COUNT + 5, 1.0f);
+    taudio_play(a, -1, 1.0f);
+    CHECK(a->played == before + 1);
+
+    // Шаг и гул не должны падать
+    taudio_step(a, 0.0f);
+    taudio_step(a, 1.0f);
+    taudio_start_hum(a);
+    CHECK(a->played >= before + 3);
+
+    // Громкость в разумных пределах
+    CHECK(a->volume > 0.0f && a->volume <= 1.0f);
+
+    taudio_shutdown(a);
+    CHECK(!a->ready);
+
+    // Повторная инициализация после shutdown — нормальный сценарий
+    CHECK(taudio_init(a, "assets"));
+    CHECK(a->ready);
+    taudio_shutdown(a);
+
+    free(a);
+}
+
 static void test_engine_boot(void)
 {
     fprintf(stderr, "\n[движок: запуск и кадры]\n");
@@ -1565,6 +1616,7 @@ int main(void)
     test_craft();
     test_groups();
     test_trade();
+    test_audio();
     test_engine_boot();
 
     fprintf(stderr, "\n=== итог: %d успешно, %d провалов ===\n", g_pass, g_fail);

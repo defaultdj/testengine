@@ -714,6 +714,21 @@ bool IsKeyReleased(int key) { (void)key; return false; }
 bool IsMouseButtonDown(int button) { (void)button; return false; }
 bool IsMouseButtonPressed(int button) { (void)button; return false; }
 
+void DrawCircle(int centerX, int centerY, float radius, Color color)
+{
+    (void)centerX; (void)centerY; (void)radius; (void)color;
+}
+
+void DrawCircleLines(int centerX, int centerY, float radius, Color color)
+{
+    (void)centerX; (void)centerY; (void)radius; (void)color;
+}
+
+void DrawTriangle(Vector2 v1, Vector2 v2, Vector2 v3, Color color)
+{
+    (void)v1; (void)v2; (void)v3; (void)color;
+}
+
 void DrawRectangleRec(Rectangle rec, Color color)
 {
     DrawRectangle((int)rec.x, (int)rec.y, (int)rec.width, (int)rec.height, color);
@@ -724,6 +739,36 @@ void DrawRectangleLinesEx(Rectangle rec, float thick, Color color)
     (void)thick;
     DrawRectangleLines((int)rec.x, (int)rec.y, (int)rec.width, (int)rec.height, color);
 }
+
+// --- звук ---------------------------------------------------------------------
+//  Заглушка изображает рабочее аудио: устройство открыто, любой Sound валиден,
+//  воспроизведение «происходит» мгновенно. Так логика звука проверяется без
+//  настоящей звуковой карты (в песочнице её нет).
+void InitAudioDevice(void) { }
+void CloseAudioDevice(void) { }
+void SetMasterVolume(float volume) { (void)volume; }
+bool IsAudioDeviceReady(void) { return true; }
+
+Sound LoadSoundFromWave(Wave wave)
+{
+    Sound s = { 0 };
+    s.frameCount = wave.frameCount;
+    s.sampleRate = wave.sampleRate;
+    s.sampleSize = wave.sampleSize;
+    s.channels = wave.channels;
+    s.stream = (void *)0x1;      // «есть данные»
+    return s;
+}
+
+Sound LoadSound(const char *fileName) { (void)fileName; Sound s = { 0 }; s.stream = (void *)0x1; s.frameCount = 1; return s; }
+
+bool IsSoundValid(Sound sound) { return sound.stream != NULL; }
+void PlaySound(Sound sound) { (void)sound; }
+void StopSound(Sound sound) { (void)sound; }
+void SetSoundVolume(Sound sound, float volume) { (void)sound; (void)volume; }
+void SetSoundPitch(Sound sound, float pitch) { (void)sound; (void)pitch; }
+void UnloadSound(Sound sound) { (void)sound; }
+bool IsSoundPlaying(Sound sound) { (void)sound; return false; }
 
 bool CheckCollisionPointRec(Vector2 point, Rectangle rec)
 {
