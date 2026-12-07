@@ -804,11 +804,25 @@ static void handle_input(TEngine *e)
     {
         const TInterObject *aim = tinter_focused(&e->interact);
 
-        // Торговец: вместо беседы открывается прилавок
+        // Торговец: сразу прилавок, без промежуточной реплики — на клик
+        // ближе, чем «поговорить, потом торговать».
+        //
+        // Разговор у него тоже есть, но открывается отдельной клавишей Q,
+        // а не Shift: Shift — это бег, и совмещать их нельзя, иначе на бегу
+        // вместо прилавка открывался бы разговор.
         if (aim && aim->kind == THING_NPC && aim->shop[0])
         {
             snprintf(e->trade.title, sizeof(e->trade.title), "%s", aim->name);
             ttrade_open(&e->trade);
+            return;
+        }
+
+        // Q — «поговорить по-человечески». E у торговца занято прилавком.
+        if (IsKeyPressed(KEY_Q) && aim && aim->kind == THING_NPC &&
+            aim->shop[0] && aim->dialog[0])
+        {
+            if (!tdialog_open_for(&e->dialog, &e->dialogs, aim->dialog, aim->name, "начать"))
+                thud_message(&e->hud, "%s молчит", aim->name);
             return;
         }
 

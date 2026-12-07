@@ -233,6 +233,7 @@
 "origin" "510 0 270"
 "name" "Травница"
 "dialog" "травница"
+"role" "herbalist"
 "angle" "270"
 }
 {
@@ -240,6 +241,8 @@
 "origin" "80 0 420"
 "name" "Лавка Травницы"
 "shop" "лавка"
+"dialog" "торговец"
+"role" "merchant"
 "angle" "90"
 }
 {

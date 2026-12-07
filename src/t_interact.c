@@ -515,8 +515,12 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             case THING_DOOR:    verb = "открыть дверь"; break;
             case THING_NOTE:    verb = "прочитать"; break;
             case THING_NPC:
-                // У торговца не «поговорить», а «торговать»
-                verb = o->shop[0] ? "торговать" : "поговорить";
+                // У торговца не «поговорить», а «торговать». Если у него
+                // есть и разговор — подсказываем оба действия.
+                if (o->shop[0])
+                    verb = o->dialog[0] ? "торговать (Shift — поговорить)" : "торговать";
+                else
+                    verb = "поговорить";
                 break;
             default: break;
         }

@@ -156,6 +156,9 @@ typedef enum { CAMERA_PERSPECTIVE = 0, CAMERA_ORTHOGRAPHIC } CameraProjection;
 #define KEY_NINE 57
 #define KEY_E 69
 #define KEY_I 73
+#define KEY_Q 81
+#define KEY_R 82
+#define KEY_F 70
 #define KEY_COMMA 44
 #define KEY_PERIOD 46
 
