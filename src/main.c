@@ -1681,10 +1681,32 @@ static void engine_frame(TEngine *e)
                 const TInterObject *aim_npc = tinter_focused(&e->interact);
 
                 if (aim_npc && aim_npc->kind == THING_NPC)
+                {
                     tinter_set_npc_mood(&e->interact,
                                         tinter_mood_word(e->health.reputation));
+
+                    //  Одна строка того, что человек скажет ПЕРВЫМ. Не
+                    //  «что-то про траву», а настоящая первая фраза из
+                    //  файла диалогов — та самая, которую он произнесёт,
+                    //  если нажать E. Панель обещает, разговор выполняет.
+                    //
+                    //  Шаг выбирает npc_first_step (задание взято / собрано /
+                    //  сдано), поэтому строка меняется по ходу дела — как
+                    //  и должно быть у живого человека.
+                    char greet[48];
+
+                    if (tdialog_greeting(&e->dialogs, aim_npc->dialog,
+                                         npc_first_step(e, aim_npc->dialog),
+                                         greet, sizeof(greet)))
+                        tinter_set_npc_line(&e->interact, greet);
+                    else
+                        tinter_set_npc_line(&e->interact, "");
+                }
                 else
+                {
                     tinter_set_npc_mood(&e->interact, "");
+                    tinter_set_npc_line(&e->interact, "");
+                }
             }
 
             tinter_update(&e->interact, aim_cam, dt);

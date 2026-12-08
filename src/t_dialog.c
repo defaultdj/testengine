@@ -419,6 +419,29 @@ bool tdialog_open_for(TDialogState *st, const TDialogBank *bank,
     return true;
 }
 
+const char *tdialog_greeting(const TDialogBank *bank, const char *owner,
+                             const char *first_page, char *out, int out_cap)
+{
+    if (out && out_cap > 0) out[0] = '\0';
+    if (!bank || !out || out_cap <= 0) return NULL;
+
+    const TDialogPage *page = find_page_owned(bank, owner, first_page);
+    if (!page || !page->text[0]) return NULL;
+
+    //  Обрезаем по ГРАНИЦЕ буквы. Кириллица в UTF-8 — два байта, и
+    //  «обрезать по длине» значит разрезать букву пополам: на экране это
+    //  чужой символ, а не половина буквы.
+    int n = (int)strlen(page->text);
+    if (n > out_cap - 1) n = out_cap - 1;
+
+    while (n > 0 && ((unsigned char)page->text[n] & 0xC0) == 0x80) n--;
+
+    memcpy(out, page->text, (size_t)n);
+    out[n] = '\0';
+
+    return out;
+}
+
 void tdialog_close(TDialogState *st)
 {
     if (!st) return;

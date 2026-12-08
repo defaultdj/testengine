@@ -5835,6 +5835,11 @@ static void test_frame_panel(void)
                                rows, cols, TINTER_PANEL_MAX);
         int base_rows = n;
 
+        //  Человеку в tinter_add НЕ задаётся разговор: dialog пуст, и панель
+        //  честно пишет «МОЛЧИТ» — с ним нельзя заговорить. Это то поведение,
+        //  которого мы и хотим: строка состояния не обещает разговора.
+        CHECK(strcmp(rows[2], "МОЛЧИТ") == 0);
+
         tinter_set_npc_mood(in, tinter_mood_word(0.0f));
         n = tinter_panel_lines(in, &in->objects[npc], TINTER_COVER_NONE,
                                rows, cols, TINTER_PANEL_MAX);
@@ -5905,6 +5910,128 @@ static void test_frame_panel(void)
         TTargetPanel p2;
         thud_panel_rect(frame, 1, 16.0f, 130.0f, &p2);
         CHECK(p.box.height > p2.box.height + 30.0f);
+    }
+
+    // ---- Человек: панель обещает ровно то, что разговор выполнит -----------
+    //
+    //  Строка «что он говорит» на панели не должна быть украшением. Берём
+    //  её ИЗ ФАЙЛА ДИАЛОГОВ (tdialog_greeting) — ту самую фразу, которую
+    //  человек произнесёт по E. Если шага нет, строка пустая: панель
+    //  молчит, а не врёт.
+    {
+        TDialogBank bank;
+        char err2[256];
+
+        CHECK(tdialog_load(&bank, "assets/dialogs/npc.txt", err2, sizeof(err2)));
+
+        char greet[64];
+        memset(greet, 0, sizeof(greet));
+
+        //  Настоящая первая фраза травницы — из файла, не из кода.
+        CHECK(tdialog_greeting(&bank, "травница", "начать", greet, sizeof(greet)));
+        CHECK(strlen(greet) > 0);
+
+        fprintf(stderr, "  травница говорит: «%s»\n", greet);
+
+        //  Несуществующий шаг — NULL, а не пустая «реплика».
+        //
+        //  СВОЙ буфер, а не greet: эта функция при отказе ОБНУЛЯЕТ буфер,
+        //  поэтому проверки на отказ, сделанные в greet, стёрли бы уже
+        //  прочитанную фразу (на этом я и попался — реплика оказывалась
+        //  пустой, панель честно её не показывала, а падал тест).
+        {
+            char miss[64];
+            CHECK(tdialog_greeting(&bank, "травница", "шага-нет", miss, sizeof(miss)) == NULL);
+            CHECK(tdialog_greeting(&bank, "никого", "начать", miss, sizeof(miss)) == NULL);
+        }
+
+        //  Обрезка — по ГРАНИЦЕ буквы. Проверяем НЕ «последний байт не
+        //  continuation»: у валидной кириллицы он как раз continuation
+        //  (Т = D0 A2). Настоящий признак обрыва — буква, у которой есть
+        //  стартовый байт, но нет всех продолжений.
+        {
+            char tiny[9];
+            const char *r = tdialog_greeting(&bank, "травница", "начать", tiny, sizeof(tiny));
+
+            CHECK(r != NULL);
+            CHECK(strlen(tiny) < 9);
+
+            // Обходим строку как UTF-8 и падаем на неполной последовательности.
+            int len = (int)strlen(tiny);
+            bool whole = true;
+
+            for (int i = 0; i < len; )
+            {
+                unsigned char c = (unsigned char)tiny[i];
+                int need = 0;
+
+                if      ((c & 0x80) == 0x00) need = 0;
+                else if ((c & 0xE0) == 0xC0) need = 1;
+                else if ((c & 0xF0) == 0xE0) need = 2;
+                else                         { whole = false; break; }
+
+                if (i + need >= len) { whole = false; break; }   // буква обрезана
+
+                for (int k = 1; k <= need; k++)
+                    if (((unsigned char)tiny[i + k] & 0xC0) != 0x80) whole = false;
+
+                i += need + 1;
+            }
+
+            CHECK(whole);
+        }
+
+        //  Копия: следующие вызовы tdialog_greeting пишут в тот же буфер
+        //  (и обнуляют его, когда шага нет) — первая фраза до них не дожила бы.
+        //
+        //  memcpy, а не snprintf(first, sizeof(first), "%s", greet): это тот
+        //  же буфер, и перекрытие аргументов — неопределённое поведение.
+        //  Компилятор ловит это как -Wrestrict, а поведение было именно
+        //  тем: копия оказывалась пустой, и панель честно не показывала
+        //  реплику — то есть тест «падал» из-за своей же ошибки.
+        char first_greet[64];
+        memset(first_greet, 0, sizeof(first_greet));
+        memcpy(first_greet, greet, strlen(greet) < sizeof(first_greet) - 1
+                                     ? strlen(greet) : sizeof(first_greet) - 1);
+
+
+
+        // ---- И на панели эта строка появляется отдельной строкой
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        int npc = tinter_add(in, THING_NPC, (Vector3){ 0, 0, 1.5f }, "травница", 0);
+        CHECK(npc >= 0);
+
+        //  Человеку в tinter_add разговор не задаётся — ставим его сами:
+        //  без dialog панель справедливо пишет «МОЛЧИТ» и реплики не ждёт
+        //  (это проверено блоком выше, где dialog как раз пуст).
+        snprintf(in->objects[npc].dialog, sizeof(in->objects[npc].dialog), "травница");
+        tinter_set_npc_mood(in, tinter_mood_word(-40.0f));
+        tinter_set_npc_line(in, first_greet);
+
+        char  rows[TINTER_PANEL_MAX][TINTER_PANEL_TEXT];
+        Color cols[TINTER_PANEL_MAX];
+
+        int n = tinter_panel_lines(in, &in->objects[npc], TINTER_COVER_NONE,
+                                   rows, cols, TINTER_PANEL_MAX);
+
+        //  название · вид и дистанция · состояние · отношение · реплика
+        CHECK(n == 5);
+        CHECK(strcmp(rows[3], "НЕДОВЕРЧИВ") == 0);
+        //  Панель режет реплику до 40 БАЙТ, поэтому сверяем НАЧАЛО фразы:
+        //  полное совпадение невозможно by design (а 40 байт — это 20 букв
+        //  кириллицы, то есть первая фраза целиком не влезает).
+        CHECK(strlen(first_greet) > 20);
+        CHECK(tstr_ineq(rows[4] + 2, first_greet, 20));   // +2 — открывающая « (2 байта)
+        CHECK(rows[4][0] == '\xc2');               // открывающая « (UTF-8)
+
+        //  Без реплики строки НЕТ, а не пустая: пустая строка на панели —
+        //  дырка, которая сбивает высоту и читается как сбой.
+        tinter_set_npc_line(in, "");
+        n = tinter_panel_lines(in, &in->objects[npc], TINTER_COVER_NONE,
+                               rows, cols, TINTER_PANEL_MAX);
+        CHECK(n == 4);
     }
 
     // ---- Отклик как ощущение: пружина, знак, тряска ------------------------

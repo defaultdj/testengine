@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **19797** строк кода (`src/*.c`), **3718** строк в заголовках, **6157** строк тестов.
+Объём: **19842** строк кода (`src/*.c`), **3731** строк в заголовках, **6284** строк тестов.
 
 ---
 
@@ -16,13 +16,13 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2463 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
+| `main` | 2485 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
 | `t_asset` | 294 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 705 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
 | `t_cctv` | 237 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
 | `t_death` | 22 | что происходит в МОМЕНТ смерти игрока | `t_log` |
-| `t_dialog` | 705 | диалоги с NPC | `t_hud`, `t_log` |
+| `t_dialog` | 728 | диалоги с NPC | `t_hud`, `t_log` |
 | `t_eye` | 312 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
 | `t_health` | 431 | здоровье, раны и заражение | `t_hud`, `t_log` |
 | `t_herb` | 705 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
@@ -147,7 +147,8 @@ bool tdialog_advance(TDialogState *st, TQuests *quests, TInteract *bag, char *ms
 void tdialog_close(TDialogState *st);   // t_dialog.h:153
 int tdialog_visible_choices(const TDialogState *st, const TQuests *quests);   // t_dialog.h:156
 const char *tdialog_npc_display(const TDialogBank *bank, const char *id);   // t_dialog.h:159
-void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked);   // t_dialog.h:164
+const char *tdialog_greeting(const TDialogBank *bank, const char *owner, const char *first_page, char *out, int out_cap);   // t_dialog.h:171
+void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked);   // t_dialog.h:177
 ```
 
 ### `t_eye.h` — что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10)
@@ -580,7 +581,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1252**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1268**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
@@ -609,8 +610,8 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 | `[торговля]` | `test_trade()` | 3099–3198 | 39 |
 | `[звук]` | `test_audio()` | 3202–5324 | 421 |
 | `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 5336–5538 | 47 |
-| `[рамка: панель и укрытие]` | `test_frame_panel()` | 5556–6095 | 87 |
-| `[движок: запуск и кадры]` | `test_engine_boot()` | 6097–6104 | 1 |
+| `[рамка: панель и укрытие]` | `test_frame_panel()` | 5556–6222 | 103 |
+| `[движок: запуск и кадры]` | `test_engine_boot()` | 6224–6231 | 1 |
 
 Самый большой раздел — `[звук]` (421 проверок).
 
