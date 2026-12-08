@@ -201,7 +201,13 @@ static bool engine_init(TEngine *e)
 {
     memset(e, 0, sizeof(*e));
 
+    // Замер: с этого места считаем каждый шаг загрузки. Без чисел разговор
+    // «долго грузится» — это гадание: виноват может быть и синтез звука, и
+    // декодирование PNG, и чтение моделей.
+    double t_step = tlog_ms_since_start();
+
     find_root(e);
+    t_step = tlog_mark("конфиг и корень", t_step);
 
     // Конфиг
     char cfg_path[1100];
@@ -220,6 +226,8 @@ static bool engine_init(TEngine *e)
     if (e->cfg.fullscreen) ToggleFullscreen();
     if (e->cfg.vsync) SetTargetFPS(GetMonitorRefreshRate(0));
 
+    t_step = tlog_mark("окно и OpenGL", t_step);
+
     TLOG_INFO("окно %dx%d, raylib %s", GetScreenWidth(), GetScreenHeight(), "6.2");
 
     // Шейдер мира
@@ -233,6 +241,7 @@ static bool engine_init(TEngine *e)
     char assets_dir[1100];
     snprintf(assets_dir, sizeof(assets_dir), "%s/assets", e->root_dir);
     ttex_init(&e->textures, assets_dir, e->cfg.textures_hidef);
+    t_step = tlog_mark("текстуры (PNG + мипмапы)", t_step);
 
     // Спрайт травы: assets/textures/sprite_herb_1.png, а если файла нет —
     // нарисуем пучок сами. Дальше трава в мире рисуется двумя плоскостями
@@ -356,6 +365,8 @@ static bool engine_init(TEngine *e)
         TLOG_INFO("иконок предметов: %d из %d", icons, tinv_def_count());
     }
 
+    t_step = tlog_mark("спрайты и атлас", t_step);
+
     // ---- Люди ------------------------------------------------------------
     //  Модели загружаются по РОЛЯМ, а не по каждому человеку: две травницы
     //  в разных концах зала — одна модель. Если файлов нет, tnpc_init не
@@ -363,6 +374,7 @@ static bool engine_init(TEngine *e)
     //  Шейдер передаём сразу: без него люди рисуются встроенным шейдером
     //  raylib, а в нём нет ни тумана, ни факелов, ни пикселизации лица.
     tnpc_init(&e->npcs, assets_dir, &e->render.world_shader);
+    t_step = tlog_mark("модели людей (glTF)", t_step);
 
     // ---- Уровень --------------------------------------------------------
     //  Два формата:
@@ -619,6 +631,8 @@ static bool engine_init(TEngine *e)
         TLOG_INFO("объектов взаимодействия (встроенный набор): %d", e->interact.object_count);
     }
 
+    t_step = tlog_mark("уровень и объекты", t_step);
+
     // ---- Задания и диалоги -------------------------------------------------
     //  Сами реплики лежат в assets/dialogs/npc.txt и правятся без сборки.
     //  Задание задаётся здесь одной строкой: id, название, что принести,
@@ -628,6 +642,8 @@ static bool engine_init(TEngine *e)
     // Звук: все сэмплы синтезируются, внешних файлов нет (см. t_audio.c).
     if (!taudio_init(&e->audio, assets_dir))
         TLOG_WARN("звук недоступен — играем в тишине");
+
+    t_step = tlog_mark("звук (синтез + ogg)", t_step);
 
     tinv_init_defs();
     tquests_init(&e->quests);
@@ -681,7 +697,11 @@ static bool engine_init(TEngine *e)
     }
 
     // HUD
+    t_step = tlog_mark("предметы, задания, диалоги, лавка, пропы", t_step);
+
     thud_init(&e->hud);
+    tlog_mark("итого", 0.0);
+
     thud_message(&e->hud, "F1 — управление");
     thud_log(&e->hud, "движок запущен");
 

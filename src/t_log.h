@@ -25,6 +25,17 @@ void tlog_open_file(const char *path);
 void tlog_close(void);
 void tlog_set_level(TLogLevel min_level);
 
+// Сколько миллисекунд прошло с открытия лога (то есть примерно с запуска).
+// Нужно, чтобы измерять загрузку: «текстуры 640 мс, звук 210 мс».
+double tlog_ms_since_start(void);
+
+// Отметка шага загрузки: пишет в лог строку «загрузка: <что> — <сколько>»
+// и возвращает время ЭТОГО шага в миллисекундах. Зовите подряд:
+//   double t0 = tlog_ms_since_start();
+//   ...загрузка текстур...
+//   tlog_mark("текстуры", t0);
+double tlog_mark(const char *what, double started_at_ms);
+
 // Когда включено, каждое сообщение дублируется в HUD-консоль (см. t_hud.h).
 typedef void (*TLogSink)(const char *line);
 void tlog_set_hud_sink(TLogSink sink);

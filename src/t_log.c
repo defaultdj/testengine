@@ -13,6 +13,30 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+// Метка времени ОТ СТАРТА ПРОЦЕССА.
+//
+//  Зачем: иначе загрузку не измерить. Абсолютные часы в логе есть, но по ним
+//  приходится вычитать вручную, и на древнем винчестере разница между
+//  «щелчок» и «четыре секунды» ищется глазами по файлу.
+//
+//  Нужна именно для загрузки: строка «[ 1.842] шаг: ...» говорит, что к этой
+//  секунде мы уже там, и видно, какой шаг виноват.
+static struct timespec g_start;
+static bool g_start_valid = false;
+
+static double since_start_ms(void)
+{
+    if (!g_start_valid) return 0.0;
+
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+
+    double a = (double)g_start.tv_sec*1000.0 + (double)g_start.tv_nsec/1.0e6;
+    double b = (double)now.tv_sec*1000.0 + (double)now.tv_nsec/1.0e6;
+
+    return b - a;
+}
+
 static FILE *g_log_file = NULL;
 static TLogLevel g_min_level = TLOG_INFO;
 static TLogSink g_hud_sink = NULL;
@@ -46,8 +70,18 @@ static void ensure_parent_dir(const char *path)
     }
 }
 
+double tlog_ms_since_start(void)
+{
+    return since_start_ms();
+}
+
 void tlog_open_file(const char *path)
 {
+    // Старт отсчёта — вот прямо сейчас, до всего остального. Дальше все
+    // записи в лог идут с меткой «сколько прошло с запуска».
+    clock_gettime(CLOCK_MONOTONIC, &g_start);
+    g_start_valid = true;
+
     ensure_parent_dir(path);
 
     g_log_file = fopen(path, "a");
@@ -110,14 +144,27 @@ void tlog_msg(TLogLevel level, const char *fmt, ...)
     if (level == TLOG_ERROR) { color = "\033[31m"; reset = "\033[0m"; }
     else if (level == TLOG_WARN) { color = "\033[33m"; reset = "\033[0m"; }
 
-    fprintf(stdout, "[%s] %s%s%s %s\n", stamp, color, level_name(level), reset, text);
+    // Две метки: настенные часы (когда) и время от запуска (сколько ждали).
+    // Вторая — главная при разборе «игра долго грузится».
+    fprintf(stdout, "[%s %7.3f] %s%s%s %s\n", stamp, since_start_ms()/1000.0,
+            color, level_name(level), reset, text);
     fflush(stdout);
 
     if (g_log_file)
     {
-        fprintf(g_log_file, "[%s] %s %s\n", stamp, level_name(level), text);
+        fprintf(g_log_file, "[%s %7.3f] %s %s\n", stamp, since_start_ms()/1000.0,
+                level_name(level), text);
         fflush(g_log_file);
     }
 
     if (g_hud_sink) g_hud_sink(text);
+}
+
+double tlog_mark(const char *what, double started_at_ms)
+{
+    double spent = since_start_ms() - started_at_ms;
+
+    tlog_msg(TLOG_INFO, "загрузка: %-22s %6.1f мс", what ? what : "?", spent);
+
+    return since_start_ms();
 }
