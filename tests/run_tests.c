@@ -1279,6 +1279,78 @@ static void test_interact(void)
         free(b);
     }
 
+    // ---- Дальность прицела: до ближайшей грани, а не до центра -----------
+    //  Раньше мерили до центра габарита, и разница высот между глазами
+    //  (1.62 м) и центром человека (0.85 м) прибавляла к расстоянию ~0.4 м:
+    //  человек в 2.1 м по полу оказывался «в 2.3 м» и выпадал из
+    //  TINTER_REACH 2.2. Рамка мигала, E не срабатывал.
+    {
+        TInterObject *o = malloc(sizeof(TInterObject));
+        memset(o, 0, sizeof(*o));
+        o->base = (Vector3){ 0.0f, 0.0f, 0.0f };
+        o->size = (Vector3){ 0.6f, 1.7f, 0.6f };        // человек
+
+        Vector3 eye = { 0.0f, 1.62f, 2.1f };            // 2.1 м по полу
+
+        // Старый способ: до центра габарита.
+        Vector3 center = o->base;
+        center.y += o->size.y*0.5f;
+        float old_dist = Vector3Distance(eye, center);
+
+        // Новый: до ближайшей точки коробки.
+        float new_dist = tinter_reach_to_box(o, eye);
+
+        fprintf(stderr, "  до человека в 2.1 м: было %.2f м, стало %.2f м\n",
+                (double)old_dist, (double)new_dist);
+
+        CHECK(old_dist > TINTER_REACH);                 // старый способ — мимо
+        CHECK(new_dist < TINTER_REACH);                 // новый — достаёт
+        CHECK(fabsf(new_dist - 1.80f) < 0.01f);         // 2.1 - половина 0.6
+
+        // Вплотную: касаемся — ноль.
+        CHECK(tinter_reach_to_box(o, (Vector3){ 0.0f, 1.6f, 0.3f }) < 0.001f);
+
+        // Внутри габарита — тоже ноль, а не «минус».
+        CHECK(tinter_reach_to_box(o, (Vector3){ 0.0f, 1.0f, 0.0f }) == 0.0f);
+
+        // Сбоку: считается по ближайшей грани, а не по центру.
+        CHECK(fabsf(tinter_reach_to_box(o, (Vector3){ 1.3f, 1.0f, 0.0f }) - 1.0f) < 0.01f);
+
+        // Далеко — честно далеко (за пределами TINTER_REACH).
+        CHECK(tinter_reach_to_box(o, (Vector3){ 0.0f, 1.62f, 6.0f }) > TINTER_REACH);
+
+        // Нет объекта — бесконечность, а не падение.
+        CHECK(tinter_reach_to_box(NULL, eye) > 1000.0f);
+
+        free(o);
+    }
+
+    // ---- Прицел: ближняя грань даёт фокус там, где центр — уже нет --------
+    //  Интеграционная проверка через tinter_update: камера смотрит на
+    //  человека с 2.1 м. Раньше такой объект отбрасывался по дальности ДО
+    //  цикла отрисовки рамки, и на экране не появлялось ничего.
+    {
+        TInteract *ti = malloc(sizeof(TInteract));
+        tinter_init(ti);
+
+        tinter_add(ti, THING_NPC, (Vector3){ 0.0f, 0.0f, 0.0f }, NULL, 0);
+        snprintf(ti->objects[0].npc_role, sizeof(ti->objects[0].npc_role), "нет");
+        ti->objects[0].size = (Vector3){ 0.6f, 1.7f, 0.6f };
+
+        Camera3D cam = { 0 };
+        cam.position = (Vector3){ 0.0f, 1.62f, 2.1f };
+        cam.target   = (Vector3){ 0.0f, 1.20f, 0.0f };   // смотрим на грудь
+        cam.up       = (Vector3){ 0, 1, 0 };
+        cam.fovy     = 60.0f;
+
+        tinter_update(ti, cam, 0.016f);
+
+        fprintf(stderr, "  прицел с 2.1 м: focused %d (ждали 0)\n", ti->focused);
+        CHECK(ti->focused == 0);
+
+        free(ti);
+    }
+
     // Камера стоит в (0,1.6,0) и смотрит в -Z (как игрок с yaw = 0),
     // но чуть вниз: сундук стоит НА ПОЛУ, и в него надо смотреть.
     // Раньше тест смотрел горизонтально, а старый прицел «прощал» это

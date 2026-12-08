@@ -332,6 +332,36 @@ float tinter_open_anim(const TInteract *in, int index)
 //  вытянутой руки) и примерно по центру экрана. Из подходящих берём тот,
 //  у которого угол до взгляда меньше всего.
 // -----------------------------------------------------------------------------
+// Насколько далеко рука от объекта: расстояние от точки до ближайшей точки
+// габаритной коробки (не до центра внутри неё).
+//
+//  Точка внутри коробки даёт 0 — «стою в сундуке, значит дотянулся».
+//  Отдельная функция, чтобы автотест проверял её, а не свою копию.
+float tinter_reach_to_box(const TInterObject *o, Vector3 from)
+{
+    if (!o) return 1e9f;
+
+    float hx = o->size.x*0.5f;
+    float hz = o->size.z*0.5f;
+
+    // Габарит по трём осям (по Y — от пола до верха, а не «половина вниз»:
+    // предметы стоят на полу, а не подвешены).
+    float minx = o->base.x - hx, maxx = o->base.x + hx;
+    float miny = o->base.y,      maxy = o->base.y + o->size.y;
+    float minz = o->base.z - hz, maxz = o->base.z + hz;
+
+    // Ближайшая точка коробки к «from» — прижатие по каждой оси.
+    float cx = from.x < minx ? minx : (from.x > maxx ? maxx : from.x);
+    float cy = from.y < miny ? miny : (from.y > maxy ? maxy : from.y);
+    float cz = from.z < minz ? minz : (from.z > maxz ? maxz : from.z);
+
+    float dx = from.x - cx;
+    float dy = from.y - cy;
+    float dz = from.z - cz;
+
+    return sqrtf(dx*dx + dy*dy + dz*dz);
+}
+
 void tinter_update(TInteract *in, Camera3D cam, float dt)
 {
     if (!in) return;
@@ -500,13 +530,23 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
     {
         const TInterObject *o = &in->objects[i];
 
-        // Дальность — по прямой до центра габарита
+        // Дальность — до БЛИЖАЙШЕЙ точки габарита, а не до его центра.
+        //
+        //  Раньше мерили до центра: у человека центр на 0.85 м, у сундука —
+        //  у пола, а глаза на 1.62 м. Разница высот прибавлялась к
+        //  расстоянию по теореме Пифагора, и стоящий вплотную человек
+        //  оказывался «в 2.3 м», за пределами TINTER_REACH: рамка мигала,
+        //  а E не срабатывал. Игрок этого не понимает — он же стоит рядом.
+        //
+        //  Теперь мерим до ближней грани коробки: тянуться к ней честнее,
+        //  чем «внутрь» предмета. Для широкого прилавка это ещё и значит
+        //  «дотронулся до края», а не «дошёл до середины».
         Vector3 center = o->position;
         center.y += o->size.y*0.5f;
 
-        float dist = Vector3Distance(center, cam.position);
+        float dist = tinter_reach_to_box(o, cam.position);
         if (dist > TINTER_REACH) continue;
-        if (dist < 0.001f) continue;
+        if (dist < 0.0001f) continue;
 
         // Взгляд и направление на объект
         Vector3 view = { cam.target.x - cam.position.x,

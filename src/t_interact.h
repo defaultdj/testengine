@@ -27,7 +27,10 @@
 
 #define TINTER_MAX_OBJECTS 128
 #define TINTER_MAX_ITEMS   64
-#define TINTER_REACH       2.2f      // как далеко можно дотянуться, м
+// Как далеко можно дотянуться, м. Мерится до БЛИЖАЙШЕЙ точки габарита
+// (tinter_reach_to_box), а не до центра: центр человека ниже глаз, и
+// разница высот съедала до 0.4 м горизонтальной дистанции.
+#define TINTER_REACH       2.2f
 // Допуск прицела теперь в ПИКСЕЛЯХ ЭКРАНА, а не в углах: смотрим, попал ли
 // центр экрана в экранный прямоугольник объекта (плюс запас). Угловой конус
 // не работал для низких объектов вроде сундука на полу.
@@ -197,6 +200,10 @@ const TInterObject *tinter_focused(const TInteract *in);
 // Каждый кадр: какой объект в прицеле. cam — камера игрока.
 // Результат кладётся в in->focused и in->prompt.
 void tinter_update(TInteract *in, Camera3D cam, float dt);
+
+// Расстояние от точки до ближайшей точки габаритной коробки объекта
+// (0, если точка внутри). Так меряется «дотянулся ли» — см. TINTER_REACH.
+float tinter_reach_to_box(const struct TInterObject *o, Vector3 from);
 
 // Нажали E. Что-то произошло? true — да (и сообщение в out_message).
 bool tinter_use(TInteract *in, char *out_message, int cap);
