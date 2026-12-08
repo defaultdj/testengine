@@ -57,6 +57,17 @@ bool ttrade_restock_if(TTrade *t, int weekday)
         int add = t->restock_cap[i];
         if (add <= 0) continue;
 
+        // Привоз ВОССТАНАВЛИВАЕТ запас, а не копит его.
+        //
+        //  Раньше здесь было «count += add»: если ничего не покупать, каждую
+        //  среду товар удваивался (4 -> 8 -> 12 …), и уже через месяц лавка
+        //  ломилась от бесполезных излишков. Теперь недельный запас
+        //  доводится до изначального: продал — привезут, не продал — лежит
+        //  столько же.
+        if (t->stock[i].count >= add) continue;
+
+        add = add - t->stock[i].count;
+
         t->stock[i].count += add;
         t->restock_total[i] += add;
         brought += add;

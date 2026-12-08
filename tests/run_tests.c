@@ -2261,9 +2261,17 @@ static void test_audio(void)
         CHECK(ttrade_restock_if(tr, 3));
         CHECK(ttrade_stock_at(tr, 0)->count == 4);
 
-        // В следующий раз товар копится: ресурс не тупик, но и не бесконечен
+        // Повторный привоз НЕ копит: полки уже полные, значит везти нечего.
+        //  Раньше здесь стояло «count == 8», то есть тест ЗАКРЕПЛЯЛ баг:
+        //  каждую среду запас удваивался, и лавка копила излишки вечно.
+        CHECK(!ttrade_restock_if(tr, 3));
+        CHECK(ttrade_stock_at(tr, 0)->count == 4);
+
+        // Продали половину — привоз доводит ровно до изначального, не выше.
+        ttrade_buy(tr, inv, 0);   // у продавца пусто, это покупка игроком
+        CHECK(ttrade_stock_at(tr, 0)->count == 3);
         CHECK(ttrade_restock_if(tr, 3));
-        CHECK(ttrade_stock_at(tr, 0)->count == 8);
+        CHECK(ttrade_stock_at(tr, 0)->count == 4);
     }
 
     // ---- Перенос текста: по настоящей ширине, а не по числу букв -----------
