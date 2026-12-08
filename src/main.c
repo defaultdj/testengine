@@ -72,6 +72,10 @@ typedef struct TEngine {
     float       time_scale;
     char        shots_dir[1024];
 
+    //   frame_no — сквозной номер кадра. Нужен только для имени снимка:
+    //   он не повторяется, поэтому F12 никогда не затирает прошлый файл.
+    int         frame_no;
+
     // Автопрогон (make demo): камера стоит там, куда её поставили, а не
     // там, куда её сдвинула мышь. В игре всегда false.
     bool        camera_hold;
@@ -943,9 +947,14 @@ static void debug_screenshot(TEngine *e)
     if (!DirectoryExists(e->shots_dir))
         MakeDirectory(e->shots_dir);
 
+    // Имя — по номеру кадра, а не по игровому времени.
+    // Раньше в имени было время в сотых долях секунды, и два снимка,
+    // сделанных в одну и ту же сотую (пауза, ускорение x4, просто быстрое
+    // нажатие), писались в ОДИН файл: второй молча затирал первый. Для
+    // того, кто сравнивает «до/после», это потеря работы.
     char path[1300];
-    snprintf(path, sizeof(path), "%s/shot_%03d_%05d.png",
-             e->shots_dir, e->weekday, (int)(e->play_time*100.0f));
+    snprintf(path, sizeof(path), "%s/shot_%03d_%06d.png",
+             e->shots_dir, e->weekday, e->frame_no);
 
     TakeScreenshot(path);
 
@@ -1261,6 +1270,8 @@ static void update_freecam(TEngine *e, float dt)
 
 static void engine_frame(TEngine *e)
 {
+    e->frame_no++;
+
     float dt = GetFrameTime();
     if (dt > 0.1f) dt = 0.1f;    // защита от "скачка" при перетаскивании окна
 
