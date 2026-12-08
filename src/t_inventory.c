@@ -1686,6 +1686,52 @@ static void draw_item_icon(const char *name, Rectangle box)
     tui_border(ic, (Color){ 20, 18, 16, 220 });
 }
 
+// Высота панели описания и сколько строк текста реально влезает.
+//
+//  Считается ИЗ ТЕКСТА, а не берётся фиксированной: раньше панель была
+//  250x170 и длинное описание обрезалось. Если описание не влезает в
+//  экран, высота упирается в экран и *max_lines > 0 — тогда рисуется
+//  многоточие.
+//
+//  Вынесено из tinv_draw ради автотеста: проверить «панель растёт от
+//  текста» можно только по числам, а рисование в тестовой сборке
+//  выключено.
+TInvDescLayout tinv_desc_layout(const char *desc, const char *eff,
+                                bool has_meta, float screen_h)
+{
+    const float pad     = 10.0f;
+    const float dw      = 250.0f;
+    const float text_w  = dw - pad*2.0f;
+    const float size_nm = 17.0f;
+    const float size_tx = 12.0f;
+    const float gap     = 4.0f;
+
+    TUiTextFit fit = tui_measure_wrapped(desc ? desc : "", size_tx, gap, text_w);
+
+    float meta_h = has_meta ? 16.0f : 0.0f;
+    float eff_h  = (eff && eff[0]) ? (size_tx + 8.0f) : 0.0f;
+
+    // Заголовок окна (26) + название (size_nm+8) + meta + текст + эффект + отступы
+    float fixed = 26.0f + pad + size_nm + 8.0f + meta_h + 6.0f + eff_h + pad;
+
+    TInvDescLayout out;
+    out.width     = dw;
+    out.height    = fixed + fit.height;
+    out.max_lines = 0;
+
+    float max_dh = screen_h - 20.0f;
+
+    if (out.height > max_dh)
+    {
+        float room = max_dh - fixed;
+        out.max_lines = (int)(room/(size_tx + gap));
+        if (out.max_lines < 1) out.max_lines = 1;
+        out.height = max_dh;
+    }
+
+    return out;
+}
+
 void tinv_draw(TInventory *inv)
 {
     if (!inv || !inv->open) return;
@@ -1818,7 +1864,6 @@ void tinv_draw(TInventory *inv)
 
             const float pad     = 10.0f;
             const float dw      = 250.0f;
-            const float text_w  = dw - pad*2.0f;
             const float size_nm = 17.0f;
             const float size_tx = 12.0f;
             const float gap     = 4.0f;
@@ -1843,34 +1888,17 @@ void tinv_draw(TInventory *inv)
                 snprintf(eff_buf, sizeof(eff_buf), "перевязывает раны, не лечит");
             }
 
-            TUiTextFit fit = tui_measure_wrapped(desc, size_tx, gap, text_w);
+            // Панель подстраивается под текст (см. tinv_desc_layout).
+            TInvDescLayout lay = tinv_desc_layout(desc, eff_buf, def != NULL,
+                                                  (float)GetScreenHeight());
 
-            // Заголовок окна (26) + название (size_nm+8) + meta (16) +
-            // текст + эффект + отступы
+            float dh        = lay.height;
+            int   max_lines = lay.max_lines;
+
+            // Мелочи для рисования ниже: есть ли строка «категория» и
+            // ширина колонки текста внутри панели.
             float meta_h = def ? 16.0f : 0.0f;
-            float eff_h  = eff_buf[0] ? (size_tx + 8.0f) : 0.0f;
-
-            float dh = 26.0f + pad
-                     + size_nm + 8.0f
-                     + meta_h
-                     + 6.0f
-                     + fit.height
-                     + eff_h
-                     + pad;
-
-            // Панель не должна быть выше экрана: если описание гигантское,
-            // ограничиваем и честно ставим многоточие.
-            float max_dh = (float)GetScreenHeight() - 20.0f;
-            int   max_lines = 0;
-
-            if (dh > max_dh)
-            {
-                float room = max_dh - (26.0f + pad + size_nm + 8.0f + meta_h + 6.0f + eff_h + pad);
-                max_lines = (int)(room/(size_tx + gap));
-                if (max_lines < 1) max_lines = 1;
-
-                dh = max_dh;
-            }
+            float text_w = dw - pad*2.0f;
 
             float dx = win.x - dw - 6.0f;
             float dy = win.y + 22.0f;

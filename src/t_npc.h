@@ -46,6 +46,11 @@
 // сверху вниз, а «говорить с человеком» не получается.
 #define TNPC_TARGET_HEIGHT 1.78f
 
+// Масштаб под человеческий рост: TNPC_TARGET_HEIGHT/высота, зажатый в
+// 0.5…1.6. Отдельная функция — её проверяет автотест (вместо тождества
+// «x*(C/x)==C» на литералах).
+float tnpc_scale_for_height(float body_height);
+
 typedef enum {
     TNPC_HERBALIST = 0,     // травница: разговор и задание
     TNPC_MERCHANT,          // торговец: прилавок

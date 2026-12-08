@@ -238,6 +238,21 @@ static int drop_loose_meshes(Model *model)
     return dropped;
 }
 
+// Масштаб, приводящий модель к человеческому росту (TNPC_TARGET_HEIGHT),
+// с разумными пределами: иначе случайные габариты из файла сделают из
+// человека гнома или колосса.
+float tnpc_scale_for_height(float body_height)
+{
+    if (!(body_height > 0.05f)) return 1.0f;     // NaN и нули — без масштаба
+
+    float scale = TNPC_TARGET_HEIGHT/body_height;
+
+    if (scale < 0.5f) scale = 0.5f;
+    if (scale > 1.6f) scale = 1.6f;
+
+    return scale;
+}
+
 static void load_role(TNpcSet *set, int slot, const char *file)
 {
     TNpcModel *m = &set->roles[slot];
@@ -397,7 +412,7 @@ static void load_role(TNpcSet *set, int slot, const char *file)
     // шляпа считается ростом, и тело сжимается до гнома (подробно в
     // tnpc_body_height).
     m->body_height = tnpc_body_height(m->model.meshes, m->model.meshCount, m->height);
-    m->scale = TNPC_TARGET_HEIGHT/m->body_height;
+    m->scale = tnpc_scale_for_height(m->body_height);
 
     if (m->scale < 0.5f) m->scale = 0.5f;
     if (m->scale > 1.6f) m->scale = 1.6f;

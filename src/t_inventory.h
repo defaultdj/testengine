@@ -229,6 +229,17 @@ bool tinv_use(TInventory *inv, int slot, struct THealth *health);
 
 bool tinv_input(TInventory *inv, struct THealth *health);
 
+// Раскладка панели описания: ширина, высота (по тексту) и, если описание
+// не влезло в экран, число строк, после которого ставится многоточие.
+typedef struct TInvDescLayout {
+    float width;
+    float height;
+    int   max_lines;    // 0 = влезает целиком
+} TInvDescLayout;
+
+TInvDescLayout tinv_desc_layout(const char *desc, const char *eff,
+                                bool has_meta, float screen_h);
+
 void tinv_draw(TInventory *inv);
 
 // ---- Геометрия окна ---------------------------------------------------------

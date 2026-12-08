@@ -172,6 +172,31 @@ void tasset_update(TAssetSet *set, float dt)
     }
 }
 
+// Матрица пропа: масштаб -> поворот -> перенос, и низ модели на полу.
+//
+//  Порядок важен: в raymath MatrixMultiply(A, B) применяет A первой.
+//  Значит «масштаб, поворот, перенос» — это (Scale * Rotate) * Translate.
+//  Наоборот, (Translate * Rotate) * Scale, умножило бы и сам перенос на
+//  масштаб, и проп с масштабом 0.5 встал бы вдвое ближе к началу координат,
+//  чем стоит по карте.
+//
+//  Вынесено в отдельную функцию ради автотеста: раньше тест проверял
+//  только то, что числа записались в структуру, и ошибка в порядке
+//  умножения проходила мимо него.
+Matrix tasset_prop_matrix(const TProp *p)
+{
+    if (!p) return MatrixIdentity();
+
+    // Приводим модель к «0 — на полу»: если центр меша смещён, поднимаем
+    // или опускаем так, чтобы низ оказался на y = 0.
+    float lift = -p->bounds.min.y*p->scale;
+
+    return MatrixMultiply(
+        MatrixMultiply(MatrixScale(p->scale, p->scale, p->scale),
+                       MatrixRotateY(p->yaw*DEG2RAD)),
+        MatrixTranslate(p->position.x, p->position.y + lift, p->position.z));
+}
+
 void tasset_draw(const TAssetSet *set)
 {
     for (int i = 0; i < set->prop_count; i++)
@@ -179,19 +204,7 @@ void tasset_draw(const TAssetSet *set)
         const TProp *p = &set->props[i];
         if (!p->loaded) continue;
 
-        // Приводим модель к "0 — на полу": если центр меша смещён,
-        // поднимаем/опускаем так, чтобы низ оказался на y = 0.
-        float lift = -p->bounds.min.y*p->scale;
-
-        // Порядок важен: в raymath MatrixMultiply(A, B) применяет A первой.
-        // Значит «масштаб, поворот, перенос» — это (Scale * Rotate) * Translate.
-        // Наоборот (Translate * Rotate) * Scale умножило бы и сам перенос на
-        // масштаб, и проп с масштабом 0.5 встал бы вдвое ближе к началу
-        // координат, чем стоит по карте.
-        Matrix mat = MatrixMultiply(
-            MatrixMultiply(MatrixScale(p->scale, p->scale, p->scale),
-                           MatrixRotateY(p->yaw*DEG2RAD)),
-            MatrixTranslate(p->position.x, p->position.y + lift, p->position.z));
+        Matrix mat = tasset_prop_matrix(p);
 
         for (int m = 0; m < p->model.meshCount; m++)
         {

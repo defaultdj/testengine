@@ -66,6 +66,10 @@ bool tasset_add_prop(TAssetSet *set, const char *mesh_file, const char *texture_
 void tasset_update(TAssetSet *set, float dt);
 
 // Отрисовка всех пропов
+// Матрица размещения пропа (масштаб -> поворот -> перенос, низ на полу).
+// Отдельно от отрисовки — чтобы автотест проверял её, а не свою копию.
+Matrix tasset_prop_matrix(const TProp *p);
+
 void tasset_draw(const TAssetSet *set);
 
 // Нейтральная текстура для моделей без своей: чтобы они не были белыми

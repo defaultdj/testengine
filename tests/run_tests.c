@@ -1807,8 +1807,17 @@ static void test_health(void)
     float before = h3->dirt[0];
     thealth_heal(h3, 30.0f);
     CHECK(h3->hp == 80.0f);
-    h3->dirt[0] *= 0.35f;      // так делает настойка
+    // Гной снимает НАСТОЯЩАЯ функция, а не тест руками. Раньше здесь стояло
+    // h3->dirt[0] *= 0.35f — строка из боевого кода, скопированная в тест:
+    // сломайся настойка, тест остался бы зелёным.
+    thealth_cure(h3, 0.35f);
     CHECK(h3->dirt[0] < before);
+    CHECK(fabsf(h3->dirt[0] - before*0.35f) < 0.001f);
+    CHECK(h3->bar_timer > 0.0f);       // и полоска взвелась
+
+    // Повторное снятие не уводит гной в минус и не трогает зажившее.
+    thealth_cure(h3, 0.35f);
+    CHECK(h3->dirt[0] >= 0.0f);
 
     // Здоровье не уходит выше максимума и ниже нуля
     thealth_heal(h3, 999.0f);
@@ -2354,6 +2363,40 @@ static void test_audio(void)
         TUiTextFit fit = tui_measure_wrapped(d->desc, 12.0f, 4.0f, 230.0f);
         CHECK(fit.lines >= 2);                 // описание не в одну строку
         CHECK(fit.height > 12.0f);
+
+        // ---- ПАНЕЛЬ РАСТЁТ ОТ ТЕКСТА --------------------------------------
+        //  Раньше тест мерил сам текст и на этом заканчивался: панель могла
+        //  остаться фиксированной 250x170, и проверка была бы зелёной.
+        //  Теперь меряем настоящую раскладку tinv_desc_layout.
+        {
+            const char *short_desc = "Хлеб.";
+            const char *long_desc  =
+                "Полынь горькая. Снимает гной с открытых ран, но не затягивает "
+                "их: рана остаётся, пока её не перевяжут бинтом. Собирается у "
+                "травницы и растёт в зале на полу — обычно у самой стены, где "
+                "меньше топчут. Сушить её надо в тени, иначе выдохнется.";
+
+            TInvDescLayout a = tinv_desc_layout(short_desc, "", true, 900.0f);
+            TInvDescLayout b = tinv_desc_layout(long_desc,  "", true, 900.0f);
+
+            CHECK(a.width == 250.0f);
+            CHECK(b.height > a.height);        // длинный текст — выше панель
+            CHECK(a.max_lines == 0);           // оба влезли целиком
+            CHECK(b.max_lines == 0);
+
+            // Короткий текст не должен раздувать панель «на всякий случай».
+            CHECK(a.height < 120.0f);
+
+            // Строка эффекта добавляет высоту.
+            TInvDescLayout with_eff = tinv_desc_layout(short_desc, "лечит +20", true, 900.0f);
+            CHECK(with_eff.height > a.height);
+
+            // Гигантское описание на маленьком экране: панель упирается в
+            // экран и честно просит многоточие вместо вылезания за край.
+            TInvDescLayout tiny = tinv_desc_layout(long_desc, "лечит +20", true, 200.0f);
+            CHECK(tiny.height <= 200.0f - 20.0f + 0.01f);
+            CHECK(tiny.max_lines >= 1);
+        }
     }
 
     // ---- Сумка: звуки открытия и выбрасывания -------------------------------
@@ -2715,9 +2758,18 @@ static void test_audio(void)
             float shown = herb->height * herb->scale;
             CHECK(shown > 1.5f && shown < 2.0f);
 
-            // Непосредственно правило «модель 2.16 м -> 1.78 м».
-            // Это те самые габариты princess из набора.
-            CHECK(fabsf(2.1566f*(TNPC_TARGET_HEIGHT/2.1566f) - TNPC_TARGET_HEIGHT) < 0.001f);
+            // Правило «рост модели -> человеческий рост» проверяем на
+            // настоящей функции, а не тождеством x*(C/x)==C на литералах:
+            // раньше здесь стояло именно тождество, и никакой код оно не
+            // касалось.
+            float h2 = 2.1566f;                      // princess из набора
+            float s2 = tnpc_scale_for_height(h2);
+            CHECK(fabsf(h2*s2 - TNPC_TARGET_HEIGHT) < 0.01f);
+
+            // И ограничения живые: карлик не растягивается, великан не
+            // сплющивается до нормального роста.
+            CHECK(tnpc_scale_for_height(0.4f) <= 1.6f + 0.001f);
+            CHECK(tnpc_scale_for_height(4.0f) >= 0.5f - 0.001f);
         }
 
         // ---- РОСТ ПО ТЕЛУ, А НЕ ПО ШЛЯПЕ --------------------------------------
@@ -2825,6 +2877,46 @@ static void test_audio(void)
                 CHECK(fabsf(p->position.z + 9.0f) < 0.001f);
                 CHECK(fabsf(p->scale - 0.5f) < 0.001f);
                 CHECK(fabsf(p->yaw - 90.0f) < 0.001f);
+
+                // ГЛАВНОЕ: настоящая матрица размещения. Центр модели после
+                // неё должен стоять ровно в точке из карты — масштаб 0.5 не
+                // имеет права «подтянуть» её к началу координат.
+                //
+                //  Раньше здесь проверялись только записанные в структуру
+                //  числа; перепутай порядок умножения в tasset_draw — тест
+                //  остался бы зелёным.
+                {
+                    Matrix mat = tasset_prop_matrix(p);
+
+                    Vector3 center = { 0.0f, 0.0f, 0.0f };
+                    Vector3 at = Vector3Transform(center, mat);
+
+                    CHECK(fabsf(at.x - 12.0f) < 0.001f);
+                    CHECK(fabsf(at.z + 9.0f) < 0.001f);
+
+                    // Низ модели — на полу (y = 0), а не утонул и не всплыл.
+                    float lowest = 1e9f, highest = -1e9f;
+                    for (int k = 0; k < 8; k++)
+                    {
+                        Vector3 corner = {
+                            (k & 1) ? p->bounds.max.x : p->bounds.min.x,
+                            (k & 2) ? p->bounds.max.y : p->bounds.min.y,
+                            (k & 4) ? p->bounds.max.z : p->bounds.min.z
+                        };
+                        Vector3 w = Vector3Transform(corner, mat);
+                        if (w.y < lowest)  lowest  = w.y;
+                        if (w.y > highest) highest = w.y;
+                    }
+
+                    CHECK(fabsf(lowest) < 0.001f);      // стоит на полу
+                    float shown_h = highest - lowest;
+                    float model_h = (p->bounds.max.y - p->bounds.min.y)*p->scale;
+                    CHECK(fabsf(shown_h - model_h) < 0.001f);   // масштаб применён
+
+                    // И ровно тот масштаб, что задан: 0.5 не должен
+                    // превратиться в 0.25 (это и есть ошибка (T*R)*S).
+                    CHECK(fabsf(shown_h - (p->bounds.max.y - p->bounds.min.y)*0.5f) < 0.001f);
+                }
             }
 
             tasset_shutdown(as);
