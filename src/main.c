@@ -85,7 +85,8 @@ typedef struct TEngine {
     THealth     health;
     int         ignore_mouse_frames;   // сколько кадров не читать мышь (после захвата)
     Camera3D    freecam;
-    bool        dead;             // смерть окончательная, выхода нет
+    bool        dead;             // смерть окончательная: ходить и открывать
+                                  // сумку нельзя, остаётся только перезапуск
     float       play_time;
     int         weekday;          // день недели в игре: 1 = Пн … 7 = Вс
     int         weekday_seen;     // какой день уже обработали (привоз)
@@ -971,12 +972,17 @@ static void debug_screenshot(TEngine *e)
 
 static void handle_input(TEngine *e)
 {
-    if (IsKeyPressed(KEY_ESCAPE))
-    {
+    // Esc — пауза, НО только когда на экране нет окон: в разговоре, сумке и
+    // у прилавка Esc значит «закрыть». Раньше он срабатывал дважды за кадр:
+    // закрывал разговор и тут же ставил игру на паузу, и игрок после беседы
+    // оказывался в «ПАУЗЕ», не понимая, откуда она взялась.
+    //
+    // Курсором здесь не управляем: это делает update_cursor_mode(), иначе
+    // он отпускался бы дважды за кадр.
+    const bool ui_open = e->dialog.open || e->interact.bag.open || e->trade.open;
+
+    if (IsKeyPressed(KEY_ESCAPE) && !ui_open)
         e->paused = !e->paused;
-        // Курсором здесь не управляем: это делает update_cursor_mode(),
-        // иначе он отпускался бы дважды за кадр.
-    }
 
     if (IsKeyPressed(KEY_F1)) e->hud.show_help = !e->hud.show_help;
     if (IsKeyPressed(KEY_F2))
@@ -1309,8 +1315,9 @@ static void engine_frame(TEngine *e)
 
     // ---- Смерть ----------------------------------------------------------
     //  Смерть окончательная: ни возрождения у убежища, ни отката к сейву
-    //  автоматически. Игрок сам решает — загрузить сохранение (F5 писал,
-    //  F9 читает) или начать заново. Так каждое решение с бинтом весомо.
+    //  автоматически. Сохранение пишется по F5 и читается ТОЛЬКО при
+    //  запуске (отдельной клавиши загрузки нет), поэтому честный выход —
+    //  перезапустить игру. Так каждое решение с бинтом весомо.
     if (!e->dead && e->health.hp <= 0.0f)
     {
         e->dead = true;
@@ -1355,7 +1362,11 @@ static void engine_frame(TEngine *e)
         else e->interact.quest_line[0] = '\0';
     }
 
-    if (!e->paused && !e->dialog.open && !e->interact.bag.open && !e->trade.open)
+    // Мёртвый не ходит и не оборачивается: раньше после смерти игрок
+    // продолжал бегать по уровню под затемнением и мог открыть сумку —
+    // экран «ТЫ УМЕР» был декорацией.
+    if (!e->paused && !e->dialog.open && !e->interact.bag.open && !e->trade.open
+        && !e->dead)
     {
         if (e->freelook)
         {
@@ -1726,7 +1737,8 @@ static void engine_frame(TEngine *e)
     if (e->dead)
     {
         // Медленно темнеет и остаётся. Никаких «нажмите чтобы продолжить»:
-        // выход — загрузить сохранение или начать заново (Ctrl+R / закрыть).
+        // выход — закрыть окно и запустить заново (сохранение читается при
+        // старте, если оно есть).
         static float fade = 0.0f;
         fade += GetFrameTime()*0.45f;
         if (fade > 1.0f) fade = 1.0f;
@@ -1743,7 +1755,7 @@ static void engine_frame(TEngine *e)
             thud_draw_text(big, (Vector2){ (GetScreenWidth() - m.x)*0.5f, GetScreenHeight()*0.38f },
                            46.0f, Fade((Color){ 168, 52, 44, 255 }, a));
 
-            const char *small = "смерть окончательная. Quit и запусти заново";
+            const char *small = "смерть окончательная — запусти игру заново, Esc — пауза";
             Vector2 m2 = MeasureTextEx(thud_font(), small, 18.0f, 1.0f);
             thud_draw_text(small, (Vector2){ (GetScreenWidth() - m2.x)*0.5f, GetScreenHeight()*0.38f + 62.0f },
                            18.0f, Fade((Color){ 200, 188, 156, 255 }, a));
