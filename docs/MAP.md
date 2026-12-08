@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **17256** строк кода (`src/*.c`), **3088** строк в заголовках, **4038** строк тестов.
+Объём: **17293** строк кода (`src/*.c`), **3094** строк в заголовках, **4038** строк тестов.
 
 ---
 
@@ -16,7 +16,7 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2145 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
+| `main` | 2151 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
 | `t_asset` | 266 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 698 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
 | `t_cctv` | 220 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
@@ -26,7 +26,7 @@
 | `t_health` | 431 | здоровье, раны и заражение | `t_hud`, `t_log` |
 | `t_herb` | 439 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
 | `t_hud` | 850 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
-| `t_interact` | 1607 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
+| `t_interact` | 1638 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
 | `t_inventory` | 2054 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
 | `t_jason` | 437 | маленький JSON-парсер для сцен и сохранений | — |
 | `t_level` | 220 | карта уровня (сетка клеток) | `t_log` |
@@ -237,12 +237,13 @@ bool tinter_add_item(TInteract *in, const char *item, int count);   // t_interac
 const char *tinter_prompt(const TInteract *in);   // t_interact.h:235
 const char *tinter_kind_name(TThingKind kind);   // t_interact.h:238
 void tinter_draw(const TInteract *in, Vector3 player_pos);   // t_interact.h:244
-void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, float dt, Camera3D cam);   // t_interact.h:253
-void tinter_draw_hud(const TInteract *in);   // t_interact.h:261
-void tinter_set_npc_set(const TNpcSet *set);   // t_interact.h:270
-void tinter_draw_focus_frame(const TInteract *in, Camera3D cam);   // t_interact.h:271
-void tinter_draw_pickup_fx(const TInteract *in, Camera3D cam);   // t_interact.h:274
-void tinter_draw_sliders(const TInteract *in);   // t_interact.h:277
+void tinter_people_update(TInteract *in, TNpcSet *set, Vector3 player_pos, float dt);   // t_interact.h:256
+void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, float dt, Camera3D cam);   // t_interact.h:259
+void tinter_draw_hud(const TInteract *in);   // t_interact.h:267
+void tinter_set_npc_set(const TNpcSet *set);   // t_interact.h:276
+void tinter_draw_focus_frame(const TInteract *in, Camera3D cam);   // t_interact.h:277
+void tinter_draw_pickup_fx(const TInteract *in, Camera3D cam);   // t_interact.h:280
+void tinter_draw_sliders(const TInteract *in);   // t_interact.h:283
 ```
 
 ### `t_inventory.h` — сумка: отдельное окно «как в Windows 95, но мрачное»

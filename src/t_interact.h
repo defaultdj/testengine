@@ -250,6 +250,12 @@ struct TNpcSet;
 //
 // cam нужен, чтобы пикселизация лица считала размер клетки от настоящего
 // расстояния до камеры и её угла обзора (а не от «примерно 60 градусов»).
+// Обновить состояние людей за кадр: скелет (tnpc_update) и плавный доворот
+// к игроку. Вызывать ОДИН раз за кадр, ДО любой отрисовки — иначе второй
+// проход получит другой угол и пересчитает скиннинг заново.
+void tinter_people_update(TInteract *in, struct TNpcSet *set,
+                          Vector3 player_pos, float dt);
+
 void tinter_draw_people(const TInteract *in, struct TNpcSet *set,
                         Vector3 player_pos, float dt, Camera3D cam);
 

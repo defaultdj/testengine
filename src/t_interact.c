@@ -1051,14 +1051,18 @@ void tinter_draw(const TInteract *in, Vector3 player_pos)
 //  ПОЧЕМУ НЕ АНИМАЦИЯ НА КАЖДОГО: клипы idle у всех травниц одни и те же
 //  (одна модель на роль). Обновляем скелет ОДИН раз за кадр в tnpc_update,
 //  а здесь только ставим матрицу. Восемь человек — одна работа.
-void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos,
-                        float dt, Camera3D cam)
+// Плавный доворот: текущий угол на игрока для каждого человека.
+// Вынесен из отрисовки в обновление, чтобы за кадр он считался ОДИН раз.
+//
+//  face_ready — «угол уже известен». Без этого массив начинался с нулей,
+//  и в первые полсекунды после запуска все головы синхронно доворачивались
+//  от 0° к своему месту, как по команде. Стартовать надо с o->yaw.
+static float face[TINTER_MAX_OBJECTS];
+static bool  face_ready[TINTER_MAX_OBJECTS];
+
+void tinter_people_update(TInteract *in, TNpcSet *set, Vector3 player_pos, float dt)
 {
     if (!in || !set) return;
-
-    // Плавный поворот: храним текущий угол на объект и подтягиваем к
-    // нужному. Без этого человек дёргается на каждый шаг игрока.
-    static float face[TINTER_MAX_OBJECTS];
 
     tnpc_update(set, dt);
 
@@ -1066,8 +1070,6 @@ void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos,
     {
         const TInterObject *o = &in->objects[i];
         if (o->kind != THING_NPC) continue;
-
-        const TNpcModel *role = tnpc_role_model(set, o->npc_role);
 
         // Куда смотреть: на игрока, если он рядом. Если игрок далеко —
         // человек смотрит туда, куда повёрнут по карте (o->yaw).
@@ -1084,12 +1086,41 @@ void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos,
         if (dx*dx + dz*dz < 4.0f*4.0f)
             want = tnpc_yaw_towards(pos, player_pos);
 
+        if (!face_ready[i])
+        {
+            face[i] = o->yaw;       // стартуем с «как поставлено», без рывка
+            face_ready[i] = true;
+        }
+
         // Угол «через -π» не должен крутить человека полным оборотом.
         float d = want - face[i];
         while (d >  3.14159265f) d -= 6.28318531f;
         while (d < -3.14159265f) d += 6.28318531f;
 
         face[i] += d * (dt > 0.0f ? (dt*6.0f > 1.0f ? 1.0f : dt*6.0f) : 0.0f);
+    }
+}
+
+void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos,
+                        float dt, Camera3D cam)
+{
+    if (!in || !set) return;
+
+    // dt оставлен в подписи только для совместимости: обновление состояния
+    // (скелет, доворот) теперь делает tinter_people_update ДО отрисовки.
+    //
+    //  ГРАБЛИ: раньше tnpc_update и сглаживание доворота жили ЗДЕСЬ, а
+    //  функцию звали дважды за кадр (снимок для пятна и экран). Второй
+    //  проход получал уже другой угол, кэш позы сбрасывался, и скелет с
+    //  вершинами считался заново — на ровном месте, каждый кадр.
+    (void)dt;
+
+    for (int i = 0; i < in->object_count; i++)
+    {
+        const TInterObject *o = &in->objects[i];
+        if (o->kind != THING_NPC) continue;
+
+        const TNpcModel *role = tnpc_role_model(set, o->npc_role);
 
         Color cloth = o->shop[0] ? (Color){ 96, 82, 58, 255 }     // торговец: бурый
                                    : (Color){ 74, 96, 70, 255 };  // травница: зелёный
@@ -1100,7 +1131,7 @@ void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos,
         // (face[i]) — доворот делает tnpc_draw, вокруг шеи и не больше 75°.
         // Номер кадра — чтобы второй проход (снимок для пятна) не получил
         // закэшированную позу от первого. Один и тот же кадр — одна поза.
-        tnpc_draw_ex(set, role, pos, o->yaw, cloth, skin, face[i], &cam,
+        tnpc_draw_ex(set, role, o->position, o->yaw, cloth, skin, face[i], &cam,
                      tnpc_frame_id());
     }
 }
