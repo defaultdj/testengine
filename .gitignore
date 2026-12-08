@@ -23,6 +23,18 @@ shots/
 # поэтому в репозитории живёт только шаблон (docs/verify-task.template.md).
 verify-task.md
 
+# --- Свои звуки и текстуры (личное, не в репозиторий) ----------------------
+# assets/audio/custom/  — перекрывает пак hl2like: положил сюда ui/coin.wav,
+#                         услышишь его, а не наш (taudio_load_pack "custom").
+# assets/textures/custom/ — перекрывает наши CC0-заглушки (ttex_which_file).
+# Обе папки — для ЛИЧНЫХ файлов: чужие записи и картинки в репозиторий не
+# попадают. Исключение для README: он объясняет, что сюда класть, и должен
+# быть в клоне.
+assets/audio/custom/*
+!assets/audio/custom/README.md
+assets/textures/custom/*
+!assets/textures/custom/README.md
+
 # --- Питон: кэш от tools/*.py ---------------------------------------------
 __pycache__/
 

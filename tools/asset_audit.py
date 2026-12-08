@@ -332,11 +332,16 @@ def main():
                            read("src/t_textures.c"), re.S)
     if world_tex:
         wanted = re.findall(r'"([^"]+)"', world_tex[0])
+        #  Своя картинка может лежать и в textures/custom/ — она перекрывает
+        #  заглушку. Считать её отсутствующей значило бы советовать положить
+        #  файл, который уже лежит.
         absent = [n for n in wanted
-                  if not os.path.exists(os.path.join(item_dir, n + ".png"))]
+                  if not os.path.exists(os.path.join(item_dir, n + ".png"))
+                  and not os.path.exists(os.path.join(item_dir, "custom", n + ".png"))]
         for n in absent:
             notes.append("нет своей текстуры %s.png — этот материал рисуется "
-                         "кодом (когда появится файл, он подхватится сам)" % n)
+                         "кодом (положить файл можно в textures/ или в "
+                         "textures/custom/, подхватится сам)" % n)
         ok.append("текстур мира: %d из %d" % (len(wanted) - len(absent), len(wanted)))
 
     # 5. Карта: предметы и люди из сущностей TrenchBroom
