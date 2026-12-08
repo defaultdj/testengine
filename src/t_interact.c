@@ -1391,7 +1391,10 @@ void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos,
         // Роль «как поставлено по карте» и роль «куда смотрит» разведены:
         // тело стоит на o->yaw, а голова поворачивается на угол к игроку
         // (face[i]) — доворот делает tnpc_draw, вокруг шеи и не больше 75°.
-        tnpc_draw(set, role, pos, o->yaw, cloth, skin, face[i], &cam);
+        // Номер кадра — чтобы второй проход (снимок для пятна) не получил
+        // закэшированную позу от первого. Один и тот же кадр — одна поза.
+        tnpc_draw_ex(set, role, pos, o->yaw, cloth, skin, face[i], &cam,
+                     tnpc_frame_id());
     }
 }
 
@@ -1470,6 +1473,16 @@ void tinter_draw_hud(const TInteract *in)
 //   * ПЛАШКА ПЕРЕКЛЮЧАЕТ СТОРОНУ: над рамкой, а если сверху нет места —
 //     под ней. Текст не уезжает за край экрана никогда.
 //   * Прижимается к безопасной зоне у краёв: сдвигается, а не обрезается.
+// Модели людей. Раньше рамка вокруг человека считалась по габариту
+// цилиндра и висела выше роста; теперь ей нужна голова, а это модель.
+// Указатель ставит main.c один раз при загрузке (tinter_set_npc_set).
+static const struct TNpcSet *G_npc_set = NULL;
+
+void tinter_set_npc_set(const struct TNpcSet *set)
+{
+    G_npc_set = set;
+}
+
 void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
 {
     if (!in || in->frame_index < 0 || in->frame_index >= in->object_count) return;
@@ -1522,7 +1535,47 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
     float pad = 14.0f + dist*4.0f;
     if (pad > 26.0f) pad = 26.0f;
 
+    // ЧЕЛОВЕК: рамка по ГОЛОВЕ И ПЛЕЧАМ, а не по всему габариту.
+    //
+    //  Габарит человека — 1.75 м цилиндра: рамка выше роста, подпись над ней
+    //  висит над шляпой и перекрывает её, а при разговоре вплотную — половину
+    //  экрана. Голова и плечи — это то, на что мы смотрим, и рамка там
+    //  читается как «вот собеседник».
+    float top_limit = 1e9f;
+
+    if (o->kind == THING_NPC)
+    {
+        const TNpcModel *role = G_npc_set ? tnpc_role_model(G_npc_set, o->npc_role) : NULL;
+
+        if (role && role->loaded && role->head_center.y > 0.1f)
+        {
+            Matrix mat = tnpc_model_matrix(role, o->position, o->yaw);
+
+            // Низ рамки — на уровне плеч: от головы вниз на полторы её
+            // высоты. Верх — макушка (голова по костям, без кончика шляпы).
+            float head = role->head_height > 0.05f ? role->head_height : 0.24f;
+
+            Vector3 shoulder = { role->head_center.x, role->head_center.y - head*1.5f,
+                                 role->head_center.z };
+            Vector3 crown    = { role->head_center.x, role->head_center.y + head*0.5f,
+                                 role->head_center.z };
+
+            Vector2 sh = GetWorldToScreen(Vector3Transform(shoulder, mat), cam);
+            Vector2 cr = GetWorldToScreen(Vector3Transform(crown, mat), cam);
+
+            if (isfinite(sh.y) && isfinite(cr.y) && cr.y < sh.y)
+            {
+                miny = cr.y - 8.0f;
+                maxy = sh.y + 8.0f;
+
+                top_limit = miny;
+            }
+        }
+    }
+
     Rectangle probe = { minx - pad, miny - pad, maxx - minx + pad*2, maxy - miny + pad*2 };
+
+    T_UNUSED(top_limit);
 
     if (probe.width < 6.0f || probe.height < 6.0f) return;
     if (probe.width > GetScreenWidth()*1.5f) return;   // стоим вплотную — не рисуем

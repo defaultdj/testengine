@@ -775,10 +775,78 @@ static void test_cctv(void)
     //    и забыть в C (или наоборот), поворот молча перестанет работать.
     {
         extern const char *TR_WORLD_VS;
-        CHECK(strstr(TR_WORLD_VS, "uniform mat4  headTurn;") != NULL);
-        CHECK(strstr(TR_WORLD_VS, "uniform float headCut;") != NULL);
-        CHECK(strstr(TR_WORLD_VS, "uniform int   headMask;") != NULL);
-        CHECK(strstr(TR_WORLD_VS, "p.y > headCut") != NULL);
+
+        // Поворот головы УШЁЛ из шейдера: плоскость по высоте рвала шею
+        // (разрез не совпадал со швом скелета). Вернуть его в GLSL — значит
+        // вернуть и разрыв. Шейдер должен остаться чистым от этого.
+        CHECK(strstr(TR_WORLD_VS, "headTurn") == NULL);
+        CHECK(strstr(TR_WORLD_VS, "headCut") == NULL);
+        CHECK(strstr(TR_WORLD_VS, "headMask") == NULL);
+
+        // А снимок маленькой области экрана для пятна на лице — остался.
+        CHECK(strstr(TR_WORLD_VS, "captureRect") != NULL);
+        CHECK(strstr(TR_WORLD_VS, "captureScreen") != NULL);
+    }
+
+    // 5. Кость головы и доворот: тут ошибка даёт вывернутую шею или
+    //    поворот всего тела.
+    {
+        // Скелет как у людей из набора: Root -> Body -> Hips -> ... -> Neck -> Head.
+        static BoneInfo bones[4];
+        snprintf(bones[0].name, sizeof(bones[0].name), "Neck");  bones[0].parent = -1;
+        snprintf(bones[1].name, sizeof(bones[1].name), "Head");  bones[1].parent = 0;
+        snprintf(bones[2].name, sizeof(bones[2].name), "Eye.L"); bones[2].parent = 1;
+        snprintf(bones[3].name, sizeof(bones[3].name), "Arm");   bones[3].parent = -1;
+
+        Model m;
+        memset(&m, 0, sizeof(m));
+        m.skeleton.bones = bones;
+        m.skeleton.boneCount = 4;
+
+        CHECK(tnpc_find_head_bone(&m) == 1);
+        CHECK(tnpc_find_head_bone(NULL) == -1);
+
+        // Скелета нет — крутить нечего, и это не ошибка.
+        Model none;
+        memset(&none, 0, sizeof(none));
+        CHECK(tnpc_find_head_bone(&none) == -1);
+
+        // Имена в другом регистре понимаются так же.
+        snprintf(bones[1].name, sizeof(bones[1].name), "head");
+        CHECK(tnpc_find_head_bone(&m) == 1);
+        snprintf(bones[1].name, sizeof(bones[1].name), "Head");
+
+        // Доворот зажат в ±75°: больше — уже сова.
+        CHECK(fabsf(tnpc_head_turn(0.2f, 0.0f) - 0.2f) < 1e-4f);
+        CHECK(fabsf(tnpc_head_turn(3.0f, 0.0f) - 1.31f) < 1e-3f);
+        CHECK(fabsf(tnpc_head_turn(-3.0f, 0.0f) + 1.31f) < 1e-3f);
+
+        // Через -π не должно быть оборота «на 350 градусов».
+        float d = tnpc_head_turn(3.0f, -3.0f);
+        CHECK(fabsf(d) < 0.5f);          // ~16°, а не 344° через весь круг
+
+        // Голова находилась по шву скелета, а не по высоте: центр — по
+        // вершинам с весом на кость Head.
+        float v[] = { 0, 1.60f, 0,  0, 1.80f, 0,   0, 0.20f, 0 };
+        float w[] = { 1, 0, 0, 0,   1, 0, 0, 0,    1, 0, 0, 0 };
+        unsigned char bi[] = { 1, 0, 0, 0,  1, 0, 0, 0,  0, 0, 0, 0 };
+
+        Mesh mesh;
+        memset(&mesh, 0, sizeof(mesh));
+        mesh.vertices = v;
+        mesh.boneWeights = w;
+        mesh.boneIndices = bi;
+        mesh.vertexCount = 3;
+
+        Vector3 c = { 0 };
+        float hh = 0.0f;
+        int n = tnpc_head_vertices(&mesh, 1, 1, 4, &c, &hh);
+
+        CHECK(n == 2);                                  // две вершины на голове
+        CHECK(fabsf(c.y - 1.70f) < 0.01f);
+        CHECK(fabsf(hh - 0.20f) < 0.01f);               // 1.60..1.80
+        CHECK(tnpc_head_vertices(&mesh, 1, 3, 4, &c, &hh) == 0);   // кости без вершин
+        CHECK(tnpc_head_vertices(NULL, 0, 1, 4, &c, &hh) == 0);
     }
 }
 

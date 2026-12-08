@@ -374,6 +374,10 @@ static bool engine_init(TEngine *e)
     //  Шейдер передаём сразу: без него люди рисуются встроенным шейдером
     //  raylib, а в нём нет ни тумана, ни факелов, ни пикселизации лица.
     tnpc_init(&e->npcs, assets_dir, &e->render.world_shader);
+
+    // Рамка вокруг человека считается по голове — модели ролей нужны ей.
+    tinter_set_npc_set(&e->npcs);
+
     t_step = tlog_mark("модели людей (glTF)", t_step);
 
     // ---- Уровень --------------------------------------------------------
@@ -1450,6 +1454,10 @@ static void engine_frame(TEngine *e)
     BeginDrawing();
     ClearBackground(fog_color);
 
+    // Новый номер кадра для поз людей: этот кадр может нарисовать человека
+    // дважды (снимок для пятна и экран) — поза должна быть одна.
+    tnpc_frame_next();
+
     // ---- Куда наводимся и чьё лицо закрывать --------------------------------
     //  Считаем ДО отрисовки: размер квадрата зависит от камеры этого кадра,
     //  а рисуем мы его уже поверх всего.
@@ -1505,11 +1513,34 @@ static void engine_frame(TEngine *e)
         // окна передаётся шейдеру как uniform.
         Rectangle region = tcctv_region_for(&e->cctv, e->cctv.box);
 
+        // Шейдер считает пиксели СНИЗУ, а GetWorldToScreen — СВЕРХУ.
+        // Без этого переворота в снимок попадало то, что над головой, а не
+        // сама голова: пятно закрывало пустой участок стены.
+        region.y = (float)GetScreenHeight() - (region.y + region.height);
+
         trend_set_capture(&e->render, true,
                           region, (float)GetScreenWidth(), (float)GetScreenHeight());
 
+        // Пустая текстура 32x32: без очистки в ней остаётся прошлый кадр, и
+        // по краям пятна ползёт «призрак» предыдущего человека.
+        ClearBackground(fog_color);
+
         BeginMode3D(cam);
+
+        // ВАЖНО: рисуем ТО ЖЕ САМОЕ, что и на экране. Раньше здесь был
+        // только мир, а люди — отдельным проходом (tinter_draw_people), и в
+        // снимок попадала стена вместо лица. Отсюда и «пикселей не видно»:
+        // пятно честно показывало камень.
+        //
+        //  Люди рисуются с тем же dt, что и на экране, поэтому поза у них
+        //  та же: доворот головы посчитан чуть раньше (в tinter_update) и
+        //  лежит в кэше позы.
         tworld_draw(&e->world);
+        tinter_draw_plants(&e->interact, cam, e->play_time);
+        tinter_draw(&e->interact, e->player.position);
+        tinter_draw_people(&e->interact, &e->npcs, e->player.position, 0.0f, cam);
+        tasset_draw(&e->assets);
+
         EndMode3D();
 
         trend_set_capture(&e->render, false, (Rectangle){ 0 }, 0.0f, 0.0f);

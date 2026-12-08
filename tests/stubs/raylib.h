@@ -426,7 +426,7 @@ typedef struct ModelAnimation {
     char name[32];          // как в настоящем raylib
     unsigned int boneCount;
     int keyframeCount;      // как в настоящем raylib: не frameCount
-    void *keyframePoses;
+    ModelAnimPose *keyframePoses;   // кадр -> поза каждой кости
 } ModelAnimation;
 
 ModelAnimation *LoadModelAnimations(const char *fileName, int *animCount);

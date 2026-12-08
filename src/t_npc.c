@@ -238,27 +238,6 @@ static int drop_loose_meshes(Model *model)
     return dropped;
 }
 
-// Камера кадра, восстановленная из матрицы вида rlgl.
-//
-//  Зачем: rlgl матрицу вида знает, а Camera3D — нет. Позиция камеры —
-//  это -R^T*t, то есть минус последний столбец поворотной части. Угол
-//  обзора и высота экрана берутся оттуда же, где их видит кадр.
-static Camera3D rl_camera(void)
-{
-    Camera3D cam = { 0 };
-    cam.fovy = 60.0f;
-    cam.projection = CAMERA_PERSPECTIVE;
-    cam.up = (Vector3){ 0.0f, 1.0f, 0.0f };
-
-    Matrix view = rlGetMatrixModelview();
-
-    // Матрица вида у raylib — row-major, m12..m14 это перенос.
-    cam.position = (Vector3){ -view.m12, -view.m13, -view.m14 };
-    cam.target = (Vector3){ cam.position.x, cam.position.y, cam.position.z - 1.0f };
-
-    return cam;
-}
-
 static void load_role(TNpcSet *set, int slot, const char *file)
 {
     TNpcModel *m = &set->roles[slot];
@@ -326,32 +305,51 @@ static void load_role(TNpcSet *set, int slot, const char *file)
         TLOG_WARN("NPC '%s': шейдер игры не передан — лица не пикселизуются", file);
     }
 
-    // Шея: выше неё всё крутится как голова (голова + волосы + шляпа).
+    // Шея: выше неё начинается голова. Нужна для отчёта и как запасной
+    // путь, когда скелета в файле нет.
     m->neck_y = tnpc_neck_height(&m->model);
 
-    m->neck_pivot = (Vector3){ 0.0f, m->neck_y, 0.0f };
+    // Кость головы. Поворот головы делается В СКЕЛЕТЕ: кость Head — это
+    // готовый шов, по которому голова, волосы и шляпа отделяются от шеи
+    // без разрывов. Плоскость по высоте такого шва не даёт (см. историю
+    // в docs/next-session.md).
+    m->head_bone = tnpc_find_head_bone(&m->model);
+    m->head_bone_parent = (m->head_bone >= 0)
+                          ? m->model.skeleton.bones[m->head_bone].parent : -1;
 
     // Центр головы и её высота — для экранного квадрата с пикселями.
-    // Голова = всё выше шеи, значит её верх — верх модели, а низ — шея.
-    m->head_height = m->height - m->neck_y;
+    //
+    //  Считаем по ВЕРШИНАМ, привязанным к кости головы. Раньше это был
+    //  «центр между шеей и верхом модели», и в него входил кончик шляпы:
+    //  пятно садилось на шляпу, а лицо оставалось открытым. Хуже того,
+    //  высота бралась ДО расчёта габаритов, когда m->height ещё ноль, —
+    //  пятно получалось размером с палец и уезжало на грудь.
+    m->head_center = (Vector3){ 0.0f, 0.0f, 0.0f };
+    m->head_height = 0.0f;
 
-    if (m->head_height < 0.12f) m->head_height = 0.12f;
-
-    m->head_center = (Vector3){ 0.0f, (m->neck_y + m->height)*0.5f, 0.0f };
-
-    // Локации uniform'ов поворота головы. Ищем ПОСЛЕ подмены шейдера.
+    if (m->head_bone >= 0 && m->model.skeleton.boneCount > 0)
     {
-        Shader sh = (m->model.materialCount > 0) ? m->model.materials[0].shader
-                                                 : (Shader){ 0 };
+        Vector3 c = { 0 };
+        float h = 0.0f;
 
-        if (sh.id > 0 && sh.locs)
+        int n = tnpc_head_vertices(m->model.meshes, m->model.meshCount,
+                                   m->head_bone, (int)m->model.skeleton.boneCount,
+                                   &c, &h);
+
+        if (n > 0)
         {
-            m->loc_turn = GetShaderLocation(sh, "headTurn");
-            m->loc_cut  = GetShaderLocation(sh, "headCut");
-            m->loc_mask = GetShaderLocation(sh, "headMask");
-            m->locs_ready = true;
+            m->head_center = c;
+            m->head_height = h;
         }
     }
+
+    // Кость не нашлась (или вершин нет) — грубая оценка по высоте.
+    if (m->head_height < 0.10f) m->head_height = 0.24f;
+    if (m->head_center.y < 0.5f) m->head_center.y = m->neck_y + m->head_height*0.5f;
+
+    TLOG_INFO("NPC '%s': кость головы %d (родитель %d), шея %.2f, голова %.2f",
+              file, m->head_bone, m->head_bone_parent,
+              (double)m->neck_y, (double)m->head_height);
 
     // Реквизит (меч, посох) не привязан к скелету и «летает» рядом —
     // выбрасываем до того, как считать габариты.
@@ -451,9 +449,184 @@ static void load_role(TNpcSet *set, int slot, const char *file)
         TLOG_INFO("NPC '%s': без анимаций, стоит неподвижно", file);
     }
 
+    // ---- Своя поза: кости и буферы вершин ---------------------------------
+    //
+    //  Нужна, чтобы каждый человек мог повернуть голову по-своему: поза и
+    //  вершины у модели общие, а голова у двух травниц в разных углах
+    //  смотрит в разные стороны.
+    //
+    //  Создаём ТОЛЬКО когда есть скелет с костью головы. Модель без костей
+    //  рисуется как раньше — статично, без лишней памяти.
+    if (m->has_anim && m->head_bone >= 0 && m->model.skeleton.boneCount > 0)
+    {
+        unsigned int nb = m->model.skeleton.boneCount;
+
+        m->bone_matrices = (Matrix *)calloc(nb, sizeof(Matrix));
+        m->inverse_bind  = (Matrix *)calloc(nb, sizeof(Matrix));
+        m->normal_bone   = (Matrix *)calloc(nb, sizeof(Matrix));
+
+        if (m->bone_matrices && m->inverse_bind && m->normal_bone)
+        {
+            for (unsigned int b = 0; b < nb; b++)
+            {
+                Transform *bp = &m->model.skeleton.bindPose[b];
+
+                Matrix bind = MatrixMultiply(
+                    MatrixMultiply(MatrixScale(bp->scale.x, bp->scale.y, bp->scale.z),
+                                   QuaternionToMatrix(bp->rotation)),
+                    MatrixTranslate(bp->translation.x, bp->translation.y, bp->translation.z));
+
+                m->inverse_bind[b] = MatrixInvert(bind);
+            }
+
+            int meshes = m->model.meshCount;
+
+            m->pose.verts = (float **)calloc((size_t)meshes, sizeof(float *));
+            m->pose.norms = (float **)calloc((size_t)meshes, sizeof(float *));
+            m->pose.meshes = meshes;
+
+            bool ok = (m->pose.verts != NULL && m->pose.norms != NULL);
+
+            for (int k = 0; ok && k < meshes; k++)
+            {
+                Mesh *mesh = &m->model.meshes[k];
+
+                m->pose.verts[k] = (float *)calloc((size_t)mesh->vertexCount*3, sizeof(float));
+                ok = (m->pose.verts[k] != NULL);
+
+                if (ok && mesh->normals)
+                {
+                    m->pose.norms[k] = (float *)calloc((size_t)mesh->vertexCount*3, sizeof(float));
+                    ok = (m->pose.norms[k] != NULL);
+                }
+            }
+
+            m->pose_ready = ok;
+
+            if (!ok) TLOG_WARN("NPC '%s': не хватило памяти на свою позу — голова не крутится", file);
+            else     TLOG_INFO("NPC '%s': своя поза (костей %u, мешей %d)", file, nb, meshes);
+        }
+        else
+        {
+            TLOG_WARN("NPC '%s': не хватило памяти на кости — голова не крутится", file);
+        }
+    }
+
     TLOG_INFO("NPC '%s': габариты %.2f, рост тела %.2f -> %.2f, мешей %d", file,
               (double)m->height, (double)m->body_height,
               (double)(m->body_height*m->scale), m->model.meshCount);
+}
+
+// -----------------------------------------------------------------------------
+//  Кость головы
+// -----------------------------------------------------------------------------
+//  Имя кости — единственное надёжное, что есть в файле: у glTF-моделей
+//  кости названы осмысленно (Head, Neck, Hips). Ломается поиск по имени
+//  редко, а последствия угадывания тяжёлые: повернётся не то.
+//
+//  Если имени нет — берём самого «верхнего» ребёнка шеи: у людей голова
+//  одна. Если и шеи нет — отказываемся крутить (вернём -1), и человек
+//  просто стоит. Это лучше, чем дёргать по пустому месту.
+static int find_bone_by_name(const Model *model, const char *name)
+{
+    if (!model || !model->skeleton.bones) return -1;
+
+    for (unsigned int i = 0; i < model->skeleton.boneCount; i++)
+    {
+        const char *b = model->skeleton.bones[i].name;
+
+        if (!b || !b[0]) continue;
+
+        // Без strncasecmp (его нет в C11): сравниваем посимвольно.
+        const char *p = b, *q = name;
+        while (*p && *q)
+        {
+            char cp = (*p >= 'A' && *p <= 'Z') ? (char)(*p + 32) : *p;
+            char cq = (*q >= 'A' && *q <= 'Z') ? (char)(*q + 32) : *q;
+            if (cp != cq) break;
+            p++; q++;
+        }
+
+        if (!*q && !*p) return (int)i;
+    }
+
+    return -1;
+}
+
+int tnpc_find_head_bone(const Model *model)
+{
+    if (!model || !model->skeleton.bones || model->skeleton.boneCount == 0) return -1;
+
+    int head = find_bone_by_name(model, "Head");
+    if (head >= 0) return head;
+
+    head = find_bone_by_name(model, "head");
+    if (head >= 0) return head;
+
+    // Запасной путь: голова — единственный ребёнок шеи.
+    int neck = find_bone_by_name(model, "Neck");
+    if (neck < 0) return -1;
+
+    int child = -1, children = 0;
+
+    for (unsigned int i = 0; i < model->skeleton.boneCount; i++)
+        if (model->skeleton.bones[i].parent == neck) { child = (int)i; children++; }
+
+    return (children == 1) ? child : -1;
+}
+
+// Средняя точка вершин, привязанных к кости головы (вес > 0.5).
+//
+//  Почему не «центр между шеей и макушкой»: у моделей из набора шляпа выше
+//  макушки на 20 см, и центр уезжал на шляпу. Экранный квадрат с пикселями
+//  ставился на шляпу, лица не касался.
+int tnpc_head_vertices(const Mesh *meshes, int mesh_count,
+                       int head_bone, int bone_count, Vector3 *center,
+                       float *height)
+{
+    if (!meshes || mesh_count <= 0 || head_bone < 0 || bone_count <= 0) return 0;
+
+    double sx = 0.0, sy = 0.0, sz = 0.0;
+    float ymin = 1e9f, ymax = -1e9f;
+    int n = 0;
+
+    for (int m = 0; m < mesh_count; m++)
+    {
+        const Mesh *mesh = &meshes[m];
+
+        if (!mesh->vertices || !mesh->boneWeights || !mesh->boneIndices) continue;
+
+        for (int v = 0; v < mesh->vertexCount; v++)
+        {
+            float w = 0.0f;
+
+            for (int j = 0; j < 4; j++)
+            {
+                int b = mesh->boneIndices[v*4 + j];
+                if (b == head_bone) w += mesh->boneWeights[v*4 + j];
+            }
+
+            if (w <= 0.5f) continue;
+
+            float y = mesh->vertices[v*3 + 1];
+
+            sx += mesh->vertices[v*3 + 0];
+            sy += y;
+            sz += mesh->vertices[v*3 + 2];
+
+            if (y < ymin) ymin = y;
+            if (y > ymax) ymax = y;
+
+            n++;
+        }
+    }
+
+    if (n <= 0) return 0;
+
+    if (center) *center = (Vector3){ (float)(sx/n), (float)(sy/n), (float)(sz/n) };
+    if (height) *height = ymax - ymin;
+
+    return n;
 }
 
 // -----------------------------------------------------------------------------
@@ -599,7 +772,204 @@ void tnpc_init(TNpcSet *set, const char *asset_dir, const Shader *world_shader)
 }
 
 // -----------------------------------------------------------------------------
-//  Анимация и поворот
+//  Скелетная поза: свои кости, свой скиннинг
+// -----------------------------------------------------------------------------
+//  ПОЧЕМУ НЕ UpdateModelAnimation НА КАЖДОГО.
+//
+//  UpdateModelAnimation считает позу и тут же заливает её в VBO модели. А
+//  модель у нас ОДНА на роль: две травницы в зале — один меш. Повернуть
+//  голову одной из них так нельзя — повернётся у обеих. Поэтому поза
+//  считается в свою копию костей (tnpc_pose_local), а скиннинг делает
+//  tnpc_skin_person в свою копию вершин.
+//
+//  Разница в цене честная: одна лишняя копия матриц (62*64 байта) и проход
+//  по вершинам человека. Только для тех людей, кто реально повернул голову.
+//
+//  Формула позы — та же, что в UpdateModelAnimationBones у raylib:
+//  поза из анимации уже «в мировых координатах»; матрица кости это
+//  invert(bindPose) * pose. Обратные привязочные матрицы и нормали
+//  считаются один раз при загрузке — иначе на каждого человека уходило бы
+//  62 обращения к MatrixInvert.
+static void tnpc_pose_local(TNpcModel *m, float frame)
+{
+    if (m->head_bone < 0 || !m->bone_matrices || !m->anims || m->idle_index < 0) return;
+
+    ModelAnimation *a = &m->anims[m->idle_index];
+
+    if (a->keyframeCount <= 0 || !a->keyframePoses || !m->inverse_bind) return;
+
+    int current = (int)frame;
+    int next    = current + 1;
+
+    float blend = frame - (float)current;
+    if (blend < 0.0f) blend = 0.0f;
+    if (blend > 1.0f) blend = 1.0f;
+
+    if (current >= a->keyframeCount) current = current%a->keyframeCount;
+    if (next >= a->keyframeCount) next = next%a->keyframeCount;
+
+    for (unsigned int b = 0; b < m->model.skeleton.boneCount; b++)
+    {
+        Transform cur  = a->keyframePoses[current][b];
+        Transform nxt  = a->keyframePoses[next][b];
+
+        Transform pose;
+        pose.translation = Vector3Lerp(cur.translation, nxt.translation, blend);
+        pose.rotation    = QuaternionSlerp(cur.rotation, nxt.rotation, blend);
+        pose.scale       = Vector3Lerp(cur.scale, nxt.scale, blend);
+
+        Matrix local = MatrixMultiply(
+            MatrixMultiply(MatrixScale(pose.scale.x, pose.scale.y, pose.scale.z),
+                           QuaternionToMatrix(pose.rotation)),
+            MatrixTranslate(pose.translation.x, pose.translation.y, pose.translation.z));
+
+        m->bone_matrices[b] = MatrixMultiply(m->inverse_bind[b], local);
+    }
+
+    // Матрицы нормалей — производная от костей, считаются ПОСЛЕ поворота
+    // головы (см. tnpc_normal_bones).
+}
+
+// Повернуть голову: кость головы и всё её потомство крутятся вокруг шеи.
+//
+//  Точка вращения — САМА КОСТЬ ГОЛОВЫ, а не середина роста. Кость стоит
+//  там, где шея переходит в голову, поэтому поворот вокруг неё не тянет
+//  шею в сторону: она остаётся на месте, а голова поворачивается вокруг
+//  своего основания — как у человека.
+//
+//  Потомство (глаза, волосы, челюсть — если экспортёр сделал их отдельными
+//  костями) получает тот же поворот СЛЕВА: поворот вокруг общей точки
+//  действует на всю жёсткую группу одинаково.
+static void tnpc_turn_head(TNpcModel *m, float turn_rad)
+{
+    if (m->head_bone < 0 || !m->bone_matrices) return;
+    if (fabsf(turn_rad) < 1e-5f) return;
+
+    Matrix *bm = m->bone_matrices;
+    Matrix pivot = bm[m->head_bone];
+
+    Vector3 p = { pivot.m12, pivot.m13, pivot.m14 };
+
+    // ВНИМАНИЕ НА ПОРЯДОК. raymath считает векторы строками: v' = v*M, и
+    // MatrixMultiply(A, B) — это «сначала A, потом B». Поворот вокруг точки
+    // p записывается как «сдвинуть в начало координат, повернуть, вернуть»:
+    //     T(-p) * R * T(p)
+    // Написав наоборот, получим поворот вокруг начала координат с той же
+    // ошибкой сдвига — голова уедет вбок, а шея растянется. Для старого
+    // варианта (точка вращения на оси Y, x=z=0) ошибки не было видно, здесь
+    // кость головы смещена вперёд — стало бы видно сразу.
+    Matrix rot = MatrixMultiply(
+        MatrixMultiply(MatrixTranslate(-p.x, -p.y, -p.z), MatrixRotateY(turn_rad)),
+        MatrixTranslate(p.x, p.y, p.z));
+
+    for (unsigned int b = 0; b < m->model.skeleton.boneCount; b++)
+    {
+        // Кость принадлежит голове, если путь к корню проходит через неё.
+        int cur = (int)b;
+        int guard = 0;
+        bool is_head = false;
+
+        while (cur >= 0 && guard++ < 128)
+        {
+            if (cur == m->head_bone) { is_head = true; break; }
+            cur = m->model.skeleton.bones[cur].parent;
+        }
+
+        if (is_head) bm[b] = MatrixMultiply(bm[b], rot);
+    }
+}
+
+// Матрицы для нормалей: транспонированная обратная от матрицы кости.
+//
+//  Нормаль нельзя поворачивать той же матрицей, что вершину: при сжатии и
+//  растяжении она перестаёт быть перпендикулярной поверхности, и свет
+//  ложится «пятнами». Считаем честно — 62 инверсии на человека за кадр,
+//  это меньше, чем стоит один лишний кадр анимации.
+static void tnpc_normal_bones(TNpcModel *m)
+{
+    if (!m->bone_matrices || !m->normal_bone) return;
+
+    for (unsigned int b = 0; b < m->model.skeleton.boneCount; b++)
+        m->normal_bone[b] = MatrixTranspose(MatrixInvert(m->bone_matrices[b]));
+}
+
+// Скиннинг одной копии человека: из базовых вершин модели — в свои.
+//
+//  Вершины и нормали в позе: сумма по четырём костям (кости*вес). Ровно
+//  то, что делает UpdateModelAnimationVertexBuffers, но в СВОЙ буфер.
+//  Нули не пропускаем, как raylib: у нас поворот головы меняет матрицу
+//  кости, и «оптимизация по нулевому весу» тут ничего не даёт.
+static void tnpc_skin_person(TNpcModel *m, TNpcPose *p)
+{
+    if (!p || !m->bone_matrices) return;
+
+    for (int k = 0; k < m->model.meshCount; k++)
+    {
+        Mesh *mesh = &m->model.meshes[k];
+
+        float *dst = p->verts[k];
+        float *ndst = p->norms[k];
+
+        if (!dst) continue;     // GL-меши смотрят в свои буферы (CPU-скиннинг)
+        if (!mesh->boneWeights || !mesh->boneIndices) continue;
+
+        const int nv = mesh->vertexCount;
+
+        for (int v = 0; v < nv; v++)
+        {
+            float px = 0.0f, py = 0.0f, pz = 0.0f;
+            float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+
+            for (int j = 0; j < 4; j++)
+            {
+                int idx = v*4 + j;
+                float w = mesh->boneWeights[idx];
+                if (w <= 0.0f) continue;
+
+                int b = mesh->boneIndices[idx];
+                if (b >= (int)m->model.skeleton.boneCount) continue;
+
+                const Matrix *bm = &m->bone_matrices[b];
+
+                float x = mesh->vertices[v*3 + 0];
+                float y = mesh->vertices[v*3 + 1];
+                float z = mesh->vertices[v*3 + 2];
+
+                px += (bm->m0*x + bm->m4*y + bm->m8*z  + bm->m12)*w;
+                py += (bm->m1*x + bm->m5*y + bm->m9*z  + bm->m13)*w;
+                pz += (bm->m2*x + bm->m6*y + bm->m10*z + bm->m14)*w;
+
+                if (ndst && mesh->normals && m->normal_bone[b].m0 != 0.0f)
+                {
+                    const Matrix *nm = &m->normal_bone[b];
+                    x = mesh->normals[v*3 + 0];
+                    y = mesh->normals[v*3 + 1];
+                    z = mesh->normals[v*3 + 2];
+
+                    nx += (nm->m0*x + nm->m4*y + nm->m8*z)*w;
+                    ny += (nm->m1*x + nm->m5*y + nm->m9*z)*w;
+                    nz += (nm->m2*x + nm->m6*y + nm->m10*z)*w;
+                }
+            }
+
+            dst[v*3 + 0] = px;
+            dst[v*3 + 1] = py;
+            dst[v*3 + 2] = pz;
+
+            if (ndst)
+            {
+                float len = sqrtf(nx*nx + ny*ny + nz*nz);
+                if (len > 1e-6f) { nx /= len; ny /= len; nz /= len; }
+                ndst[v*3 + 0] = nx;
+                ndst[v*3 + 1] = ny;
+                ndst[v*3 + 2] = nz;
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+//  Анимация
 // -----------------------------------------------------------------------------
 void tnpc_update(TNpcSet *set, float dt)
 {
@@ -626,7 +996,12 @@ void tnpc_update(TNpcSet *set, float dt)
         // Анимации у всех экземпляров одной модели общие: обновляем модель
         // ОДИН раз на роль, а не на каждого NPC. Восемь травниц — одно
         // обновление скелета за кадр, а не восемь.
+        //
+        //  Здесь считается только «нейтральная» поза: она нужна тем, кто
+        //  голову не поворачивает (и как основа для тех, кто поворачивает).
         UpdateModelAnimation(m->model, *a, m->anim_time);
+
+        m->head_locked = false;
     }
 }
 
@@ -718,9 +1093,77 @@ Matrix tnpc_model_matrix(const TNpcModel *role, Vector3 position, float yaw)
         MatrixTranslate(position.x, position.y + lift, position.z));
 }
 
-void tnpc_draw(TNpcSet *set, const TNpcModel *role,
-               Vector3 position, float yaw, Color cloth, Color skin,
-               float head_yaw, const Camera3D *cam)
+// Насколько довернуть ГОЛОВУ относительно тела, в пределах, при которых
+// ещё не сова. Вынесено наружу ради теста: тут легко получить вывернутую
+// шею на 180°.
+float tnpc_head_turn(float head_yaw, float body_yaw)
+{
+    float d = head_yaw - body_yaw;
+
+    while (d >  3.14159265f) d -= 6.28318531f;
+    while (d < -3.14159265f) d += 6.28318531f;
+
+    const float max_turn = 1.31f;      // 75°
+    if (d >  max_turn) d =  max_turn;
+    if (d < -max_turn) d = -max_turn;
+
+    return d;
+}
+
+// Общая подготовка меша к ручной отрисовке: шейдер, матрицы, текстура.
+// Возвращает материал, которым будем рисовать (для выключения текстуры).
+static Material tnpc_begin_mesh(const TNpcModel *role, int k,
+                                Matrix matModel, Matrix mvp)
+{
+    int mi = role->model.meshMaterial ? role->model.meshMaterial[k] : 0;
+
+    Material *material = &role->model.materials[mi];
+
+    rlEnableShader(material->shader.id);
+
+    // Матрицы места — тем же кодом, что в raylib и в t_render.c: без них
+    // человек рисуется чёрным прозрачным силуэтом (свету нечего считать).
+    trend_apply_mesh_matrices(material, matModel, mvp);
+
+    if (material->shader.locs)
+    {
+        if (material->shader.locs[SHADER_LOC_COLOR_DIFFUSE] != -1)
+        {
+            Color c = material->maps ? material->maps[MATERIAL_MAP_DIFFUSE].color : WHITE;
+            float col[4] = { c.r/255.0f, c.g/255.0f, c.b/255.0f, c.a/255.0f };
+            rlSetUniform(material->shader.locs[SHADER_LOC_COLOR_DIFFUSE], col,
+                         SHADER_UNIFORM_VEC4, 1);
+        }
+
+        if (material->maps)
+        {
+            Texture2D tex = material->maps[MATERIAL_MAP_DIFFUSE].texture;
+            if (tex.id > 0)
+            {
+                rlActiveTextureSlot(0);
+                rlEnableTexture(tex.id);
+            }
+            if (material->shader.locs[SHADER_LOC_MAP_DIFFUSE] != -1)
+                rlSetUniform(material->shader.locs[SHADER_LOC_MAP_DIFFUSE], &(int){ 0 },
+                             SHADER_UNIFORM_INT, 1);
+        }
+    }
+
+    return *material;
+}
+
+static void tnpc_end_mesh(Material material)
+{
+    if (material.maps && material.maps[MATERIAL_MAP_DIFFUSE].texture.id > 0)
+        rlDisableTexture();
+
+    rlDisableVertexArray();
+    rlDisableShader();
+}
+
+void tnpc_draw_ex(TNpcSet *set, const TNpcModel *role,
+                  Vector3 position, float yaw, Color cloth, Color skin,
+                  float head_yaw, const Camera3D *cam, int pose_frame)
 {
     if (!set) return;
 
@@ -730,187 +1173,122 @@ void tnpc_draw(TNpcSet *set, const TNpcModel *role,
         return;
     }
 
+    T_UNUSED(cam);
+    T_UNUSED(cloth);
+    T_UNUSED(skin);
+
+    TNpcModel *m = (TNpcModel *)role;
+
     Matrix mat = tnpc_model_matrix(role, position, yaw);
 
     // Про пиксели здесь ничего: пятно рисуется отдельно по готовому кадру
-    // (см. t_cctv.h). Модель о нём не знает — лицо закрывают НА кадре, а не
-    // красят в меше.
+    // (см. t_cctv.h). Модель о нём не знает — лицо закрывают НА кадре.
 
-    // ПОЧЕМУ НЕ DrawMesh, А ВРУЧНУЮ.
-    //
-    //  Обычный DrawMesh рисует массив вершин из GPU — это СТАТИЧЕСКАЯ поза,
-    //  та, что записана в файле. Анимация idle живёт в двух местах:
-    //
-    //    * в model.boneMatrices — обновляет tnpc_update один раз на роль;
-    //    * в mesh.animVertices — позы вершин, посчитанные на CPU.
-    //
-    //  Рисуя VBO напрямую, мы бы показывали статую, которая «дышит» только
-    //  в памяти. Поэтому отдаём вершины из animVertices, если они есть.
-    //
-    //  Цена: у модели 3152 вершины, поток вершин на каждого человека.
-    //  Дешевле только один раз на всех — но тогда все травницы дышат
-    //  синхронно. Асинхронность стоит намного дороже (свой скелет на
-    //  каждого), поэтому берём этот вариант: он простой и на 10-20
-    //  человек остаётся в пределах «ничего не заметно».
-    // Те же матрицы, что передаёт raylib в DrawMesh: без них шейдер
-    // нарисует человека в начале координат или совсем без текстуры.
     Matrix matModel = MatrixMultiply(mat, rlGetMatrixTransform());
     Matrix mvp = MatrixMultiply(MatrixMultiply(matModel, rlGetMatrixModelview()),
                                 rlGetMatrixProjection());
 
-    // Насколько голова повёрнута относительно тела. Знак: матрица модели
-    // уже повёрнута на yaw, значит доворот головы — это разница между
-    // «куда смотреть» и yaw, приведённая к -π..π.
-    float head_turn_rad = head_yaw - yaw;
+    // Кэш позы помнится вместе с позой, в которой голова была повёрнута.
+    // Копия вершин в TNpcPose живёт до следующего расчёта: кадр может
+    // получить ТО ЖЕ положение головы, и тогда пересчитывать незачем.
+    if (!m->head_locked) m->pose.frame = pose_frame;
+    else if (m->pose.frame != pose_frame) { m->head_locked = false; }
 
-    while (head_turn_rad >  3.14159265f) head_turn_rad -= 6.28318531f;
-    while (head_turn_rad < -3.14159265f) head_turn_rad += 6.28318531f;
+    // ---- Поза: своя, с повёрнутой головой ---------------------------------
+    //
+    //  Поворот головы живёт в СКЕЛЕТЕ. Кость Head — готовый шов: к ней
+    //  привязаны лицо, волосы и шляпа, а шея ниже — нет. Поэтому голова
+    //  поворачивается целиком, а шея не рвётся ни при каком угле.
+    //
+    //  Поза у модели ОДНА на роль, а людей много — поэтому считаем её в
+    //  свою копию костей и вершин, и только для того, кто реально повернул
+    //  голову. Никто не повернул — работает общий, уже посчитанный путь.
+    float turn = tnpc_head_turn(head_yaw, yaw);
 
-    // Доворот больше 75° — это уже не шея, а вывернутая голова. Ограничиваем:
-    // лучше человек посмотрит чуть мимо, чем как сова.
-    const float max_turn = 1.31f;      // 75°
-    if (head_turn_rad >  max_turn) head_turn_rad =  max_turn;
-    if (head_turn_rad < -max_turn) head_turn_rad = -max_turn;
+    bool own_pose = (m->head_bone >= 0 && m->pose_ready && fabsf(turn) > 0.001f);
 
-    // Точка вращения — шея: нижняя граница головы.
-    // Точка вращения — основание головы (кость Head), по центру головы.
-    // Не (0,0,0): у моделей голова чуть впереди и вбок, и вращение вокруг
-    // начала координат уводило бы лицо в сторону.
-    // Точка вращения — шея. Не (0,0,0): тогда голова крутилась бы вокруг
-    // пола и уезжала в сторону.
-    Vector3 head_pivot = role->neck_pivot;
+    if (own_pose)
+    {
+        // Поза пересчитывается один раз на человека за кадр: tinter_draw_people
+        // зовёт нас один раз, но лицо может понадобиться и второму проходу
+        // (снимок пятна).
+        if (!m->head_locked || fabsf(m->head_lock_yaw - turn) > 1e-5f ||
+            m->pose.frame != pose_frame)
+        {
+            tnpc_pose_local(m, m->anim_time);
+            tnpc_turn_head(m, turn);
+            tnpc_normal_bones(m);
 
-    if (role->neck_y <= 0.05f) head_turn_rad = 0.0f;
+            m->head_locked = true;
+            m->head_lock_yaw = turn;
+            m->pose.frame = pose_frame;
+        }
 
-    // Поворот вокруг шеи. Матрица считается ОДИН раз на человека, её
-    // получает шейдер: вершины выше шеи крутятся, остальные стоят.
-    Matrix head_turn = MatrixMultiply(
-        MatrixMultiply(MatrixTranslate(head_pivot.x, head_pivot.y, head_pivot.z),
-                       MatrixRotateY(head_turn_rad)),
-        MatrixTranslate(-head_pivot.x, -head_pivot.y, -head_pivot.z));
+        tnpc_skin_person(m, &m->pose);
+    }
 
     for (int k = 0; k < role->model.meshCount; k++)
     {
-        int mi = role->model.meshMaterial ? role->model.meshMaterial[k] : 0;
-        Material material = role->model.materials[mi];
-
-        Mesh m = role->model.meshes[k];
+        Mesh m_ = role->model.meshes[k];
 
         // Модели из набора помечены в файле как двусторонние (doubleSided):
         // у робы и шляпы есть грани, видимые с изнанки. raylib это поле не
         // читает и отсекает задние грани всегда — изнутри шляпа и полы
-        // робы выглядели бы дырами. Включаем двусторонность на время
-        // отрисовки человека и выключаем обратно.
+        // робы выглядели бы дырами. Включаем на время человека.
         rlDisableBackfaceCulling();
 
-        // Нет позы или нет GL-буферов — обычный путь, статичная поза.
-        // В тестовой заглушке GL-полей нет вовсе — она и не рисует.
+        // Нет GL-буферов или нет костей — статичная поза обычным путём.
 #if defined(TENGINE_STUB_GL)
-        DrawMesh(m, material, mat);
-        continue;
-#else
-        if (!m.animVertices || m.vaoId == 0 || m.vboId == NULL)
+        if (!own_pose)
         {
-            DrawMesh(m, material, mat);
+            DrawMesh(m_, role->model.materials[role->model.meshMaterial ? role->model.meshMaterial[k] : 0], mat);
             continue;
         }
-#endif
 
-        rlEnableShader(material.shader.id);
-
-        // Поворот головы: всё, что выше шеи, крутится вокруг шеи.
-        //
-        //  Делается В ШЕЙДЕРЕ, а не матрицей на CPU: меш один на всё тело,
-        //  и повернуть «половину меша» матрицей нельзя. Поворот одного
-        //  МЕША уже проверяли в игре — поехала одна шляпа, потому что шляпа
-        //  и голова лежат в файле разными мешами. В шейдере режем по высоте,
-        //  и голова, волосы и шляпа крутятся вместе, как в жизни.
-        if (role->locs_ready && head_turn_rad != 0.0f)
+        // В тестах GL нет: проверяем только, что поза посчиталась и вершины
+        // осмысленные (это можно увидеть числами).
+        T_UNUSED(matModel);
+        T_UNUSED(mvp);
+#else
+        if (m_.vaoId == 0 || m_.vboId == NULL)
         {
-            if (role->loc_turn != -1) rlSetUniformMatrix(role->loc_turn, head_turn);
-            if (role->loc_cut  != -1) rlSetUniform(role->loc_cut, &role->neck_y,
-                                                   SHADER_UNIFORM_FLOAT, 1);
-            if (role->loc_mask != -1) rlSetUniform(role->loc_mask, &(int){ 1 },
-                                                   SHADER_UNIFORM_INT, 1);
+            DrawMesh(m_, role->model.materials[role->model.meshMaterial ? role->model.meshMaterial[k] : 0], mat);
+            continue;
         }
 
-        // Матрицы места материала — тем же кодом, что и raylib в DrawMesh.
-        // Берём из t_render.c, чтобы не завести вторую копию и не разойтись
-        // с ней в знаке транспонирования.
-        trend_apply_mesh_matrices(&role->model.materials[mi], matModel, mvp);
+        Material material = tnpc_begin_mesh(role, k, matModel, mvp);
 
-        if (material.shader.locs)
+        rlEnableVertexArray(m_.vaoId);
+
+        // Какие вершины рисовать: свои посчитанные или общую позу роли.
+        const float *src = m_.animVertices;
+        if (own_pose && m->pose.verts[k]) src = m->pose.verts[k];
+        if (!src) src = m_.vertices;
+
+        rlUpdateVertexBuffer(m_.vboId[0], src,
+                             m_.vertexCount*3*(int)sizeof(float), 0);
+
+        if (m_.normals && m_.vboId[2] != 0)
         {
-            if (material.shader.locs[SHADER_LOC_COLOR_DIFFUSE] != -1)
-            {
-                Color c = material.maps ? material.maps[MATERIAL_MAP_DIFFUSE].color : WHITE;
-                float col[4] = { c.r/255.0f, c.g/255.0f, c.b/255.0f, c.a/255.0f };
-                rlSetUniform(material.shader.locs[SHADER_LOC_COLOR_DIFFUSE], col,
-                             SHADER_UNIFORM_VEC4, 1);
-            }
+            const float *nrm = m_.animNormals;
 
-            if (material.maps)
-            {
-                Texture2D tex = material.maps[MATERIAL_MAP_DIFFUSE].texture;
-                if (tex.id > 0)
-                {
-                    rlActiveTextureSlot(0);
-                    rlEnableTexture(tex.id);
-                }
-                if (material.shader.locs[SHADER_LOC_MAP_DIFFUSE] != -1)
-                    rlSetUniform(material.shader.locs[SHADER_LOC_MAP_DIFFUSE], &(int){ 0 },
-                                 SHADER_UNIFORM_INT, 1);
-            }
+            if (own_pose && m->pose.norms[k]) nrm = m->pose.norms[k];
+            if (!nrm) nrm = m_.normals;
+
+            rlUpdateVertexBuffer(m_.vboId[2], nrm,
+                                 m_.vertexCount*3*(int)sizeof(float), 0);
         }
 
-        // Скелетная поза: позиции и нормали, посчитанные на CPU в
-        // tnpc_update. Именно это и делает человека живым, а не статуей.
-#if !defined(TENGINE_STUB_GL)
-        rlEnableVertexArray(m.vaoId);
+        if (m_.indices) rlDrawVertexArrayElements(0, m_.triangleCount*3, 0);
+        else           rlDrawVertexArray(0, m_.vertexCount);
 
-        rlUpdateVertexBuffer(m.vboId[0], m.animVertices,
-                             m.vertexCount*3*(int)sizeof(float), 0);
-
-        if (m.normals && m.animNormals && m.vboId[2] != 0)
-            rlUpdateVertexBuffer(m.vboId[2], m.animNormals,
-                                 m.vertexCount*3*(int)sizeof(float), 0);
+        tnpc_end_mesh(material);
 #endif
-
-        // Рисуем по индексам, как в t_mesh.c: без этого модель
-        // превращается в «полосы».
-        if (m.indices) rlDrawVertexArrayElements(0, m.triangleCount*3, 0);
-        else           rlDrawVertexArray(0, m.vertexCount);
-
-        rlDisableVertexArray();
-
-        if (material.maps && material.maps[MATERIAL_MAP_DIFFUSE].texture.id > 0)
-            rlDisableTexture();
-
-        // Выключаем поворот головы: следующий меш (стена, трава, другой
-        // человек) обязан рисоваться как обычно. Забыть это — значит
-        // повернуть голову всему миру после первого NPC.
-        if (role->locs_ready && role->loc_mask != -1)
-            rlSetUniform(role->loc_mask, &(int){ 0 }, SHADER_UNIFORM_INT, 1);
-
-        rlDisableShader();
     }
 
     rlEnableBackfaceCulling();
 }
 
-// -----------------------------------------------------------------------------
-//  Служебное
-// -----------------------------------------------------------------------------
-// Сравнение имени роли.
-//
-//  Тут была ошибка, из-за которой NPC всегда рисовались кубиками: карта
-//  пишет "role" "herbalist", а таблица хранит имя файла "npc_herbalist".
-//  Строки не совпадали НИКОГДА, tnpc_role_model честно возвращал NULL, и
-//  человек превращался в ящик. Внешне это выглядело как «модели не
-//  загрузились», хотя в памяти они были.
-//
-//  Теперь роль совпадает по любому из двух имён и без учёта регистра:
-//  "herbalist", "npc_herbalist", "NPC_Herbalist" — всё одно и то же.
 static char lower_char(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
 
 // Начинается ли строка с "npc_" (регистр не важен). Своя функция, а не
@@ -919,6 +1297,25 @@ static bool starts_with_npc(const char *s)
 {
     return lower_char(s[0]) == 'n' && lower_char(s[1]) == 'p' &&
            lower_char(s[2]) == 'c' && s[3] == '_';
+}
+
+// Номер кадра: один и тот же внутри кадра и разный между кадрами.
+//
+//  Кадр может нарисовать людей дважды (снимок для пятна и экран). Без
+//  этого номера второй проход получил бы закэшированную позу первого и
+//  нарисовал бы человека в чуть другой позе, чем на экране.
+static int g_pose_frame = 0;
+
+int  tnpc_frame_id(void)  { return g_pose_frame; }
+void tnpc_frame_next(void) { g_pose_frame++; }
+
+void tnpc_draw(TNpcSet *set, const TNpcModel *role,
+               Vector3 position, float yaw, Color cloth, Color skin,
+               float head_yaw, const Camera3D *cam)
+{
+    static int auto_frame = 0;
+
+    tnpc_draw_ex(set, role, position, yaw, cloth, skin, head_yaw, cam, auto_frame++);
 }
 
 static bool role_name_eq(const char *stored, const char *wanted)
@@ -1016,6 +1413,26 @@ void tnpc_shutdown(TNpcSet *set)
 
         if (m->loaded) UnloadModel(m->model);
         m->loaded = false;
+
+        // Своя поза и буферы вершин — освобождаем до сброса счётчиков.
+        if (m->pose.verts)
+        {
+            for (int k = 0; k < m->pose.meshes; k++)
+                if (m->pose.verts[k]) free(m->pose.verts[k]);
+            free(m->pose.verts);
+        }
+
+        if (m->pose.norms)
+        {
+            for (int k = 0; k < m->pose.meshes; k++)
+                if (m->pose.norms[k]) free(m->pose.norms[k]);
+            free(m->pose.norms);
+        }
+
+        free(m->bone_matrices);  m->bone_matrices = NULL;
+        free(m->inverse_bind);   m->inverse_bind  = NULL;
+        free(m->normal_bone);    m->normal_bone   = NULL;
+        m->pose_ready = false;
     }
 
     set->count = 0;
