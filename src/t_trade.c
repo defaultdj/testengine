@@ -12,6 +12,18 @@ void ttrade_init(TTrade *t, const char *title)
     snprintf(t->title, sizeof(t->title), "%s", title ? title : "Торговец");
     t->hover_stock = -1;
     t->hover_sell = -1;
+    t->last_day = 0;
+
+    //  Фиксированное зерно: привоз должен быть ПОВТОРЯЕМЫМ, иначе тест на
+    //  «к концу недели стало меньше» проверяет удачу, а не код. В игре
+    //  зерно всё равно своё на каждую партию — см. ttrade_seed в main.c.
+    tm_rng_seed(&t->rng, 0x5157u);
+}
+
+void ttrade_seed(TTrade *t, uint32_t seed)
+{
+    if (!t) return;
+    tm_rng_seed(&t->rng, seed);
 }
 
 bool ttrade_add_stock(TTrade *t, const char *name, int count, int price)
@@ -50,33 +62,103 @@ bool ttrade_restock_if(TTrade *t, int weekday)
     if (!t || t->restock_day == 0) return false;
     if (weekday != t->restock_day) return false;
 
+    //  «Всё распродали»: редкий случай, когда до привоза полки пусты
+    //  полностью. Не каждый привоз — иначе лавка перестаёт быть надёжной
+    //  и игрок просто перестаёт в неё ходить.
+    if (tm_rng_int(&t->rng, 1, 100) <= TTRADE_CLEAR_PCT)
+    {
+        for (int i = 0; i < t->stock_count; i++)
+            t->stock[i].count = 0;
+
+        t->emptied_total++;
+        TLOG_INFO("привоз в «%s»: всё разобрали, полки пусты", t->title);
+        return true;
+    }
+
     int brought = 0;
 
     for (int i = 0; i < t->stock_count; i++)
     {
-        int add = t->restock_cap[i];
-        if (add <= 0) continue;
+        int cap = t->restock_cap[i];
+        if (cap <= 0) continue;
 
-        // Привоз ВОССТАНАВЛИВАЕТ запас, а не копит его.
+        //  ПРИВОЗ РАНДОМИЗИРУЕТСЯ, а не «доводится до изначального».
         //
-        //  Раньше здесь было «count += add»: если ничего не покупать, каждую
-        //  среду товар удваивался (4 -> 8 -> 12 …), и уже через месяц лавка
-        //  ломилась от бесполезных излишков. Теперь недельный запас
-        //  доводится до изначального: продал — привезут, не продал — лежит
-        //  столько же.
-        if (t->stock[i].count >= add) continue;
+        //  Сначала было «count += cap» — запас удваивался каждую неделю и
+        //  лавка ломилась от излишков. Потом — «довести до cap»: ровно и
+        //  предсказуемо, но к третьей неделе игрок знает наизусть, что
+        //  лежит справа, и перестаёт заходить смотреть. Теперь количество
+        //  каждый раз новое в диапазоне 45..100 % от исходного:
+        //  иногда густо, иногда полупусто — как у настоящего торгаша.
+        int target = cap/2 + tm_rng_int(&t->rng, 0, cap - cap/2);
 
-        add = add - t->stock[i].count;
+        if (target < 1 && cap > 0) target = 1;      // хоть одна штука, если бывает
+        if (t->stock[i].count >= target) continue;
+
+        int add = target - t->stock[i].count;
 
         t->stock[i].count += add;
         t->restock_total[i] += add;
         brought += add;
     }
 
+    // Привоз — это новый день: «скупку» за этот день уже не считаем
+    // отдельно, иначе в день привоза товар тут же убывал бы обратно.
+    t->last_day = weekday;
+
     if (brought > 0)
         TLOG_INFO("привоз в «%s»: %d штук", t->title, brought);
 
     return brought > 0;
+}
+
+//  День прошёл без привоза: часть товара «скупили».
+//
+//  Это НЕ наказание игроку: полки просто живут своей жизнью, и к концу
+//  недели они заметно беднее, чем в день привоза. Так визит «просто
+//  посмотреть» имеет смысл — ассортимент меняется и без тебя.
+bool ttrade_decay_day(TTrade *t, int weekday)
+{
+    if (!t) return false;
+
+    // Повторный вызов за тот же день ничего не делает: иначе товар убывал
+    // бы по разу на каждый кадр, где сменился день.
+    if (weekday == t->last_day) return false;
+
+    t->last_day = weekday;
+
+    // День привоза занят привозом — там своя логика.
+    if (t->restock_day != 0 && weekday == t->restock_day) return false;
+
+    int gone = 0;
+
+    for (int i = 0; i < t->stock_count; i++)
+    {
+        TShopItem *item = &t->stock[i];
+        if (item->count <= 0) continue;
+
+        //  Сколько «скупят» за день, зависит от размера партии, а не от
+        //  броска «да/нет». Первая версия бросала кубик на строку, и при
+        //  партии в 40 штук за неделю уходило 0-2: на глаз — не убывает
+        //  вовсе, хотя код работает. Теперь уходит 0..(партия/8) в день,
+        //  то есть за неделю полки беднеют примерно на треть — это видно.
+        int cap = t->restock_cap[i];
+        if (cap <= 0) cap = item->count;
+
+        int limit = cap/8;
+        if (limit < 1) limit = 1;
+
+        int take = tm_rng_int(&t->rng, 0, limit);
+        if (take > item->count) take = item->count;
+
+        item->count -= take;
+        gone += take;
+    }
+
+    if (gone > 0)
+        TLOG_INFO("в «%s» скупили %d штук (день %d)", t->title, gone, weekday);
+
+    return gone > 0;
 }
 
 int ttrade_stock_price(const TTrade *t, int index)

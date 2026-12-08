@@ -178,6 +178,8 @@ typedef enum { CAMERA_PERSPECTIVE = 0, CAMERA_ORTHOGRAPHIC } CameraProjection;
 #define KEY_F3 292
 #define KEY_F4 293
 #define KEY_F5 294
+#define KEY_F6 295
+#define KEY_F7 296
 #define KEY_F9 298
 #define KEY_F10 299
 #define KEY_F11 300

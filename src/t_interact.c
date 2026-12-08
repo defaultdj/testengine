@@ -151,6 +151,17 @@ float tinter_scar_alpha(const TInterObject *o)
     return 0.45f*s*s;      // гаснет не линейно: сначала чуть видно, потом нет
 }
 
+//  Насколько куст отрос заново: 0 — только показался, 1 — взрослый.
+//  Молодой куст нельзя ни увидеть нормально, ни сорвать: рвать то, что
+//  ещё не вышло из земли, — это не «сбор», а баг.
+float tinter_regrow_grow(const TInterObject *o)
+{
+    if (!o) return 0.0f;
+    if (o->kind != THING_PLANT) return 1.0f;      // не про растения — не мешаем
+
+    return o->regrow_grow;
+}
+
 //  Насколько куст уже вытянут из земли за время удержания.
 //
 //  Кривая не линейная: в начале трава сидит крепко и почти не идёт, к концу
@@ -232,6 +243,9 @@ bool tinter_unavailable_reason(const TInterObject *o, char *out, int cap)
             //  ждёт следующего дня. Слово «сорвано» игрок читал как
             //  «здесь больше ничего не будет», а это неправда.
             if (o->used) why = "растёт заново";
+            //  Только что выросший куст ещё выходит из земли: сорвать его
+            //  нельзя, и сказать об этом надо честно, а не молча отказать.
+            else if (o->regrow_grow < 1.0f) why = "ещё не выросло";
             break;
 
         case THING_CHEST:
@@ -368,6 +382,7 @@ int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *ite
         // а «вырос или нет» решится сравнением с текущим днём.
         o->regrow_day = in->day;
         o->pluck_scar = 0.0f;
+        o->regrow_grow = 1.0f;     // посаженный на карте куст — сразу взрослый
     }
 
     return in->object_count++;
@@ -578,6 +593,17 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             if (o->pluck_scar < 0.0f) o->pluck_scar = 0.0f;
         }
 
+        //  Молодой куст набирает рост. Именно ЗДЕСЬ, до всяких continue:
+        //  раньше этот блок стоял ниже, после `if (!o->used) continue`, и
+        //  куст, выросший вчера, застревал молодым навсегда — рвать его
+        //  было нельзя, а причина «ещё не выросло» висела вечно. Тест
+        //  поймал именно это (полдня роста = 0.00).
+        if (!o->used && o->regrow_grow < 1.0f)
+        {
+            o->regrow_grow += dt/TINTER_REGROW_GROW_SECONDS;
+            if (o->regrow_grow > 1.0f) o->regrow_grow = 1.0f;
+        }
+
         if (!o->used) continue;
 
         if (in->day != o->regrow_day)
@@ -585,8 +611,10 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             // День сменился (считаем «не тот день», а не «больше дня»:
             // неделя замыкается, и «сегодня меньше, чем вчера» — норма).
             o->used = false;
+            o->regrow_grow = 0.0f;     // выйдет из земли за пару секунд
             TLOG_INFO("выросло заново: %s (день %d)", o->name, in->day);
         }
+
     }
 
     update_animations(in, dt);

@@ -93,6 +93,9 @@ typedef struct TEngine {
     int         weekday_seen;     // какой день уже обработали (привоз)
     int         grew_quiet;       // сколько дней подряд не звучал рост травы
                                   // (чтобы шорох не повторялся каждую минуту)
+    float       day_shift;        // отладка: на сколько дней уже сдвинули время
+    float       day_fraction;     // 0 — утро, 1 — конец дня (для освещения)
+    bool        debug_clock;      // F6: показывать время суток
 
     char        root_dir[1024];     // где лежат config.ini и assets/
     char        level_path[1200];
@@ -242,13 +245,58 @@ static bool collide_world(const void *ctx, Vector3 pos, float radius)
 // Объявление и определение в одном месте: main() ниже по файлу, тест
 // линкуется с этим же кодом, а отдельный заголовок ради одной функции
 // заводить не хочется.
-int engine_weekday_for(float play_time);
+int   engine_weekday_for(float play_time);
+float engine_day_fraction(float play_time);
 
 int engine_weekday_for(float play_time)
 {
     if (play_time < 0.0f) play_time = 0.0f;
 
     return 1 + ((int)(play_time / ENGINE_DAY_LEN) % 7);
+}
+
+//  Насколько светло в этот момент дня (множитель к общей засветке).
+//
+//  Не «день/ночь» переключателем, а кривая: утро (0.0) — 0.92, разгар дня
+//  (0.45) — 1.05 (чуть ярче, чем утром), вечер (0.85) — 0.55, к концу дня
+//  (1.0) — 0.30. Ночь как отдельная фаза появится вместе с поверхностью;
+//  сейчас важно, что за восьмиминутный день видно, как он кончается.
+//
+//  Держим функцию отдельной и без побочных эффектов: её проверяет тест,
+//  а не «на глаз» по скриншоту (GPU у нас нет).
+float engine_day_light(float frac);
+float engine_day_light(float frac)
+{
+    if (frac < 0.0f) frac = 0.0f;
+    if (frac > 1.0f) frac = 1.0f;
+
+    //  Две прямые: от утра к полудню свет набирается, от полудня к концу
+    //  дня садится. Ломаная, а не синус: синус даёт «дрожание» у краёв,
+    //  а нам нужен ровный вечер, который заканчивается темнотой.
+    if (frac < 0.45f)
+    {
+        float u = frac/0.45f;
+        return 0.92f + 0.13f*u;
+    }
+
+    float u = (frac - 0.45f)/0.55f;          // 0 — полдень, 1 — конец дня
+    return 1.05f - 0.75f*u;
+}
+
+//  Сколько прошло ОТ НАЧАЛА текущего дня: 0 — утро, 1 — конец дня.
+//
+//  Нужно для смены суток: освещение плавно идёт от «дня» к «ночи», и по
+//  нему видно, что день кончается. Раньше время суток существовало только
+//  в отладочной строке — игра всегда выглядела одинаково.
+float engine_day_fraction(float play_time)
+{
+    if (play_time < 0.0f) play_time = 0.0f;
+
+    float f = fmodf(play_time, ENGINE_DAY_LEN)/ENGINE_DAY_LEN;
+
+    if (f < 0.0f) f += 1.0f;
+
+    return f;
 }
 
 // ---- Смерть игрока ---------------------------------------------------------
@@ -836,8 +884,14 @@ static bool engine_init(TEngine *e)
     // Привоз по средам: товар не бесконечный, но и не тупик.
     // Разобрал всё в среду — ждёшь следующую среду.
     ttrade_set_restock_day(&e->trade, 3);
+
+    //  Зерно прилавка — от времени запуска: в игре ассортимент должен быть
+    //  свой на партию, а в тестах остаётся фиксированное (см. ttrade_init).
+    ttrade_seed(&e->trade, (uint32_t)time(NULL) ^ 0x5157u);
     e->weekday = 1;
     e->weekday_seen = 1;
+    e->day_shift = 0.0f;
+    e->day_fraction = 0.0f;
 
     // Пропы (оружие, статуи) — из assets/level1.props, чтобы не лезть в код.
     // Если файла нет или модели ещё не экспортированы, движок поставит заглушку.
@@ -1086,6 +1140,28 @@ static void handle_input(TEngine *e)
     }
     if (IsKeyPressed(KEY_F3)) e->paused = false;
     if (IsKeyPressed(KEY_F4)) e->hud.show_stats = !e->hud.show_stats;
+
+    // ---- Отладка: время суток ---------------------------------------------
+    //  F6 — перевести игру на следующий день (проверить, как растёт трава,
+    //  как идёт свет, что делает торговец). F7 — назад на день, чтобы
+    //  сравнить два состояния подряд.
+    //
+    //  Почему сдвиг, а не «записать в день»: день считается из play_time,
+    //  и подмена одного числа оставила бы в игре ДВА источника времени.
+    //  Сдвиг — это «перевести часы», и всё, что зависит от дня (трава,
+    //  привоз, свет), переезжает вместе с ним, без отдельной правки.
+    if (IsKeyPressed(KEY_F6))
+    {
+        e->day_shift += 1.0f;
+        e->play_time = 0.0f;             // день начнётся с начала, а не с конца
+        thud_message(&e->hud, "день %d", engine_weekday_for(e->play_time + e->day_shift*ENGINE_DAY_LEN));
+    }
+    else if (IsKeyPressed(KEY_F7))
+    {
+        e->day_shift -= 1.0f;
+        e->play_time = 0.0f;
+        thud_message(&e->hud, "день %d", engine_weekday_for(e->play_time + e->day_shift*ENGINE_DAY_LEN));
+    }
     // ---- Отладка глазами ---------------------------------------------------
     //  F10 — панель «что видно», F12 — снимок экрана в shots/.
     //
@@ -1689,15 +1765,28 @@ static void engine_frame(TEngine *e)
         // с поверхностью (там небо и солнце), а сейчас день нужен для привоза
         // у торговца и для будущих событий «по средам».
         {
-            float t = e->play_time;
-            e->weekday = engine_weekday_for(t);
+            float t = e->play_time + e->day_shift*ENGINE_DAY_LEN;
+
+            e->weekday      = engine_weekday_for(t);
+            e->day_fraction = engine_day_fraction(t);
 
             if (e->weekday != e->weekday_seen)
             {
                 e->weekday_seen = e->weekday;
 
+                //  День привоза — привоз; любой другой день — «скупка»:
+                //  полки понемногу беднеют сами. Раньше товар стоял
+                //  нетронутым до среды, и прилавок был складом.
                 if (ttrade_restock_if(&e->trade, e->weekday))
-                    thud_message(&e->hud, "у торговца привоз");
+                {
+                    thud_message(&e->hud, e->trade.emptied_total > 0
+                                 ? "у торговца привоз (полки разобрали)"
+                                 : "у торговца привоз");
+                }
+                else
+                {
+                    ttrade_decay_day(&e->trade, e->weekday);
+                }
             }
 
             //  Грядкам нужен тот же день, что и торговцу: «выросло заново»
@@ -1705,7 +1794,7 @@ static void engine_frame(TEngine *e)
             //  Время внутри дня — для земли, которая остаётся после срыва.
             {
                 float day_len = ENGINE_DAY_LEN;
-                float in_day = fmodf(e->play_time, day_len);
+                float in_day = fmodf(e->play_time + e->day_shift*day_len, day_len);
                 if (in_day < 0.0f) in_day += day_len;
 
                 //  Звук роста: трава выросла заново — значит, пока мы не
@@ -1840,15 +1929,34 @@ static void engine_frame(TEngine *e)
         255
     };
 
+    // ---- Смена суток ------------------------------------------------------
+    //  Свет идёт по кривой дня: утро — обычный, середина дня — чуть ярче,
+    //  к концу дня садится «вечер», к началу следующего — самая темень.
+    //  Один множитель на всю сцену: игрок понимает, что день кончается,
+    //  не читая часов.
+    float day_light = engine_day_light(e->day_fraction);
+    float ambient = e->cfg.ambient*day_light;
+
+    //  Туман тоже темнеет вместе со светом — иначе «ночью» видно далеко
+    //  и светло, и смена суток не читается совсем.
+    {
+        float k = 0.45f + 0.55f*day_light;
+
+        fog_color.r = (unsigned char)(fog_color.r*k);
+        fog_color.g = (unsigned char)(fog_color.g*k);
+        fog_color.b = (unsigned char)(fog_color.b*k);
+    }
+
+    ClearBackground(fog_color);
+
     trend_begin_frame(&e->render, cam, fog_color,
                       e->cfg.fog_enabled ? e->cfg.fog_start : 100000.0f,
                       e->cfg.fog_enabled ? e->cfg.fog_end   : 100001.0f,
-                      e->cfg.ambient, e->cfg.specular, e->cfg.gamma,
+                      ambient, e->cfg.specular, e->cfg.gamma,
                       lights, light_count);
 
     // --- Отрисовка ------------------------------------------------------------
     BeginDrawing();
-    ClearBackground(fog_color);
 
     // Новый номер кадра для поз людей: этот кадр может нарисовать человека
     // дважды (снимок для пятна и экран) — поза должна быть одна.
@@ -2067,7 +2175,7 @@ static void engine_frame(TEngine *e)
              "yaw %.0f°  pitch %.0f°\n"
              "меши мира: %d   факелов: %d   света: %d   людей: %d/%d\n"
              "здоровье %.0f / %.0f  ран %d  гной %.2f  репутация %.0f\n"
-             "время %.0f с",
+             "время %.0f с   день %d %.0f%%  (свет %.2f)",
              GetFPS(), GetFrameTime()*1000.0f,
              e->freelook ? "  [СВОБОДНАЯ КАМЕРА — F2 чтобы вернуться]" : "",
              cx, cy, e->player.position.x, e->player.position.z,
@@ -2076,7 +2184,9 @@ static void engine_frame(TEngine *e)
              tnpc_loaded_count(&e->npcs), npc_count(e),
              e->health.hp, e->health.hp_max, e->health.wounds,
              thealth_dirt_total(&e->health), e->health.reputation,
-             e->play_time);
+             e->play_time,
+             e->weekday, (double)(e->day_fraction*100.0f),
+             (double)engine_day_light(e->day_fraction));
 
     thud_draw(&e->hud, stats, e->paused);
 

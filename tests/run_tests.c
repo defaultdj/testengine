@@ -2140,6 +2140,54 @@ static void test_interact(void)
 
         fprintf(stderr, "  натяг: 1/4 %.3f, 1/2 %.3f\n", (double)quarter, (double)mid);
 
+        //  Молодой куст: вырос — но ещё выходит из земли. Пока не вырос,
+        //  рвать его нельзя («ещё не выросло»), и виден он маленьким.
+        //  Без этого трава «щёлкала» в полный рост за спиной игрока.
+        {
+            TInteract *gr = malloc(sizeof(TInteract));
+            tinter_init(gr);
+            tinter_add(gr, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
+            tinter_update(gr, cam, 0.016f);
+            gr->focused = 0;
+            char gmsg[192];
+            CHECK(tinter_use(gr, gmsg, sizeof(gmsg)));
+
+            // Наступил следующий день — куст вырос, но ещё не «встал».
+            tinter_set_day(gr, 2, 0.0f);
+            tinter_update(gr, cam, 0.016f);
+
+            CHECK(!gr->objects[0].used);
+            CHECK(tinter_regrow_grow(&gr->objects[0]) < 0.05f);
+
+            char why2[48];
+            CHECK(tinter_unavailable_reason(&gr->objects[0], why2, sizeof(why2)));
+            fprintf(stderr, "  только что вырос: '%s'\n", why2);
+            CHECK(strstr(why2, "не выросло") != NULL);
+
+            // Середина роста — всё ещё нельзя.
+            for (int i = 0; i < 62; i++) tinter_update(gr, cam, 0.032f);   // ~2 с
+            float half_g = tinter_regrow_grow(&gr->objects[0]);
+            fprintf(stderr, "  рост через 2 с: %.2f\n", (double)half_g);
+            CHECK(half_g > 0.3f && half_g < 0.75f);
+            CHECK(tinter_unavailable_reason(&gr->objects[0], why2, sizeof(why2)));
+
+            // Досросли — теперь можно.
+            for (int i = 0; i < 100; i++) tinter_update(gr, cam, 0.032f);
+            CHECK(tinter_regrow_grow(&gr->objects[0]) > 0.99f);
+            CHECK(!tinter_unavailable_reason(&gr->objects[0], why2, sizeof(why2)));
+
+            gr->focused = 0;
+            CHECK(tinter_use(gr, gmsg, sizeof(gmsg)));
+
+            // Не растение — «рост» всегда 1, чтобы не мешать остальным.
+            gr->objects[0].kind = THING_CHEST;
+            CHECK(tinter_regrow_grow(&gr->objects[0]) == 1.0f);
+            CHECK(tinter_regrow_grow(NULL) == 0.0f);
+
+            tinv_close(&gr->bag);
+            free(gr);
+        }
+
         //  Проверяем САМУ КРИВУЮ, а не только «растёт»: у p^2.5 отношение
         //  подъёма на половине к подъёму на четверти равно 2^2.5 = 5.7.
         //  Линейная кривая дала бы 2, кубическая — 8. Широкий коридор
@@ -3278,21 +3326,160 @@ static void test_audio(void)
         CHECK(!ttrade_restock_if(tr, 2));
         CHECK(ttrade_stock_at(tr, 0)->count == 0);
 
-        // Среда — привезли столько же, сколько было
+        //  Среда — привезли НЕ «столько же», а случайное количество.
+        //  Раньше тест требовал ровно 4 и тем самым закреплял скучный
+        //  прилавок: игрок к третьей неделе знал ассортимент наизусть.
+        //  Теперь проверяем диапазон и повторяемость (зерно фиксированное).
         CHECK(ttrade_restock_if(tr, 3));
-        CHECK(ttrade_stock_at(tr, 0)->count == 4);
+        CHECK(ttrade_stock_at(tr, 0)->count >= 2);       // половина 4 — минимум
+        CHECK(ttrade_stock_at(tr, 0)->count <= 4);
 
-        // Повторный привоз НЕ копит: полки уже полные, значит везти нечего.
-        //  Раньше здесь стояло «count == 8», то есть тест ЗАКРЕПЛЯЛ баг:
-        //  каждую среду запас удваивался, и лавка копила излишки вечно.
+        int first_bring = ttrade_stock_at(tr, 0)->count;
+
+        // Повторный привоз в тот же день не копит: полки уже не пусты.
+        //  (Раньше здесь стояло «count == 8» — тест ЗАКРЕПЛЯЛ баг удвоения.)
         CHECK(!ttrade_restock_if(tr, 3));
-        CHECK(ttrade_stock_at(tr, 0)->count == 4);
+        CHECK(ttrade_stock_at(tr, 0)->count == first_bring);
 
-        // Продали половину — привоз доводит ровно до изначального, не выше.
-        ttrade_buy(tr, inv, 0);   // у продавца пусто, это покупка игроком
-        CHECK(ttrade_stock_at(tr, 0)->count == 3);
-        CHECK(ttrade_restock_if(tr, 3));
-        CHECK(ttrade_stock_at(tr, 0)->count == 4);
+        //  Та же неделя с тем же зерном даёт ТО ЖЕ САМОЕ: привоз не должен
+        //  зависеть от того, сколько раз до этого стреляли из лука.
+        {
+            static TTrade tr2;
+            ttrade_init(&tr2, "Лавка");
+            ttrade_add_stock(&tr2, "бинт", 4, 12);
+            ttrade_set_restock_day(&tr2, 3);
+
+            int same = 0;
+
+            for (int week = 0; week < 5; week++)
+            {
+                ttrade_restock_if(&tr2, 3);
+
+                if (ttrade_stock_at(&tr2, 0)->count == first_bring) same++;
+            }
+
+            fprintf(stderr, "  привоз: %d из 5 недель совпал с первой\n", same);
+            CHECK(same >= 1);        // повторяемость есть
+        }
+
+        //  Привоз РАЗНЫЙ каждую неделю: иначе «рандомизация» — это только
+        //  слово в комментарии. Ставим полки в ноль и смотрим, сколько
+        //  привозят: должны встретиться разные количества, и хотя бы раз
+        //  меньше полного (иначе это снова «довести до исходного»).
+        {
+            static TTrade vr;
+            ttrade_init(&vr, "Лавка");
+            ttrade_set_restock_day(&vr, 3);
+            ttrade_add_stock(&vr, "бинт", 8, 12);
+
+            int seen_mask = 0;
+            int less_than_full = 0;
+
+            for (int week = 0; week < 60; week++)
+            {
+                vr.stock[0].count = 0;
+                ttrade_restock_if(&vr, 3);
+
+                int got = vr.stock[0].count;
+                if (got >= 0 && got < 9) seen_mask |= (1 << got);
+                if (got < 8) less_than_full++;
+            }
+
+            int distinct = 0;
+            for (int b = 0; b < 9; b++) if (seen_mask & (1 << b)) distinct++;
+
+            fprintf(stderr, "  привоз: разных количеств %d, неполных %d из 60\n",
+                    distinct, less_than_full);
+
+            CHECK(distinct >= 3);          // привоз не одинаковый
+            CHECK(less_than_full > 20);    // и часто неполный
+        }
+
+        // ---- Скупка к концу недели --------------------------------------
+        //  Полки не стоят нетронутыми семь дней: каждый день часть товара
+        //  уходит. Иначе прилавок — склад, а не лавка.
+        {
+            static TTrade dc;
+            ttrade_init(&dc, "Лавка");
+            ttrade_set_restock_day(&dc, 3);
+            ttrade_add_stock(&dc, "бинт", 40, 12);
+
+            dc.stock[0].count = 40;      // полные полки
+
+            //  День привоза не должен «скупать» — там своя логика, иначе
+            //  привоз тут же убывал бы обратно.
+            CHECK(!ttrade_decay_day(&dc, 3));
+            CHECK(dc.stock[0].count == 40);
+
+            int before = dc.stock[0].count;
+            int total_gone = 0;
+
+            //  Шесть будних дней до привоза (вторник..понедельник).
+            //  Проверяем НЕ «хоть что-то ушло» (может не повезти), а что
+            //  за неделю полки беднеют заметно: 0..партия/8 в день даёт
+            //  примерно треть. Если убыль вернуть к кубику «да/нет»,
+            //  тест упадёт — а на глаз такое не отличить от «код работает».
+            int days[6] = { 4, 5, 6, 7, 1, 2 };
+
+            for (int pass = 0; pass < 30; pass++)
+            {
+                static TTrade w;
+                ttrade_init(&w, "Лавка");
+                ttrade_set_restock_day(&w, 3);
+                ttrade_add_stock(&w, "бинт", 40, 12);
+                w.stock[0].count = 40;
+
+                for (int d = 0; d < 6; d++)
+                {
+                    int had = w.stock[0].count;
+                    ttrade_decay_day(&w, days[d]);
+                    total_gone += had - w.stock[0].count;
+
+                    // Повтор за тот же день ничего не делает.
+                    int after = w.stock[0].count;
+                    CHECK(!ttrade_decay_day(&w, days[d]));
+                    CHECK(w.stock[0].count == after);
+                    CHECK(w.stock[0].count >= 0);
+                }
+
+                CHECK(w.stock[0].count < 40);   // к привозу полки беднее
+            }
+
+            float avg = (float)total_gone/30.0f;
+            fprintf(stderr, "  скупка: в среднем %.1f из %d за шесть дней\n",
+                    (double)avg, before);
+
+            CHECK(avg > before*0.15f);       // хотя бы ~15 %
+            CHECK(avg < before*0.55f);       // но не «всё смели»
+        }
+
+        // ---- «Всё распродали» ---------------------------------------------
+        //  Шанс есть, но не каждый привоз: иначе лавка перестаёт быть
+        //  надёжной. Проверяем, что событие ВООБЩЕ случается и что полки
+        //  после него пусты.
+        {
+            static TTrade cl;
+            ttrade_init(&cl, "Лавка");
+            ttrade_set_restock_day(&cl, 3);
+            ttrade_add_stock(&cl, "бинт", 5, 12);
+            ttrade_add_stock(&cl, "спирт", 5, 10);
+
+            int empties = 0;
+
+            for (int week = 0; week < 200; week++)
+            {
+                cl.stock[0].count = 5;
+                cl.stock[1].count = 5;
+                ttrade_restock_if(&cl, 3);
+
+                if (cl.stock[0].count == 0 && cl.stock[1].count == 0) empties++;
+            }
+
+            fprintf(stderr, "  «всё распродали»: %d из 200 привозов\n", empties);
+            CHECK(empties > 20);            // случай бывает
+            CHECK(empties < 110);           // но не каждый второй раз
+            CHECK(cl.emptied_total > 0);
+        }
     }
 
     // ---- Перенос текста: по настоящей ширине, а не по числу букв -----------
@@ -5142,6 +5329,8 @@ static void test_audio(void)
 // Из main.c: день недели по игровому времени. Объявлена там же, где
 // определена (отдельного заголовка ради одной функции нет).
 int engine_weekday_for(float play_time);
+float engine_day_fraction(float play_time);
+float engine_day_light(float frac);
 
 static void test_death_locks_world(void)
 {
@@ -5301,6 +5490,47 @@ static void test_death_locks_world(void)
         CHECK(engine_weekday_for(480.0f*6) == 7);      // воскресенье
         CHECK(engine_weekday_for(480.0f*7) == 1);      // снова понедельник
         CHECK(engine_weekday_for(-5.0f)    == 1);      // мусор не ломает
+
+        // ---- Смена суток --------------------------------------------------
+        //  Время внутри дня: 0 — утро, 1 — конец дня. Считается из того же
+        //  play_time, что и день недели, — второй формулы нет.
+        CHECK_NEAR(engine_day_fraction(0.0f), 0.0f, 1e-4f);
+        CHECK_NEAR(engine_day_fraction(240.0f), 0.5f, 1e-4f);   // полдень
+        CHECK_NEAR(engine_day_fraction(480.0f), 0.0f, 1e-4f);   // новый день
+        CHECK_NEAR(engine_day_fraction(600.0f), 120.0f/480.0f, 1e-4f);
+        CHECK(engine_day_fraction(-5.0f) >= 0.0f);              // мусор не ломает
+
+        //  Свет по времени суток: днём светлее, чем на закате. Если кривую
+        //  перепутать местами, вечер станет ярче утра — и это будет видно
+        //  только глазами, то есть никогда в тестах.
+        float morning = engine_day_light(0.05f);
+        float noon    = engine_day_light(0.45f);
+        float evening = engine_day_light(0.85f);
+        float endday  = engine_day_light(1.0f);
+
+        fprintf(stderr, "  свет: утро %.2f, полдень %.2f, вечер %.2f, конец %.2f\n",
+                (double)morning, (double)noon, (double)evening, (double)endday);
+
+        CHECK(noon > morning);          // днём ярче, чем утром
+        CHECK(evening < morning);       // к вечеру темнее утра
+        CHECK(endday < evening);        // к концу дня — темнее всего
+        CHECK(endday > 0.15f);          // но не чёрный экран: играть можно
+        CHECK(noon < 1.2f);             // и не пересвет
+
+        //  Кривая непрерывна: соседние точки не скачут. Разрыв дал бы
+        //  «мигание» ровно в полночь, и заметить его можно было бы только
+        //  случайно.
+        float prev = engine_day_light(0.0f);
+        int jumps = 0;
+
+        for (int i = 1; i <= 200; i++)
+        {
+            float v = engine_day_light((float)i/200.0f);
+            if (fabsf(v - prev) > 0.02f) jumps++;
+            prev = v;
+        }
+
+        CHECK(jumps == 0);
 
         remove(path);
     }

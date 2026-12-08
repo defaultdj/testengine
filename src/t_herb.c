@@ -421,12 +421,23 @@ static void herb_draw_one(const TInterObject *o, float time, float pluck, float 
     //  земля (therb_draw_pluck_scars), а сам куст исчезает.
     if (o->used && pluck <= 0.0f) return;
 
+    //  Только что выросший куст выходит из земли: масштаб от поля роста.
+    //  Без этого трава «щёлкала» в полный размер за спиной, и игрок видел
+    //  готовый куст там, где секунду назад было пусто.
+    float grow_k = 1.0f;
+
+    if (pluck <= 0.0f)
+    {
+        grow_k = tinter_regrow_grow(o);
+        if (grow_k <= 0.02f) return;             // ещё не показался
+    }
+
     // Куст теперь занимает тайл целиком (раньше в тайле была лишь
     // четвертинка картинки), поэтому высоту плейна уменьшаем: иначе
     // кустик травы вырастает в человеческий рост.
-    float h0 = o->size.y * 1.70f;
+    float h0 = o->size.y * 1.70f*grow_k;
 
-    float w = o->size.x * 1.45f;
+    float w = o->size.x * 1.45f*grow_k;
     float h = h0;
 
     float sway = sinf(time*1.3f + o->base.x*0.7f) * 4.0f * 3.14159f/180.0f;
