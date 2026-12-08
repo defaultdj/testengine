@@ -15,6 +15,9 @@
 #include "t_common.h"
 #include "t_interact.h"
 
+// Освободить сетку, шейдер и материал травы (вызывается при выходе).
+void therb_shutdown(void);
+
 // Текстура для травы (атлас спрайтов) и первый тайл травы в нём.
 // Вызывается один раз при загрузке.
 void therb_set_texture(Texture2D tex, int segment);

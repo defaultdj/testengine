@@ -3934,6 +3934,12 @@ int main(void)
     test_audio();
     test_engine_boot();
 
+    // Отпускаем всё, что накопила заглушка raylib (сохранённые меши и
+    // буферы атрибутов). Без этого ASan показывает утечки самой заглушки
+    // и прячет за ними утечки движка.
+    StubReleasePending();
+    StubResetWinding();
+
     fprintf(stderr, "\n=== итог: %d успешно, %d провалов ===\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

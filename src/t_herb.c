@@ -299,6 +299,28 @@ void therb_set_texture(Texture2D tex, int segment)
     herb_mesh_build();
 }
 
+// Освободить всё, что трава грузила сама: сетку креста, шейдер и материал.
+//
+//  Зачем отдельная функция: трава — единственный модуль, который грузит
+//  шейдер и меш статически, без структуры-владельца. Без этого при выходе
+//  оставались висеть VBO сетки, программа шейдера и массив карт материала
+//  (в тестах это ловит ASan, в игре — просто «не красиво» в отчёте утечек).
+void therb_shutdown(void)
+{
+    tmesh_unload(&g_herb_mesh);
+    g_herb_mesh_ready = false;
+
+    if (g_herb_material.maps) { free(g_herb_material.maps); g_herb_material.maps = NULL; }
+
+    if (g_herb_shader_ready) UnloadShader(g_herb_shader);
+    g_herb_shader = (Shader){ 0 };
+    g_herb_shader_ready = false;
+
+    g_herb_atlas = (Texture2D){ 0 };
+    g_herb_tex_ready = false;
+    g_herb_segment = 0;
+}
+
 // Для автотеста: сетка травы вообще создалась?
 bool therb_mesh_ready(void) { return g_herb_mesh_ready; }
 int  therb_mesh_triangles(void) { return g_herb_mesh.triangle_count; }

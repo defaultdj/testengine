@@ -509,6 +509,7 @@ const char *GetWorkingDirectory(void);
 // чтобы можно было проверить намотку граней (нормаль против обхода).
 int  StubCheckWinding(void);
 void StubResetWinding(void);
+void StubReleasePending(void);
 int  StubLoadedMeshCount(void);
 
 // Сколько раз мир рисовался БЕЗ индексов (rlDrawVertexArray).

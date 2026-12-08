@@ -559,9 +559,16 @@ static void keep_free_all(void)
         free(g_keep[i].verts);
         free(g_keep[i].normals);
         free(g_keep[i].indices);
+        free(g_keep[i].colors);
+        free(g_keep[i].uvs);
+
         g_keep[i].verts = NULL;
         g_keep[i].normals = NULL;
         g_keep[i].indices = NULL;
+        g_keep[i].colors = NULL;
+        g_keep[i].uvs = NULL;
+        g_keep[i].colors_bytes = 0;
+        g_keep[i].uvs_bytes = 0;
     }
     g_keep_count = 0;
 }
@@ -569,6 +576,14 @@ static void keep_free_all(void)
 void StubResetWinding(void)
 {
     keep_free_all();
+}
+
+// Освободить буферы «текущего» меша, которые заглушка ещё не успела
+// превратить в сохранённый меш. Нужно в конце прогона: иначе ASan считает
+// их утечкой самой заглушки.
+void StubReleasePending(void)
+{
+    pending_clear();
 }
 
 // Сколько вершин в меше пришли С ЦВЕТОМ (затенением). 0 — в шейдер ушёл

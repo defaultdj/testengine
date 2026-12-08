@@ -799,6 +799,7 @@ static void engine_shutdown(TEngine *e)
     tasset_shutdown(&e->assets);
     thud_shutdown(&e->hud);
     tworld_shutdown(&e->world);
+    therb_shutdown();
     tsprite_shutdown(&e->sprites);
     ttex_shutdown(&e->textures);
     trend_shutdown(&e->render);
