@@ -41,6 +41,7 @@ typedef struct TRenderState {
     int      loc_capture;
     int      loc_capture_rect;
     int      loc_capture_screen;
+    int      loc_capture_aspect;
 
     // «Материал по умолчанию» для процедурных мешей
     Material default_material;

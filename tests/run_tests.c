@@ -730,6 +730,37 @@ static void test_cctv(void)
         CHECK(s2.appear < 0.2f);
     }
 
+    // 2b. Снимок и пятно совпадают по месту.
+    //     Снимок берётся с запасом (область шире квадрата), поэтому в пятно
+    //     идёт СЕРЕДИНА текстуры. Ошибка здесь = крупные клетки стоят не
+    //     там, где были пиксели под ними, и лицо «съезжает» из пятна.
+    {
+        TCctv c;
+        memset(&c, 0, sizeof(c));
+        c.ready = true;
+
+        Rectangle box = { 200.0f, 100.0f, 80.0f, 80.0f };
+        Rectangle reg = tcctv_region_for(&c, box);
+
+        CHECK(reg.width > box.width);                       // запас есть
+        CHECK(fabsf(reg.width - box.width*(1.0f + TCCTV_REGION_MARGIN)) < 0.01f);
+
+        // Область центрирована на квадрате.
+        CHECK(fabsf((reg.x + reg.width*0.5f) - (box.x + box.width*0.5f)) < 0.01f);
+        CHECK(fabsf((reg.y + reg.height*0.5f) - (box.y + box.height*0.5f)) < 0.01f);
+
+        // Та же формула отступа, что в tcctv_draw: рисуем середину снимка.
+        float inset = 0.5f*(1.0f - 1.0f/(1.0f + TCCTV_REGION_MARGIN));
+        CHECK(inset > 0.0f && inset < 0.5f);
+
+        // Проверка «на числах»: голова 80 px, область 100 px, в середину
+        // текстуры 32 px попадает 32*(1-2*inset) = 25.6 px картинки, и это
+        // ровно 80 px экрана -> один крупный пиксель ~3.1 px экрана.
+        float used = (float)TCCTV_SOURCE_PX*(1.0f - 2.0f*inset);
+        CHECK(fabsf(used - 25.6f) < 0.2f);
+        CHECK(used > 16.0f);                                // не мыло
+    }
+
     // 3. Шея находится по самому узкому месту выше пояса.
     //    Ошибка здесь = поворачивается всё тело (шея на полу) или одна
     //    шляпа (шея под шляпой). Оба варианта уже были в игре.
@@ -786,6 +817,10 @@ static void test_cctv(void)
         // А снимок маленькой области экрана для пятна на лице — остался.
         CHECK(strstr(TR_WORLD_VS, "captureRect") != NULL);
         CHECK(strstr(TR_WORLD_VS, "captureScreen") != NULL);
+        // Снимок идёт в КВАДРАТНУЮ текстуру, проекция там по aspect 1.0.
+        // Без поправки лицо в пятне растянуто на aspect экрана.
+        CHECK(strstr(TR_WORLD_VS, "captureAspect") != NULL);
+        CHECK(strstr(TR_WORLD_VS, "ndc.x /= captureAspect") != NULL);
     }
 
     // 5. Кость головы и доворот: тут ошибка даёт вывернутую шею или

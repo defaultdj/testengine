@@ -34,6 +34,7 @@ bool trend_init(TRenderState *rs)
     rs->loc_capture        = GetShaderLocation(rs->world_shader, "capture");
     rs->loc_capture_rect   = GetShaderLocation(rs->world_shader, "captureRect");
     rs->loc_capture_screen = GetShaderLocation(rs->world_shader, "captureScreen");
+    rs->loc_capture_aspect = GetShaderLocation(rs->world_shader, "captureAspect");
 
     char name[32];
     for (int i = 0; i < TR_MAX_LIGHTS; i++)
@@ -147,4 +148,11 @@ void trend_set_capture(TRenderState *rs, bool on, Rectangle rect,
 
     if (rs->loc_capture_screen != -1)
         SetShaderValue(rs->world_shader, rs->loc_capture_screen, sc, SHADER_UNIFORM_VEC2);
+
+    // Отношение сторон ЭКРАНА: снимок рисуется в квадратную текстуру, и её
+    // проекция считается по aspect 1.0 — без этой поправки лицо в пятне
+    // растягивается по горизонтали ровно на aspect экрана.
+    float aspect = (screen_h > 0.5f) ? (screen_w/screen_h) : 1.0f;
+    if (rs->loc_capture_aspect != -1)
+        SetShaderValue(rs->world_shader, rs->loc_capture_aspect, &aspect, SHADER_UNIFORM_FLOAT);
 }

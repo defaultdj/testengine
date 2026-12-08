@@ -1567,8 +1567,10 @@ static void engine_frame(TEngine *e)
         //  Люди рисуются с тем же dt, что и на экране, поэтому поза у них
         //  та же: доворот головы посчитан чуть раньше (в tinter_update) и
         //  лежит в кэше позы.
+        //  Траву в снимок НЕ рисуем: у неё свой шейдер, о снимке она не
+        //  знает и легла бы в квадрат по обычной проекции — мусорными
+        //  пятнами поверх лица. Для пятна важен человек, а не трава.
         tworld_draw(&e->world);
-        tinter_draw_plants(&e->interact, cam, e->play_time);
         tinter_draw(&e->interact, e->player.position);
         tinter_draw_people(&e->interact, &e->npcs, e->player.position, 0.0f, cam);
         tasset_draw(&e->assets);

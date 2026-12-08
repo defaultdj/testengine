@@ -101,13 +101,10 @@ Rectangle tcctv_region_for(const TCctv *c, Rectangle box)
 
     if (!c || box.width < 1.0f) return zero;
 
-    // Квадрат вокруг головы — пятно плюс 25% запаса: снимок берётся с
+    // Квадрат вокруг головы — пятно плюс запас: снимок берётся с
     // окружением, иначе на краях пятна появляется растянутая кайма.
-    //
-    //  Без запаса снимок приходился РОВНО на границу области, и шейдер
-    //  выкидывал почти всё: в 32x32 оставалась одна полоска. Запас должен
-    //  быть, но небольшой: слишком большой размывает пятно изнутри.
-    float side = box.width*1.25f;
+    // Запас небольшой: слишком большой размывает пятно изнутри.
+    float side = box.width*(1.0f + TCCTV_REGION_MARGIN);
 
     Rectangle r = { box.x + box.width*0.5f - side*0.5f,
                     box.y + box.height*0.5f - side*0.5f, side, side };
@@ -197,12 +194,24 @@ void tcctv_draw(const TCctv *c)
         c->box.height*s
     };
 
+    // Снимок берётся с запасом 25% (см. tcctv_region_for): в текстуру
+    // попадает кусок ШИРЕ квадрата. Значит рисуем не всю текстуру, а её
+    // середину — ровно ту часть, что соответствует квадрату. Иначе пятно
+    // показывало кадр, уменьшенный в 1.25 раза, и «пиксели» стояли не на
+    // тех местах, где были пиксели под ними.
+    float inset = 0.5f*(1.0f - 1.0f/(1.0f + TCCTV_REGION_MARGIN));
+    if (inset < 0.0f) inset = 0.0f;
+    if (inset > 0.45f) inset = 0.45f;
+
+    float tw = (float)c->target.texture.width;
+    float th = (float)c->target.texture.height;
+
     // Источник перевёрнут по Y: у render-texture в OpenGL начало координат
     // внизу, у raylib — вверху. Без переворота пятно покажет перевёрнутый
     // кадр (проверено: лицо приходило вверх ногами).
-    Rectangle src = { 0.0f, 0.0f,
-                      (float)c->target.texture.width,
-                      -(float)c->target.texture.height };
+    Rectangle src = { tw*inset, th*inset,
+                      tw*(1.0f - inset*2.0f),
+                      -th*(1.0f - inset*2.0f) };
 
     DrawTexturePro(c->target.texture, src, dst, (Vector2){ 0, 0 }, 0.0f,
                    (Color){ 255, 255, 255, (unsigned char)(255.0f*k) });
