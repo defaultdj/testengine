@@ -5,7 +5,7 @@
 #      make run          — собрать и запустить демо
 #      make              — только собрать (build/testengine)
 #      make clean        — удалить артефакты сборки
-#      make check        — автотесты без окна и GPU (1906 проверок)
+#      make check        — автотесты без окна и GPU (1930 проверок)
 #      make syntax       — синтаксис против НАСТОЯЩИХ заголовков raylib
 #      make editor-setup — подключить уровень к TrenchBroom
 #      make check-asan   — то же с проверкой памяти

@@ -324,9 +324,9 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
             "Shift — бежать",
             "мышь  — осмотреться",
             "E     — взять / сорвать / открыть / поговорить",
+            "        у торговца полки — из разговора, а не клавишей",
             "I     — сумка (ПКМ по вещи — меню)",
             "Tab   — сумка (то же, что I)",
-            "Q     — поговорить с торговцем (E у него — прилавок)",
             "F1    — эта справка",
             "F2    — свободная камера (полёт)",
             "F3    — снять паузу",
@@ -755,50 +755,6 @@ void thud_draw_text(const char *text, Vector2 pos, float size, Color color)
 {
     if (!text || !text[0]) return;
     draw_text_shadow(thud_font(), text, pos, size, color);
-}
-
-// -----------------------------------------------------------------------------
-//  «Знакомый» счётчик в углу
-// -----------------------------------------------------------------------------
-//  В играх эпохи Source число здоровья/патронов висело в углу крупно,
-//  с полупрозрачной подложкой. Делаем то же, но со своей пиктограммой.
-void thud_draw_counter(const char *label, int value, int max_value,
-                       Vector2 pos, float size, Color color, float alpha)
-{
-    if (alpha <= 0.01f) return;
-    if (!thud_font_ready()) return;
-
-    unsigned char a = (unsigned char)(alpha*255.0f);
-
-    char text[64];
-    if (max_value > 0) snprintf(text, sizeof(text), "%d", value);
-    else               snprintf(text, sizeof(text), "%d", value);
-
-    Vector2 m = MeasureTextEx(thud_font(), text, size, 1.0f);
-
-    float pad = size*0.28f;
-    float w = m.x + pad*2.0f + size*0.9f;
-    float h = size + pad*1.1f;
-
-    DrawRectangle((int)(pos.x - pad), (int)(pos.y - pad*0.55f), (int)w, (int)h,
-                  (Color){ 10, 10, 12, (unsigned char)(a*150/255) });
-
-    Color icon_c = { color.r, color.g, color.b, a };
-    DrawRectangleLines((int)(pos.x - pad), (int)(pos.y - pad*0.55f), (int)w, (int)h,
-                       (Color){ color.r, color.g, color.b, (unsigned char)(a*90/255) });
-
-    // Пиктограмма слева
-    thud_draw_icon(THUD_ICON_HEALTH, (Vector2){ pos.x + 2.0f, pos.y + 1.0f }, size*0.62f, icon_c);
-
-    Color text_c = { color.r, color.g, color.b, a };
-    draw_text_shadow(thud_font(), text,
-                     (Vector2){ pos.x + size*0.85f, pos.y }, size, text_c);
-
-    // Подпись — мелко сверху
-    if (label && label[0])
-        draw_text_shadow(thud_font(), label,
-                         (Vector2){ pos.x - pad + 2.0f, pos.y - pad*0.55f - 15.0f },
-                         13.0f, (Color){ 180, 172, 150, (unsigned char)(a*180/255) });
 }
 
 // -----------------------------------------------------------------------------

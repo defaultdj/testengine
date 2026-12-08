@@ -113,10 +113,9 @@ Font  thud_font(void);
 // Нарисовать текст с тенью любым размером — общая функция для диалогов.
 void  thud_draw_text(const char *text, Vector2 pos, float size, Color color);
 
-// Крупное число в углу, как счётчик здоровья в играх 2004 года.
-// Появляется только когда меняется, потом держится пару секунд.
-void  thud_draw_counter(const char *label, int value, int max_value,
-                        Vector2 pos, float size, Color color, float alpha);
+//  thud_draw_counter убран: крупное число здоровья в углу дублировало
+//  полоску здоровья (t_health.c) и закрывало обзор. Если понадобится снова —
+//  это была пиктограмма + число на подложке, 30 строк.
 
 // Значок: простая пиктограмма из линий (без картинок в репозитории).
 typedef enum {

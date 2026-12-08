@@ -842,23 +842,48 @@ static void tnpc_pose_local(TNpcModel *m, float frame)
 
 // Повернуть голову: кость головы и всё её потомство крутятся вокруг шеи.
 //
-//  Точка вращения — САМА КОСТЬ ГОЛОВЫ, а не середина роста. Кость стоит
-//  там, где шея переходит в голову, поэтому поворот вокруг неё не тянет
-//  шею в сторону: она остаётся на месте, а голова поворачивается вокруг
-//  своего основания — как у человека.
+//  Точка вращения — ШЕЯ, а не «где стоит кость головы в матрице».
+//
+//  ГДЕ БЫЛА ОШИБКА (и почему головы «становились как у змей»):
+//  за точку вращения брали перенос из готовой костяной матрицы — а там
+//  сидит inverse-bind. Для этих моделей inverse-bind головы содержит сдвиг
+//  ≈1.59 м ВНИЗ (это компенсация мировой привязки, а не положение головы).
+//  Голова начинала крутиться вокруг точки у колен: с шеей она не связана,
+//  поэтому уезжала по дуге вбок и вверх — со стороны это и есть «змеиная
+//  шея». Проверяется автотестом: вершины головы обязаны крутиться вокруг
+//  точки, которая остаётся НА МЕСТЕ.
+//
+//  Теперь точка вращения — положение кости-РОДИТЕЛЯ (шеи) у ЭТОГО
+//  человека, с учётом анимации. Шея — жёсткое звено, она не поворачивается,
+//  поэтому её точка неподвижна, и голова вращается вокруг своего основания,
+//  как у человека.
 //
 //  Потомство (глаза, волосы, челюсть — если экспортёр сделал их отдельными
 //  костями) получает тот же поворот СЛЕВА: поворот вокруг общей точки
 //  действует на всю жёсткую группу одинаково.
+Vector3 tnpc_head_pivot(const TNpcModel *m)
+{
+    if (!m || m->head_bone < 0 || !m->bone_matrices) return (Vector3){ 0 };
+
+    int pivot_bone = (m->head_bone_parent >= 0 &&
+                      m->head_bone_parent < (int)m->model.skeleton.boneCount)
+                     ? m->head_bone_parent
+                     : m->head_bone;
+
+    const Matrix *bm = &m->bone_matrices[pivot_bone];
+
+    return (Vector3){ bm->m12, bm->m13, bm->m14 };
+}
+
 static void tnpc_turn_head(TNpcModel *m, float turn_rad)
 {
     if (m->head_bone < 0 || !m->bone_matrices) return;
     if (fabsf(turn_rad) < 1e-5f) return;
 
     Matrix *bm = m->bone_matrices;
-    Matrix pivot = bm[m->head_bone];
 
-    Vector3 p = { pivot.m12, pivot.m13, pivot.m14 };
+    // Точка вращения — шея (родитель головы), см. tnpc_head_pivot.
+    Vector3 p = tnpc_head_pivot(m);
 
     // ВНИМАНИЕ НА ПОРЯДОК. raymath считает векторы строками: v' = v*M, и
     // MatrixMultiply(A, B) — это «сначала A, потом B». Поворот вокруг точки
@@ -1103,19 +1128,63 @@ Matrix tnpc_model_matrix(const TNpcModel *role, Vector3 position, float yaw)
         MatrixTranslate(position.x, position.y + lift, position.z));
 }
 
-// Насколько довернуть ГОЛОВУ относительно тела, в пределах, при которых
-// ещё не сова. Вынесено наружу ради теста: тут легко получить вывернутую
-// шею на 180°.
+// Насколько довернуть ГОЛОВУ на игрока, в градусах, в пределах живого
+// человека.
+//
+//  Раньше было жёстких 75°, и на этом всё заканчивалось: человек в двух
+//  метрах сбоку «провожал взглядом» до предела — и продолжал стоять
+//  спиной, глядя в стену. Шея выворачивалась на 75°, тело не двигалось.
+//
+//  Теперь так: пока игрок в пределах TINTER_HEAD_MAX_DEG — крутится только
+//  голова. Дальше — голова упирается в предел, а ТЕЛО (и вместе с ним
+//  голова) доворачивается на остаток, но самое большее до TINTER_BODY_MAX_DEG
+//  (чуть меньше 180°: человек в шаге от того, чтобы встать к вам лицом).
+//
+//  Так игрок видит, что на него СОБИРАЮТСЯ посмотреть, и ему не приходится
+//  обходить человека с другой стороны, чтобы тот повернулся.
+//
+//  Порядок важен: тело поворачивается ДОСЧИТЫВАНИЕМ к o->yaw (см.
+//  tinter_people_update), а голова внутри него доворачивается на
+//  TINTER_HEAD_MAX_DEG — то есть абсолютный угол на игрока сохраняется.
+#define TINTER_HEAD_MAX_DEG  65.0f
+#define TINTER_BODY_MAX_DEG  80.0f
+
+static float wrap_pi(float a)
+{
+    while (a >  3.14159265f) a -= 6.28318531f;
+    while (a < -3.14159265f) a += 6.28318531f;
+    return a;
+}
+
+// Куда повернуть тело из позы покоя, чтобы человек встал лицом к игроку.
+float tnpc_body_turn(float head_yaw, float body_yaw)
+{
+    const float head_max = TINTER_HEAD_MAX_DEG*DEG2RAD;
+    const float body_max = TINTER_BODY_MAX_DEG*DEG2RAD;
+
+    float d = wrap_pi(head_yaw - body_yaw);
+
+    // Тело берёт на себя всё, что голова не может свернуть, но не больше
+    // своего предела. Если голова справляется — тело стоит.
+    float body = 0.0f;
+    if (d > head_max) body = d - head_max;
+    else if (d < -head_max) body = d + head_max;
+
+    if (body >  body_max) body =  body_max;
+    if (body < -body_max) body = -body_max;
+
+    return body;
+}
+
+// Насколько довернуть ГОЛОВУ внутри уже повёрнутого тела.
 float tnpc_head_turn(float head_yaw, float body_yaw)
 {
-    float d = head_yaw - body_yaw;
+    float d = wrap_pi(head_yaw - body_yaw);
 
-    while (d >  3.14159265f) d -= 6.28318531f;
-    while (d < -3.14159265f) d += 6.28318531f;
+    const float head_max = TINTER_HEAD_MAX_DEG*DEG2RAD;
 
-    const float max_turn = 1.31f;      // 75°
-    if (d >  max_turn) d =  max_turn;
-    if (d < -max_turn) d = -max_turn;
+    if (d >  head_max) d =  head_max;
+    if (d < -head_max) d = -head_max;
 
     return d;
 }

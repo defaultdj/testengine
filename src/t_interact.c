@@ -52,6 +52,10 @@ static const char *tinter_title_case(const char *src)
 static float face[TINTER_MAX_OBJECTS];
 static bool  face_ready[TINTER_MAX_OBJECTS];
 
+// Насколько ТЕЛО уже довернулось к игроку (радианы, от o->yaw). Отдельно от
+// face: голова может смотреть на игрока, а тело ещё стоять, и наоборот.
+static float body_face[TINTER_MAX_OBJECTS];
+
 void tinter_init(TInteract *in)
 {
     if (!in) return;
@@ -61,6 +65,7 @@ void tinter_init(TInteract *in)
     for (int i = 0; i < TINTER_MAX_OBJECTS; i++)
     {
         face[i] = 0.0f;
+        body_face[i] = 0.0f;
         face_ready[i] = false;
     }
 
@@ -668,18 +673,16 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             case THING_DOOR:    verb = "открыть дверь"; break;
             case THING_NOTE:    verb = "прочитать"; break;
             case THING_NPC:
-                // У торговца не «поговорить», а «торговать». Если у него
-                // есть и разговор — подсказываем оба действия.
+                // У человека всегда одно действие — «поговорить». Даже у
+                // торговца: полки открываются из разговора (шаг
+                // «торговать» ставит want_trade), а не отдельной клавишей.
                 //
-                // Клавиша именно Q: Shift — это бег, и раньше подсказка
-                // обещала «поговорить» тем, чего в коде не было (разговор
-                // у торговца открывался только по Q, а он был недостижим).
-                if (o->shop[0] && o->dialog[0])
-                    verb = "торговать (Q — поговорить)";
-                else if (o->shop[0])
-                    verb = "торговать";
-                else
-                    verb = "поговорить";
+                //  Раньше здесь обещалось «торговать (Q — поговорить)», и
+                //  это было враньё в двух местах сразу: Q открывал как раз
+                //  разговор, а прилавок — E. Подсказка должна называть то,
+                //  что произойдёт.
+                (void)o->shop;
+                verb = "поговорить";
                 break;
             default: break;
         }
@@ -1164,6 +1167,7 @@ void tinter_people_update(TInteract *in, TNpcSet *set, Vector3 player_pos, float
         {
             face[i] = o->yaw;       // стартуем с «как поставлено», без рывка
             face_ready[i] = true;
+            body_face[i] = 0.0f;    // и тело тоже не довёрнуто
         }
 
         // Угол «через -π» не должен крутить человека полным оборотом.
@@ -1172,6 +1176,19 @@ void tinter_people_update(TInteract *in, TNpcSet *set, Vector3 player_pos, float
         while (d < -3.14159265f) d += 6.28318531f;
 
         face[i] += d * (dt > 0.0f ? (dt*6.0f > 1.0f ? 1.0f : dt*6.0f) : 0.0f);
+
+        // ТЕЛО доворачивается вслед за головой, но только на то, что голова
+        // уже не может взять на себя (см. tnpc_body_turn). Иначе человек
+        // сбоку так и оставался спиной, выворачивая шею до предела.
+        //
+        //  Предел меньше 180° намеренно: человек рядом должен СОБИРАТЬСЯ
+        //  посмотреть, а не щёлкать лицом к игроку, как башня.
+        float want_body = tnpc_body_turn(face[i], o->yaw);
+
+        // Сглаживаем и тело — иначе на границе «голова уже не может» оно
+        // дёргалось бы рывком.
+        float bd = want_body - body_face[i];
+        body_face[i] += bd * (dt > 0.0f ? (dt*4.0f > 1.0f ? 1.0f : dt*4.0f) : 0.0f);
     }
 }
 
@@ -1205,8 +1222,10 @@ void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos,
         // (face[i]) — доворот делает tnpc_draw, вокруг шеи и не больше 75°.
         // Номер кадра — чтобы второй проход (снимок для пятна) не получил
         // закэшированную позу от первого. Один и тот же кадр — одна поза.
-        tnpc_draw_ex(set, role, o->position, o->yaw, cloth, skin, face[i], &cam,
-                     tnpc_frame_id());
+        // Тело — «как поставлено по карте» плюс доворот к игроку; голова —
+        // внутри тела, на свой предел (см. tnpc_head_turn / tnpc_body_turn).
+        tnpc_draw_ex(set, role, o->position, o->yaw + body_face[i],
+                     cloth, skin, face[i], &cam, tnpc_frame_id());
     }
 }
 

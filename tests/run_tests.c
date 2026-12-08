@@ -712,6 +712,20 @@ static void test_cctv(void)
 {
     fprintf(stderr, "\n[камера: пиксели лица]\n");
 
+    // Пикселизация лица ВЫКЛЮЧЕНА по просьбе игрока (квадрат ложился на
+    // шляпу и подбородок, а не на лицо). Пока выключатель в 0, снимок кадра
+    // не начинается и квадрат не рисуется — проверяем именно это, а не
+    // наличие кода: формулы ниже живут для дня, когда эффект переделают.
+#if !TCCTV_FACE_PIXELS_ENABLED
+    {
+        TCctv off;
+        tcctv_init(&off);
+        CHECK(!tcctv_capture_begin(&off));       // лишнего прохода по миру нет
+        fprintf(stderr, "  пиксели лица выключены — квадрат не рисуется\n");
+        tcctv_shutdown(&off);
+    }
+#endif
+
     Camera3D cam;
     memset(&cam, 0, sizeof(cam));
     cam.position = (Vector3){ 0.0f, 1.6f, 0.0f };
@@ -936,14 +950,86 @@ static void test_cctv(void)
         CHECK(tnpc_find_head_bone(&m) == 1);
         snprintf(bones[1].name, sizeof(bones[1].name), "Head");
 
-        // Доворот зажат в ±75°: больше — уже сова.
+        // Голова зажата в ±65°: больше — уже сова. Всё, что не влезает,
+        // берёт на себя ТЕЛО (tnpc_body_turn), иначе человек так и стоял бы
+        // спиной, выворачивая шею.
+        const float head_max = 65.0f*DEG2RAD;
+
         CHECK(fabsf(tnpc_head_turn(0.2f, 0.0f) - 0.2f) < 1e-4f);
-        CHECK(fabsf(tnpc_head_turn(3.0f, 0.0f) - 1.31f) < 1e-3f);
-        CHECK(fabsf(tnpc_head_turn(-3.0f, 0.0f) + 1.31f) < 1e-3f);
+        CHECK(fabsf(tnpc_head_turn(3.0f, 0.0f) - head_max) < 1e-3f);
+        CHECK(fabsf(tnpc_head_turn(-3.0f, 0.0f) + head_max) < 1e-3f);
 
         // Через -π не должно быть оборота «на 350 градусов».
         float d = tnpc_head_turn(3.0f, -3.0f);
         CHECK(fabsf(d) < 0.5f);          // ~16°, а не 344° через весь круг
+
+        // ---- Тело доворачивается, когда голова уже не может --------------
+        const float body_max = 80.0f*DEG2RAD;
+
+        // Игрок прямо перед человеком: тело стоит.
+        CHECK(fabsf(tnpc_body_turn(0.3f, 0.0f)) < 1e-4f);
+
+        // Игрок в 90° сбоку: голова берёт 65°, тело — остальные 25°.
+        float body = tnpc_body_turn(90.0f*DEG2RAD, 0.0f);
+        CHECK(fabsf(body - (90.0f - 65.0f)*DEG2RAD) < 1e-3f);
+
+        // Игрок за спиной (180°): голова 65°, тело упирается в 80°.
+        // В сумме 145°, то есть человек почти развернулся — и видно, что он
+        // «собирается» посмотреть.
+        body = tnpc_body_turn(3.14159265f, 0.0f);
+        CHECK(fabsf(body - body_max) < 1e-3f);
+        CHECK(fabsf(tnpc_head_turn(3.14159265f, body) - head_max) < 1e-3f);
+
+        // Тело берёт на себя РОВНО остаток: сумма «тело+голова» и есть угол
+        // на игрока (пока он не упирается в предел тела).
+        {
+            float want = 100.0f*DEG2RAD;
+            float b = tnpc_body_turn(want, 0.0f);
+            float h = tnpc_head_turn(want, b);
+            CHECK(fabsf((b + h) - want) < 1e-3f);
+        }
+
+        // Отрицательные углы симметричны.
+        CHECK(fabsf(tnpc_body_turn(-90.0f*DEG2RAD, 0.0f) + (90.0f - 65.0f)*DEG2RAD) < 1e-3f);
+
+        // ---- Точка вращения головы — ШЕЯ, а не inverse-bind --------------
+        //  Здесь была «змеиная голова»: за точку брали перенос из готовой
+        //  костяной матрицы, а в нём сидит inverse-bind. У моделей из набора
+        //  это сдвиг ≈1.59 м ВНИЗ — голова крутилась вокруг колен и уезжала
+        //  по дуге, шея тянулась.
+        //
+        //  Проверяем не константу, а связь: точка вращения головы равна
+        //  положению кости-РОДИТЕЛЯ в той же матрице.
+        {
+            Matrix *bm = calloc(8, sizeof(Matrix));
+            TNpcModel *mm = malloc(sizeof(TNpcModel));
+            memset(mm, 0, sizeof(*mm));
+
+            mm->bone_matrices = bm;
+            mm->model.skeleton.boneCount = 8;
+            mm->head_bone = 3;
+            mm->head_bone_parent = 2;
+
+            // Родитель (шея) стоит на 1.45 м, голова «по матрице» — на
+            // 1.59 м ниже нуля (как в настоящем glTF с inverse-bind).
+            bm[2] = MatrixTranslate(0.0f, 1.45f, 0.0f);
+            bm[3] = MatrixTranslate(0.0f, -1.587f, 0.0f);
+
+            Vector3 p = tnpc_head_pivot(mm);
+
+            fprintf(stderr, "  точка вращения головы: y %.3f (шея на 1.450)\n",
+                    (double)p.y);
+            CHECK(fabsf(p.y - 1.45f) < 1e-3f);     // шея, а не -1.587
+            CHECK(fabsf(p.x) < 1e-4f && fabsf(p.z) < 1e-4f);
+
+            // Нет родителя — крутим вокруг самой головы, но не вокруг мусора.
+            mm->head_bone_parent = -1;
+            bm[3] = MatrixTranslate(0.0f, 1.60f, 0.0f);
+            CHECK(fabsf(tnpc_head_pivot(mm).y - 1.60f) < 1e-3f);
+
+            free(mm);
+            free(bm);
+        }
 
         // Голова находилась по шву скелета, а не по высоте: центр — по
         // вершинам с весом на кость Head.
@@ -1387,6 +1473,33 @@ static void test_interact(void)
     CHECK(tinter_prompt(&in)[0] != '\0');
     fprintf(stderr, "  подсказка: '%s'\n", tinter_prompt(&in));
 
+    // 1b. Подсказка у торговца зовёт «поговорить», а не «торговать (Q…)».
+    //     Полки открываются ИЗ разговора (want_trade), отдельной клавиши нет:
+    //     раньше подсказка обещала Q, а прилавок висел на E — враньё в двух
+    //     местах сразу. Проверяем боевую функцию, которой рисуется плашка.
+    {
+        TInteract *shop_in = malloc(sizeof(TInteract));
+        tinter_init(shop_in);
+
+        int merchant = tinter_add(shop_in, THING_NPC, (Vector3){ 0.0f, 0.0f, -1.2f }, "", 0);
+        CHECK(merchant == 0);
+
+        // У торговца есть и прилавок, и диалог — прежний повод для «Q».
+        snprintf(shop_in->objects[0].shop, sizeof(shop_in->objects[0].shop), "лавка");
+        snprintf(shop_in->objects[0].dialog, sizeof(shop_in->objects[0].dialog), "торговец");
+
+        tinter_update(shop_in, cam, 0.016f);
+        CHECK(shop_in->focused == merchant);
+
+        fprintf(stderr, "  подсказка у торговца: '%s'\n", tinter_prompt(shop_in));
+        CHECK(strstr(tinter_prompt(shop_in), "поговорить") != NULL);
+        CHECK(strstr(tinter_prompt(shop_in), "Q") == NULL);        // клавиши Q больше нет
+        CHECK(strstr(tinter_prompt(shop_in), "торговать") == NULL);
+
+        tinv_close(&shop_in->bag);
+        free(shop_in);
+    }
+
     // 2. Открываем: монеты попадают в сумку
     char msg[192];
     CHECK(tinter_use(&in, msg, sizeof(msg)));
@@ -1755,6 +1868,58 @@ static void test_dialogs(void)
     // Esc — закрыть
     tdialog_close(st);
     CHECK(!st->open);
+
+    // ---- Магазин на живом диалоге: путь E -> разговор -> полки ----------
+    //  Берём НАСТОЯЩИЙ assets/dialogs/npc.txt: раньше полки открывались
+    //  прямо по E (ttrade_open), и до разговора дело не доходило — файл
+    //  диалога у торговца был мёртвым грузом. Теперь единственный путь в
+    //  магазин — шаг «торговать» внутри разговора.
+    {
+        TDialogBank *live = malloc(sizeof(TDialogBank));
+        TQuests     *lq   = malloc(sizeof(TQuests));
+        TInteract   *lbag = malloc(sizeof(TInteract));
+        TDialogState *lst = malloc(sizeof(TDialogState));
+
+        char lerr[256];
+        CHECK(tdialog_load(live, "assets/dialogs/npc.txt", lerr, sizeof(lerr)));
+        tquests_init(lq);
+        tinter_init(lbag);
+
+        // Торговец есть на карте (иначе прилавок некому открыть).
+        tinter_add(lbag, THING_NPC, (Vector3){ 0.8f, 0.0f, 4.2f }, "", 0);
+        snprintf(lbag->objects[0].shop, sizeof(lbag->objects[0].shop), "лавка");
+        snprintf(lbag->objects[0].dialog, sizeof(lbag->objects[0].dialog), "торговец");
+        snprintf(lbag->objects[0].name, sizeof(lbag->objects[0].name), "Торговец");
+
+        // Нажали E у торговца: должен открыться РАЗГОВОР, а не прилавок.
+        CHECK(tdialog_open_for(lst, live, "торговец", "Торговец", "начать"));
+        CHECK(lst->open);
+        CHECK(!lst->want_trade);      // полки сами не открываются
+
+        // «Что почём?» -> «товар», «Покажи полки.» -> «торговать», E -> флаг.
+        tdialog_choose(lst, 1, lq, lbag, msg, sizeof(msg));
+        tdialog_choose(lst, 1, lq, lbag, msg, sizeof(msg));
+        CHECK(!strcmp(live->pages[lst->page].page_id, "торговать"));
+        tdialog_advance(lst, lq, lbag, msg, sizeof(msg));
+        CHECK(lst->want_trade);       // вот теперь прилавок просят
+        CHECK(!lst->open);
+
+        // Хозяин разговора находится по id — по нему main.c и открывает
+        // прилавок (open_trade_for_talker), когда прицел уже пуст.
+        int found = -1;
+        for (int i = 0; i < lbag->object_count; i++)
+            if (!strcmp(lbag->objects[i].dialog, lst->owner)) found = i;
+        CHECK(found == 0);
+
+        // И у найденного действительно есть прилавок: без него
+        // open_trade_for_talker открыл бы пустое окно.
+        CHECK(lbag->objects[found].shop[0] != '\0');
+
+        fprintf(stderr, "  магазин: E -> разговор '%s' -> прилавок\n", lst->owner);
+
+        tinv_close(&lbag->bag);
+        free(live); free(lq); free(lbag); free(lst);
+    }
 
     // Шага, которого нет в файле, открыть нельзя
     CHECK(!tdialog_open(st, bank, "Травница", "такого шага нет"));

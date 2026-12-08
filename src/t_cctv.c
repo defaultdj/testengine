@@ -114,7 +114,7 @@ Rectangle tcctv_region_for(const TCctv *c, Rectangle box)
 
 bool tcctv_capture_begin(TCctv *c)
 {
-#if defined(TENGINE_STUB_GL)
+#if defined(TENGINE_STUB_GL) || !TCCTV_FACE_PIXELS_ENABLED
     (void)c;
     return false;
 #else
@@ -194,7 +194,7 @@ float tcctv_source_inset(void)
 
 void tcctv_draw(const TCctv *c)
 {
-#if defined(TENGINE_STUB_GL)
+#if defined(TENGINE_STUB_GL) || !TCCTV_FACE_PIXELS_ENABLED
     (void)c;
 #else
     if (!c || !c->ready) return;

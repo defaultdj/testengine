@@ -1188,46 +1188,19 @@ static void handle_input(TEngine *e)
         return;   // остальные клавиши в разговоре не работают
     }
 
-    // ---- Q: разговор с торговцем -------------------------------------------
-    //  У торговца E занято прилавком, поэтому «поговорить по-человечески» —
-    //  отдельная клавиша.
+    // ---- E: разговор (и только через разговор — прилавок) -----------------
+    //  Торговец больше НЕ открывает полки прямо по E. Сначала человек
+    //  здоровается, потом сам предлагает товар: шаг «торговать» в его
+    //  диалоге ставит флаг want_trade, и уже он открывает прилавок
+    //  (см. блок разговора выше). Отдельной клавиши Q тоже нет — на экране
+    //  висела подсказка про Q, которой в голове игрока не должно быть.
     //
-    //  ГРАБЛИ: этот разбор стоял ВНУТРИ обработчика E и после ttrade_open()
-    //  там же был return — до Q управление не доходило никогда, и разговор
-    //  с торговцем был недостижим, хотя подсказка на экране его обещала.
-    //  Теперь Q — самостоятельная ветка, до прилавка.
-    if (IsKeyPressed(KEY_Q) && !e->freelook && !e->paused)
-    {
-        const TInterObject *aim = tinter_focused(&e->interact);
-
-        if (aim && aim->kind == THING_NPC && aim->shop[0] && aim->dialog[0])
-        {
-            const char *first = npc_first_step(e, aim->dialog);
-
-            if (!tdialog_open_for(&e->dialog, &e->dialogs, aim->dialog, aim->name, first))
-                thud_message(&e->hud, "%s молчит", aim->name);
-
-            return;
-        }
-    }
-
+    //  ГРАБЛИ: раньше E сразу звал ttrade_open() с return — разговор был
+    //  недостижим, хотя подсказка его обещала; а после переезда разговора
+    //  в Q подсказка снова врала. Теперь путь один и он же виден в тексте.
     if (IsKeyPressed(KEY_E) && !e->freelook && !e->paused)
     {
         const TInterObject *aim = tinter_focused(&e->interact);
-
-        // Торговец: сразу прилавок, без промежуточной реплики — на клик
-        // ближе, чем «поговорить, потом торговать».
-        //
-        // Разговор у него тоже есть, но открывается отдельной клавишей Q,
-        // а не Shift: Shift — это бег, и совмещать их нельзя, иначе на бегу
-        // вместо прилавка открывался бы разговор.
-        //
-        if (aim && aim->kind == THING_NPC && aim->shop[0])
-        {
-            snprintf(e->trade.title, sizeof(e->trade.title), "%s", aim->name);
-            ttrade_open(&e->trade);
-            return;
-        }
 
         if (aim && aim->kind == THING_NPC && aim->dialog[0])
         {
@@ -1903,34 +1876,12 @@ static void engine_frame(TEngine *e)
     // начале гноя или заживления, потом тает.
     thealth_draw_bar(&e->health);
 
-    // Знакомый счётчик в правом нижнем углу: здоровье крупным числом.
-    // Держится пару секунд и уходит — чтобы не залеплять экран.
-    {
-        static float counter_timer = 0.0f;
-        static float seen_hp = -1.0f;
-
-        if (seen_hp < 0.0f) seen_hp = e->health.hp;
-        if (fabsf(seen_hp - e->health.hp) > 0.4f)
-        {
-            seen_hp = e->health.hp;
-            counter_timer = 3.0f;
-        }
-
-        if (counter_timer > 0.0f) counter_timer -= GetFrameTime();
-
-        float alpha = (counter_timer > 1.0f) ? 1.0f : (counter_timer / 1.0f);
-        if (alpha > 0.01f)
-        {
-            float right = (float)GetScreenWidth() - 130.0f;
-            float bottom = (float)GetScreenHeight() - 74.0f;
-
-            Color c = (Color){ 200, 210, 190, 255 };
-            if (e->health.hp < e->health.hp_max*0.30f) c = (Color){ 214, 96, 78, 255 };
-
-            thud_draw_counter("здоровье", (int)(e->health.hp + 0.5f), (int)e->health.hp_max,
-                              (Vector2){ right, bottom }, 34.0f, c, alpha);
-        }
-    }
+    //  Числового счётчика здоровья в правом нижнем углу больше НЕТ.
+    //
+    //  Он дублировал полоску здоровья (thealth_draw_bar выше): там же и HP,
+    //  и репутация, и раны — а крупное «34/100» поверх мира только мешало
+    //  смотреть. Вырезано по просьбе игрока; полоска осталась и показывает
+    //  то же самое, но без цифры на весь экран.
 
     // --- HUD ------------------------------------------------------------------
     static char stats[1024];
