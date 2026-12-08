@@ -1,0 +1,914 @@
+// =============================================================================
+//  t_hud.c
+// =============================================================================
+#include "t_hud.h"
+#include "t_log.h"
+
+#include <stdarg.h>
+#include <string.h>
+
+// Цвета в духе старых игр: тёплый песок и болотная зелень
+#define HUD_TEXT   (Color){ 226, 214, 186, 255 }
+#define HUD_DIM    (Color){ 150, 142, 120, 255 }
+#define HUD_ACCENT (Color){ 214, 168, 88, 255 }
+#define HUD_BG     (Color){ 10, 9, 12, 205 }
+#define HUD_WARN   (Color){ 214, 108, 68, 255 }
+
+static bool load_fonts(THud *hud)
+{
+    // Пробуем сначала наши ассеты (их можно заменить на любой TTF),
+    // потом системные шрифты — чтобы движок запускался где угодно.
+    const char *candidates[] = {
+        "assets/fonts/DejaVuSansMono.ttf",
+        "assets/fonts/main.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    };
+
+    const char *found = NULL;
+    for (int i = 0; i < T_ARRAY_COUNT(candidates); i++)
+    {
+        if (FileExists(candidates[i])) { found = candidates[i]; break; }
+    }
+
+    if (found)
+    {
+        // ВАЖНО: LoadFontEx с codepoints = NULL грузит ТОЛЬКО латиницу
+        // (коды 32..126), поэтому весь русский текст превращался в "?????".
+        // Поэтому собираем явный список кодов: ASCII + кириллица + знаки,
+        // которые реально использует интерфейс.
+        static int codepoints[512];
+        int cp_count = 0;
+
+        for (int c = 32; c <= 126; c++) codepoints[cp_count++] = c;      // латиница, цифры, пунктуация
+        for (int c = 0x0410; c <= 0x044F; c++) codepoints[cp_count++] = c; // А-я
+        codepoints[cp_count++] = 0x0401;   // Ё
+        codepoints[cp_count++] = 0x0451;   // ё
+        codepoints[cp_count++] = 0x00B0;   // градус °
+        codepoints[cp_count++] = 0x2014;   // тире —
+        codepoints[cp_count++] = 0x2013;   // – 
+        codepoints[cp_count++] = 0x00AB;   // «
+        codepoints[cp_count++] = 0x00BB;   // »
+        codepoints[cp_count++] = 0x2026;   // …
+        codepoints[cp_count++] = 0x2192;   // →
+        codepoints[cp_count++] = 0x00D7;   // ×
+
+        // Шрифт грузим в двух размерах: мелкий для статистики, крупный для консоли
+        hud->font_small = LoadFontEx(found, 18, codepoints, cp_count);
+        hud->font_big   = LoadFontEx(found, 26, codepoints, cp_count);
+
+        if (hud->font_small.texture.id > 0 && hud->font_big.texture.id > 0)
+        {
+            // Билинейная фильтрация убирает "зубцы" на TTF при масштабировании
+            SetTextureFilter(hud->font_small.texture, TEXTURE_FILTER_BILINEAR);
+            SetTextureFilter(hud->font_big.texture, TEXTURE_FILTER_BILINEAR);
+            TLOG_INFO("шрифт: %s (%d символов, включая кириллицу)", found, cp_count);
+            return true;
+        }
+    }
+
+    TLOG_WARN("TTF не найден, беру встроенный шрифт raylib (мелкий и без кириллицы)");
+    hud->font_small = GetFontDefault();
+    hud->font_big   = GetFontDefault();
+    return false;
+}
+
+// Шрифт для подсказок из других модулей (t_interact рисует «[E] …»).
+// Держим копию структуры Font — это просто id + атлас, копировать безопасно.
+static Font g_prompt_font;
+
+static void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color);
+
+bool thud_font_ready(void) { return g_prompt_font.texture.id > 0; }
+Font thud_font(void) { return (g_prompt_font.texture.id > 0) ? g_prompt_font : GetFontDefault(); }
+
+// -----------------------------------------------------------------------------
+//  Экран загрузки
+// -----------------------------------------------------------------------------
+//  Окно уже создано, но мир ещё не собран. Здесь нельзя звать ничего из
+//  HUD: шрифт грузится в конце, и thud_font() на этот момент пуст.
+//
+//  Поэтому рисуем встроенным шрифтом raylib и простыми прямоугольниками.
+//  Плавность — своя: полоска догоняет заказанное значение, а не прыгает;
+//  подпись меняется только когда реально сменился шаг.
+static float g_load_shown = 0.0f;      // что видно сейчас (0..1)
+static float g_load_want  = 0.0f;      // что заказали
+static char  g_load_what[128] = "";    // подпись шага
+static char  g_load_title[128] = "";   // заголовок окна
+
+void thud_loading_begin(const char *title)
+{
+    g_load_shown = 0.0f;
+    g_load_want  = 0.0f;
+
+    snprintf(g_load_what,  sizeof(g_load_what),  "%s", "starting");
+    snprintf(g_load_title, sizeof(g_load_title), "%s", title ? title : "");
+
+    // Первый кадр рисуем сразу: иначе до следующего шага окно остаётся
+    // чёрным, а именно этого мы и хотели избежать.
+    thud_loading_step("starting", 0.0f);
+}
+
+void thud_loading_step(const char *what, float progress01)
+{
+    if (progress01 < 0.0f) progress01 = 0.0f;
+    if (progress01 > 1.0f) progress01 = 1.0f;
+
+    g_load_want = progress01;
+
+    if (what && what[0]) snprintf(g_load_what, sizeof(g_load_what), "%s", what);
+
+    // Догоняем заказанное, но не мгновенно: между шагами глаз успевает
+    // увидеть движение. 0.25 — примерно за пять кадров.
+    for (int i = 0; i < 6; i++)
+        g_load_shown += (g_load_want - g_load_shown)*0.25f;
+
+    if (g_load_shown < 0.0f) g_load_shown = 0.0f;
+
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+
+    BeginDrawing();
+    ClearBackground((Color){ 14, 13, 16, 255 });
+
+    // Заголовок сверху, крупно (встроенный шрифт умеет только латиницу —
+    // поэтому заголовок передаётся латиницей, см. t_hud.h).
+    int title_size = sh/14;
+    if (title_size < 18) title_size = 18;
+    if (title_size > 48) title_size = 48;
+
+    // Ширину считаем сама: MeasureText() в тестах (и на встроенном шрифте
+    // при неинициализированном окне) может не быть — а экран загрузки
+    // обязан работать всегда, даже когда «всё остальное ещё не готово».
+    Font def = GetFontDefault();
+
+    if (g_load_title[0])
+    {
+        int tw = (int)MeasureTextEx(def, g_load_title, (float)title_size, 1.0f).x;
+        DrawText(g_load_title, (sw - tw)/2, sh/2 - title_size - 40, title_size,
+                 (Color){ 214, 196, 152, 255 });
+    }
+
+    // Полоска: рамка + заливка. Ширина — треть экрана, но не больше 520 px:
+    // на 4К полоска во весь экран выглядит как индикатор установщика.
+    int bw = sw/3;
+    if (bw > 520) bw = 520;
+    if (bw < 160) bw = 160;
+
+    int bh = 6;
+    int bx = (sw - bw)/2;
+    int by = sh/2;
+
+    DrawRectangle(bx - 1, by - 1, bw + 2, bh + 2, (Color){ 60, 56, 48, 255 });
+    DrawRectangle(bx, by, (int)(bw*g_load_shown), bh, (Color){ 214, 168, 88, 255 });
+
+    // Подпись шага под полоской, мелко и приглушённо.
+    if (g_load_what[0])
+    {
+        int fs = 16;
+        int tw = (int)MeasureTextEx(def, g_load_what, (float)fs, 1.0f).x;
+        DrawText(g_load_what, (sw - tw)/2, by + bh + 14, fs,
+                 (Color){ 150, 142, 120, 255 });
+    }
+
+    EndDrawing();
+}
+
+void thud_loading_end(void)
+{
+    // Ничего не освобождаем: экран — это два числа и две строки. Функция
+    // оставлена, чтобы вызывающий код читался симметрично.
+    g_load_want = 1.0f;
+    g_load_shown = 1.0f;
+}
+
+void thud_init(THud *hud)
+{
+    memset(hud, 0, sizeof(*hud));
+    hud->show_stats = true;
+    hud->show_help = false;
+    hud->ready = load_fonts(hud);
+    g_prompt_font = hud->font_small;
+}
+
+void thud_shutdown(THud *hud)
+{
+    g_prompt_font = (Font){ 0 };
+    Font def = GetFontDefault();
+    if (hud->font_small.texture.id != def.texture.id) UnloadFont(hud->font_small);
+    if (hud->font_big.texture.id != def.texture.id)   UnloadFont(hud->font_big);
+    memset(hud, 0, sizeof(*hud));
+}
+
+static void vsay(char *dst, int cap, const char *fmt, va_list args)
+{
+    vsnprintf(dst, (size_t)cap, fmt, args);
+}
+
+void thud_message(THud *hud, const char *fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    vsay(hud->message, sizeof(hud->message), fmt, args);
+    va_end(args);
+    hud->message_timer = 3.0f;
+}
+
+void thud_log(THud *hud, const char *fmt, ...)
+{
+    char line[256];
+    va_list args;
+    va_start(args, fmt);
+    vsay(line, sizeof(line), fmt, args);
+    va_end(args);
+
+    if (hud->console_lines < (int)T_ARRAY_COUNT(hud->console_log))
+    {
+        int idx = hud->console_lines++;
+        snprintf(hud->console_log[idx], sizeof(hud->console_log[idx]), "%s", line);
+    }
+    else
+    {
+        // Сдвигаем: старые строки уходят
+        for (int i = 1; i < (int)T_ARRAY_COUNT(hud->console_log); i++)
+        {
+            memcpy(hud->console_log[i - 1], hud->console_log[i], sizeof(hud->console_log[i]));
+        }
+        snprintf(hud->console_log[hud->console_lines - 1], sizeof(hud->console_log[0]), "%s", line);
+    }
+}
+
+void thud_update(THud *hud, float dt)
+{
+    if (hud->message_timer > 0.0f)
+    {
+        hud->message_timer -= dt;
+        if (hud->message_timer < 0.0f) hud->message_timer = 0.0f;
+    }
+}
+
+// Рисует текст с "тенью" в один пиксель: так читается на любом фоне
+static void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color)
+{
+    DrawTextEx(font, text, (Vector2){ pos.x + 1.0f, pos.y + 1.0f }, size, 1.0f, (Color){ 0, 0, 0, 160 });
+    DrawTextEx(font, text, pos, size, 1.0f, color);
+}
+
+void thud_draw(THud *hud, const char *stats_text, bool paused)
+{
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+
+    // --- Статистика слева сверху ---------------------------------------------
+    if (hud->show_stats && stats_text)
+    {
+        const float size = 18.0f;
+        const float line_h = 21.0f;
+        const float pad = 10.0f;
+
+        int lines = 1;
+        for (const char *p = stats_text; *p; p++) if (*p == '\n') lines++;
+
+        float box_w = 0.0f;
+        {
+            // Ширина по самой длинной строке
+            char tmp[512];
+            int n = 0;
+            for (const char *p = stats_text; ; p++)
+            {
+                if (*p == '\n' || *p == '\0')
+                {
+                    tmp[n] = '\0';
+                    Vector2 m = MeasureTextEx(hud->font_small, tmp, size, 1.0f);
+                    if (m.x > box_w) box_w = m.x;
+                    n = 0;
+                    if (*p == '\0') break;
+                }
+                else if (n < (int)sizeof(tmp) - 1)
+                {
+                    tmp[n++] = *p;
+                }
+            }
+        }
+
+        DrawRectangle(0, 0, (int)(box_w + pad*2.0f), (int)(lines*line_h + pad*1.4f), HUD_BG);
+
+        char line[512];
+        int n = 0;
+        float y = pad*0.7f;
+        for (const char *p = stats_text; ; p++)
+        {
+            if (*p == '\n' || *p == '\0')
+            {
+                line[n] = '\0';
+                if (n > 0) draw_text_shadow(hud->font_small, line, (Vector2){ pad, y }, size, HUD_DIM);
+                n = 0;
+                y += line_h;
+                if (*p == '\0') break;
+            }
+            else if (n < (int)sizeof(line) - 1)
+            {
+                line[n++] = *p;
+            }
+        }
+    }
+
+    // --- Подсказка по управлению ---------------------------------------------
+    if (hud->show_help)
+    {
+        // ВАЖНО: lines в точности равно числу строк в массиве ниже.
+        // Раньше стояло 12 при десяти строках, и рисовались три пустые —
+        // заметно только глазами, поэтому теперь считаем из массива.
+        const char *help[] = {
+            "WASD  — идти",
+            "Shift — бежать",
+            "мышь  — осмотреться",
+            "E     — взять / сорвать / открыть / поговорить",
+            "        у торговца полки — из разговора, а не клавишей",
+            "I     — сумка (ПКМ по вещи — меню)",
+            "Tab   — сумка (то же, что I)",
+            "F1    — эта справка",
+            "F2    — свободная камера (полёт)",
+            "F3    — снять паузу",
+            "F4    — статистика\n"
+            "F6/F7 — следующий / прошлый день (отладка)",
+            "F5    — сохранить позицию",
+            "F10   — что я сейчас вижу (отладка глазами)",
+            "F12   — снимок экрана в shots/",
+            "+ / - — ускорить время (x1 / x2 / x4)",
+            "F11   — полный экран",
+            "Esc   — пауза (F3 — продолжить)",
+        };
+
+        const int lines = (int)(sizeof(help)/sizeof(help[0]));
+        const int h = 24*lines + 28;
+        const int w = 600;
+        int x = (sw - w)/2;
+        int y = sh - h - 40;
+
+        DrawRectangle(x, y, w, h, HUD_BG);
+        DrawRectangleLines(x, y, w, h, (Color){ 90, 84, 70, 160 });
+
+        for (int i = 0; i < lines; i++)
+        {
+            draw_text_shadow(hud->font_small, help[i], (Vector2){ (float)x + 16.0f, (float)y + 14.0f + i*24.0f }, 18.0f, HUD_TEXT);
+        }
+    }
+
+    // --- Пауза ----------------------------------------------------------------
+    if (paused)
+    {
+        const char *t = "ПАУЗА";
+        Vector2 m = MeasureTextEx(hud->font_big, t, 34.0f, 2.0f);
+        draw_text_shadow(hud->font_big, t, (Vector2){ (sw - m.x)*0.5f, sh*0.42f }, 34.0f, HUD_ACCENT);
+
+        const char *t2 = "F3 — продолжить";
+        Vector2 m2 = MeasureTextEx(hud->font_small, t2, 18.0f, 1.0f);
+        draw_text_shadow(hud->font_small, t2, (Vector2){ (sw - m2.x)*0.5f, sh*0.42f + 44.0f }, 18.0f, HUD_DIM);
+    }
+
+    // --- Всплывающее сообщение -------------------------------------------------
+    if (hud->message_timer > 0.0f && hud->message[0])
+    {
+        float alpha = hud->message_timer > 2.0f ? 1.0f : hud->message_timer*0.5f;
+        Color c = Fade(HUD_ACCENT, alpha);
+
+        Vector2 m = MeasureTextEx(hud->font_small, hud->message, 18.0f, 1.0f);
+        float x = (sw - m.x)*0.5f;
+        float y = sh - 72.0f;
+
+        DrawRectangle((int)(x - 12), (int)(y - 8), (int)(m.x + 24), 34, Fade(HUD_BG, alpha));
+        draw_text_shadow(hud->font_small, hud->message, (Vector2){ x, y }, 18.0f, c);
+    }
+
+    // --- Консоль ---------------------------------------------------------------
+    if (hud->console_open)
+    {
+        const int h = 26*10 + 20;
+        int y = sh - h;
+
+        DrawRectangle(0, y, sw, h, (Color){ 8, 8, 10, 225 });
+        DrawRectangle(0, y, sw, 2, (Color){ 90, 84, 70, 200 });
+
+        for (int i = 0; i < hud->console_lines; i++)
+        {
+            draw_text_shadow(hud->font_small, hud->console_log[i],
+                             (Vector2){ 12.0f, (float)y + 12.0f + i*26.0f }, 18.0f, HUD_TEXT);
+        }
+    }
+}
+
+// Подсказка действия: одна строка внизу по центру, с тёмной подложкой.
+// Нужна, чтобы игрок понимал, что можно сделать с объектом, не читая мануал.
+void thud_draw_bag_panel(const char **lines, int count)
+{
+    if (!lines || count <= 0) return;
+
+    Font font = (g_prompt_font.texture.id > 0) ? g_prompt_font : GetFontDefault();
+
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+
+    float w = 0.0f;
+    for (int i = 0; i < count; i++)
+    {
+        Vector2 m = MeasureTextEx(font, lines[i], 18.0f, 1.0f);
+        if (m.x > w) w = m.x;
+    }
+
+    float line_h = 22.0f;
+    float box_w = w + 28.0f;
+    float box_h = (float)count*line_h + 34.0f;
+    float x = (float)sw - box_w - 18.0f;
+    float y = 18.0f;
+
+    if (y + box_h > (float)sh*0.6f) return;   // не лезем на половину экрана
+
+    DrawRectangle((int)x, (int)y, (int)box_w, (int)box_h, (Color){ 14, 13, 16, 170 });
+    DrawRectangleLines((int)x, (int)y, (int)box_w, (int)box_h, (Color){ 110, 100, 76, 200 });
+
+    draw_text_shadow(font, "сумка", (Vector2){ x + 12.0f, y + 8.0f }, 18.0f, (Color){ 214, 168, 88, 255 });
+
+    for (int i = 0; i < count; i++)
+    {
+        draw_text_shadow(font, lines[i], (Vector2){ x + 12.0f, y + 30.0f + (float)i*line_h },
+                         18.0f, (Color){ 226, 214, 186, 255 });
+    }
+}
+
+void thud_draw_action_prompt(const char *text)
+{
+    if (!text || !text[0]) return;
+
+    // Шрифт с кириллицей: запоминаем его при инициализации HUD, чтобы
+    // подсказку можно было рисовать из любого модуля.
+    Font font = (g_prompt_font.texture.id > 0) ? g_prompt_font : GetFontDefault();
+
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+
+    Vector2 m = MeasureTextEx(font, text, 20.0f, 1.0f);
+    float x = (sw - m.x)*0.5f;
+    float y = sh*0.5f + 46.0f;
+
+    DrawRectangle((int)(x - 14), (int)(y - 7), (int)(m.x + 28), 32, (Color){ 14, 13, 16, 190 });
+    DrawRectangleLines((int)(x - 14), (int)(y - 7), (int)(m.x + 28), 32, (Color){ 120, 110, 84, 220 });
+    draw_text_shadow(font, text, (Vector2){ x, y }, 20.0f, (Color){ 240, 228, 196, 255 });
+}
+
+
+// -----------------------------------------------------------------------------
+//  2D-рамка и подписи (Deus Ex style)
+// -----------------------------------------------------------------------------
+//  В Deus Ex (2000) при наведении на предмет появлялась не 3D-обводка, а
+//  плоская рамка из четырёх уголков прямо на экране, а под ней — название.
+//  Это дешевле (нет лишней геометрии в мире) и читается лучше: подпись
+//  всегда горизонтальна и не искажена перспективой.
+// -----------------------------------------------------------------------------
+//  Иконки предметов
+// -----------------------------------------------------------------------------
+//  Каждому предмету — свой тайл атласа. Раньше на всё был один тайл травы,
+//  поэтому и бинт, и хлеб, и железо выглядели одинаковым пучком.
+//
+//  Раньше картинка выбиралась одной функцией по имени, но список предметов
+//  живёт в таблице t_inventory.c, а тащить таблицу в HUD не хочется (HUD
+//  рисует, а не знает про мир). Поэтому здесь — простая ТАБЛИЦА СООТВЕТСТВИЯ
+//  «имя файла → тайл», которую заполняет main.c при загрузке
+//  (thud_set_item_sprite). Нет записи — берём общий тайл травы.
+#define THUD_ITEM_MAX 32
+
+typedef struct THudItemIcon {
+    char name[32];
+    int  segment;
+} THudItemIcon;
+
+static THudItemIcon g_icons[THUD_ITEM_MAX];
+static int      g_icon_count;
+
+static Texture2D g_item_atlas;
+static int g_item_herb_seg = -1;
+static int g_item_coin_seg = -1;
+
+void thud_reset_item_sprites(void)
+{
+    g_icon_count = 0;
+    g_item_herb_seg = -1;
+    g_item_coin_seg = -1;
+}
+
+void thud_set_item_atlas(Texture2D atlas)
+{
+    g_item_atlas = atlas;
+}
+
+void thud_set_item_fallback(int herb_segment, int coin_segment)
+{
+    g_item_herb_seg = herb_segment;
+    g_item_coin_seg = coin_segment;
+}
+
+void thud_set_item_sprite(const char *item_name, int segment)
+{
+    if (!item_name || !item_name[0] || segment < 0) return;
+
+    // Уже есть — просто обновляем тайл
+    for (int i = 0; i < g_icon_count; i++)
+    {
+        if (!strcmp(g_icons[i].name, item_name))
+        {
+            g_icons[i].segment = segment;
+            return;
+        }
+    }
+
+    if (g_icon_count >= THUD_ITEM_MAX) return;
+
+    snprintf(g_icons[g_icon_count].name, sizeof(g_icons[0].name), "%s", item_name);
+    g_icons[g_icon_count].segment = segment;
+    g_icon_count++;
+}
+
+Texture2D thud_item_atlas(void) { return g_item_atlas; }
+
+int thud_item_segment(const char *item_name)
+{
+    if (g_item_atlas.id <= 0) return -1;
+    if (!item_name || !item_name[0]) return -1;
+
+    // Своя иконка предмета
+    for (int i = 0; i < g_icon_count; i++)
+        if (!strcmp(g_icons[i].name, item_name)) return g_icons[i].segment;
+
+    // Деньги
+    if (strstr(item_name, "монет") || strstr(item_name, "деньг"))
+        return g_item_coin_seg;
+
+    // Всё остальное — общий тайл травы (лучше, чем ничего)
+    return g_item_herb_seg;
+}
+
+Rectangle thud_atlas_tile(Texture2D atlas, int segment)
+{
+    Rectangle r = { 0, 0, 0, 0 };
+    if (atlas.id <= 0 || segment < 0) return r;
+
+    // Тайл 100 из текстуры 512 — не пятая часть (512/5 = 102.4). Считаем
+    // через реальные числа из t_textures.h, иначе спрайт «съезжает» на
+    // соседний тайл и показывает обрезки — эту ошибку уже проходили.
+    int tile = TSPRITE_TILE;
+    if (tile > atlas.width/TSPRITE_COLS) tile = atlas.width/TSPRITE_COLS;
+
+    int col = segment % TSPRITE_COLS;
+    int row = segment / TSPRITE_COLS;
+
+    r.x = (float)(col*tile);
+    r.y = (float)(row*tile);
+    r.width  = (float)tile;
+    r.height = (float)tile;
+
+    return r;
+}
+
+// Четыре уголка одним местом: и подложка, и контур рисуются этой функцией.
+static void draw_brackets(float x, float y, float w, float h, float arm, float t, Color c)
+{
+    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)arm, (int)t, c);
+    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)t,   (int)arm, c);
+
+    DrawRectangle((int)roundf(x+w-arm),     (int)roundf(y),           (int)arm, (int)t, c);
+    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y),           (int)t,   (int)arm, c);
+
+    DrawRectangle((int)roundf(x),           (int)roundf(y+h-t),       (int)arm, (int)t, c);
+    DrawRectangle((int)roundf(x),           (int)roundf(y+h-arm),     (int)t,   (int)arm, c);
+
+    DrawRectangle((int)roundf(x+w-arm),     (int)roundf(y+h-t),       (int)arm, (int)t, c);
+    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y+h-arm),     (int)t,   (int)arm, c);
+}
+
+void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
+{
+    if (r.width < 4.0f || r.height < 4.0f) return;
+
+    //  Координаты ОКРУГЛЯЮТСЯ, а не усекаются: при съезде рамки на доли
+    //  пикселя усечение «прилипало» к целому и контур дрожал на повороте
+    //  камеры. Округление делит разницу поровну между кадрами.
+    float t = fmaxf(1.0f, roundf(thick));
+    float x = roundf(r.x), y = roundf(r.y);
+    float w = roundf(r.width), h = roundf(r.height);
+
+    // Уголок не длиннее половины стороны: на мелкой рамке (трава вдали)
+    // иначе два соседних уголка наезжают друг на друга в «крестик».
+    float maxarm = fminf(w, h)*0.5f;
+    if (arm > maxarm) arm = maxarm;
+    arm = roundf(arm);
+    if (arm < t + 1.0f) arm = t + 1.0f;
+
+    // Тёмная подложка на 1 px шире: на пёстром фоне (трава, кирпич) светлый
+    // контур без неё терялся.
+    Color dark = { 0, 0, 0, (unsigned char)(color.a*0.45f) };
+    draw_brackets(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, arm + 2.0f, t + 2.0f, dark);
+
+    draw_brackets(x, y, w, h, arm, t, color);
+}
+
+// Зарядка действия под рамкой.
+//
+//  Три сигнала сразу, потому что одним цветом «набирается» не читается:
+//   1) ПОЛОСКА под нижней гранью — заполняется слева направо, видно точно;
+//   2) УГОЛКИ чуть растут — рамка «напрягается»;
+//   3) цвет уходит в тёплый — к концу заряда рамка почти янтарная.
+//
+//  Полоска живёт ВНУТРИ рамки, а не под ней: подпись стоит снаружи, и
+//  лишняя линия под рамкой начала бы с ней драться за место.
+void thud_draw_hold_progress(Rectangle r, float progress, Color color, float ui)
+{
+    if (progress <= 0.001f) return;
+
+    if (progress > 1.0f) progress = 1.0f;
+
+    float pad = 5.0f*ui;
+    float h   = 3.0f*ui;
+
+    float x = r.x + pad;
+    float w = r.width - pad*2.0f;
+
+    if (w < 4.0f) return;
+
+    float y = r.y + r.height - h - pad*0.6f;
+
+    // Тёмная дорожка: без неё на светлом полу полоска «плывёт».
+    DrawRectangle((int)roundf(x), (int)roundf(y), (int)roundf(w), (int)roundf(h),
+                  (Color){ 0, 0, 0, (unsigned char)(color.a*0.35f) });
+
+    // Заливка. К концу она светлее: «вот-вот сработает».
+    unsigned char a = (unsigned char)(color.a*(0.55f + 0.45f*progress));
+
+    Color fill = {
+        (unsigned char)(color.r + (255 - color.r)*progress*0.65f),
+        (unsigned char)(color.g + (196 - color.g)*progress*0.65f),
+        (unsigned char)(color.b + (92  - color.b)*progress*0.65f),
+        a
+    };
+
+    float fw = w*progress;
+    if (fw >= 1.0f)
+        DrawRectangle((int)roundf(x), (int)roundf(y), (int)roundf(fw), (int)roundf(h), fill);
+
+    // «Голова» заливки — короткий яркий штрих. Глаз ловит движение даже
+    // боковым зрением, а без него полоска читается как статичная.
+    if (progress > 0.02f && progress < 0.999f)
+    {
+        float hx = x + fw - 1.5f*ui;
+        DrawRectangle((int)roundf(hx), (int)roundf(y - ui),
+                      (int)roundf(1.5f*ui), (int)roundf(h + 2.0f*ui),
+                      (Color){ 255, 232, 170, a });
+    }
+}
+
+// Вспомогательное: размеры всех строк подписи.
+static void caption_metrics(const char *title, const char *action, const char *message,
+                            float title_alpha, float action_alpha, float msg_alpha,
+                            Rectangle frame,
+                            bool *has_title, bool *has_action, bool *has_msg,
+                            Vector2 *tm, Vector2 *am, Vector2 *mm,
+                            float *wmax, float *h)
+{
+    Font font = thud_font();
+
+    const float title_size = 19.0f;
+    const float act_size   = 16.0f;
+    const float msg_size   = 16.0f;
+
+    *has_title  = title && title[0]  && title_alpha  > 0.02f;
+    *has_action = action && action[0] && action_alpha > 0.02f;
+    *has_msg    = message && message[0] && msg_alpha > 0.01f;
+
+    *tm = (Vector2){ 0 };
+    *am = (Vector2){ 0 };
+    *mm = (Vector2){ 0 };
+
+    *wmax = frame.width;
+
+    if (*has_title)  { *tm = MeasureTextEx(font, title, title_size, 1.0f);  if (tm->x > *wmax) *wmax = tm->x; }
+    if (*has_action) { *am = MeasureTextEx(font, action, act_size, 1.0f);   if (am->x > *wmax) *wmax = am->x; }
+    if (*has_msg)    { *mm = MeasureTextEx(font, message, msg_size, 1.0f);  if (mm->x > *wmax) *wmax = mm->x; }
+
+    *h = 4.0f;
+
+    if (*has_title)  *h += title_size + 3.0f;
+    if (*has_action) *h += act_size + 2.0f;
+    if (*has_msg)    *h += msg_size + 4.0f;
+}
+
+void thud_object_caption_rect(Rectangle frame, const char *title,
+                              const char *action, const char *message,
+                              float title_alpha, float action_alpha,
+                              float msg_alpha, Rectangle *out)
+{
+    if (!out) return;
+
+    bool has_title, has_action, has_msg;
+    Vector2 tm, am, mm;
+    float wmax, h;
+
+    caption_metrics(title, action, message, title_alpha, action_alpha, msg_alpha,
+                    frame, &has_title, &has_action, &has_msg, &tm, &am, &mm, &wmax, &h);
+
+    float pad = 6.0f;
+
+    float screen_w = (float)GetScreenWidth();
+    float screen_h = (float)GetScreenHeight();
+
+    float x = frame.x + frame.width*0.5f - wmax*0.5f - pad;
+    float bw = wmax + pad*2.0f;
+
+    bool above = (frame.y - 6.0f - h) >= 4.0f;
+    float y = above ? (frame.y - 6.0f - h) : (frame.y + frame.height + 6.0f);
+
+    if (y + h > screen_h - 4.0f) y = screen_h - 4.0f - h;
+    if (y < 4.0f) y = 4.0f;
+
+    if (x < 8.0f) x = 8.0f;
+    if (x + bw > screen_w - 8.0f) x = screen_w - 8.0f - bw;
+
+    out->x = x;
+    out->y = y;
+    out->width  = bw;
+    out->height = h;
+}
+
+float thud_draw_object_caption_at(Rectangle box, const char *title,
+                                  const char *action, const char *message,
+                                  float msg_alpha, float title_alpha,
+                                  float action_alpha)
+{
+    Font font = thud_font();
+
+    const float title_size = 19.0f;
+    const float act_size   = 16.0f;
+    const float msg_size   = 16.0f;
+
+    bool has_title  = title && title[0]  && title_alpha  > 0.02f;
+    bool has_action = action && action[0] && action_alpha > 0.02f;
+    bool has_msg    = message && message[0] && msg_alpha > 0.01f;
+
+    float pad = 6.0f;
+
+    float x = box.x, y = box.y, bw = box.width;
+    float wmax = bw - pad*2.0f;
+    float h = box.height;
+
+    Vector2 tm = { 0 }, am = { 0 }, mm = { 0 };
+
+    if (has_title)  tm = MeasureTextEx(font, title, title_size, 1.0f);
+    if (has_action) am = MeasureTextEx(font, action, act_size, 1.0f);
+    if (has_msg)    mm = MeasureTextEx(font, message, msg_size, 1.0f);
+
+    // Подложка проявляется вместе с названием (title_alpha), а не выскакивает
+    // раньше текста: иначе на входе видна пустая плашка.
+    float pa = title_alpha > 1.0f ? 1.0f : title_alpha;
+    if (pa < 0.0f) pa = 0.0f;
+
+    DrawRectangle((int)x, (int)y, (int)bw, (int)h, (Color){ 12, 11, 13, (unsigned char)(170.0f*pa) });
+    DrawRectangle((int)x, (int)y, (int)bw, 1, (Color){ 120, 110, 84, (unsigned char)(200.0f*pa) });
+
+    float ty = y + 2.0f;
+
+    if (has_title)
+    {
+        unsigned char a = (unsigned char)(255.0f*(title_alpha > 1.0f ? 1.0f : title_alpha));
+
+        draw_text_shadow(font, title, (Vector2){ x + pad + (wmax - tm.x)*0.5f, ty },
+                         title_size, (Color){ 240, 228, 196, a });
+        ty += title_size + 3.0f;
+
+        DrawRectangle((int)(x + pad), (int)ty - 1, (int)(bw - pad*2), 1,
+                      (Color){ 120, 110, 84, (unsigned char)(120*title_alpha) });
+        ty += 2.0f;
+    }
+
+    if (has_action)
+    {
+        unsigned char a = (unsigned char)(235.0f*(action_alpha > 1.0f ? 1.0f : action_alpha));
+        float ax = x + pad + (wmax - am.x)*0.5f;
+
+        //  Янтарь — только на клавише: «[E] сорвать». Глагол приглушённый.
+        //  Раньше вся строка была одного цвета, и глаз не находил, чем
+        //  именно нажимать. Скобки печатаются вместе с клавишей, чтобы
+        //  кавычки не разъехались при смене шрифта.
+        const char *close = (action[0] == '[') ? strchr(action, ']') : NULL;
+
+        if (close)
+        {
+            char key[16];
+            int n = (int)(close - action) + 1;
+            if (n > (int)sizeof(key) - 1) n = (int)sizeof(key) - 1;
+            memcpy(key, action, (size_t)n);
+            key[n] = '\0';
+
+            Vector2 km = MeasureTextEx(font, key, act_size, 1.0f);
+
+            draw_text_shadow(font, key, (Vector2){ ax, ty }, act_size,
+                             (Color){ 255, 196, 92, a });
+            draw_text_shadow(font, close + 1, (Vector2){ ax + km.x + 1.0f, ty }, act_size,
+                             (Color){ 190, 186, 172, a });
+        }
+        else
+        {
+            draw_text_shadow(font, action, (Vector2){ ax, ty }, act_size,
+                             (Color){ 176, 168, 140, a });
+        }
+
+        ty += act_size + 2.0f;
+    }
+
+    if (has_msg)
+    {
+        Color mc = Fade((Color){ 226, 210, 160, 255 }, msg_alpha);
+        draw_text_shadow(font, message, (Vector2){ x + pad + (wmax - mm.x)*0.5f, ty },
+                         msg_size, mc);
+    }
+
+    return h;
+}
+
+float thud_draw_object_caption(Rectangle frame, const char *title,
+                               const char *action, const char *message,
+                               float msg_alpha, float title_alpha, float action_alpha)
+{
+    Rectangle box;
+    thud_object_caption_rect(frame, title, action, message,
+                             title_alpha, action_alpha, msg_alpha, &box);
+
+    return thud_draw_object_caption_at(box, title, action, message,
+                                       msg_alpha, title_alpha, action_alpha);
+}
+
+void thud_draw_anchored_message(const char *text, Vector2 anchor, float alpha)
+{
+    if (!text || !text[0] || alpha <= 0.01f) return;
+
+    Font font = thud_font();
+    Vector2 m = MeasureTextEx(font, text, 17.0f, 1.0f);
+
+    float x = anchor.x - m.x*0.5f;
+    float y = anchor.y;
+
+    DrawRectangle((int)(x - 10), (int)(y - 5), (int)(m.x + 20), 28, Fade(HUD_BG, alpha*0.85f));
+    DrawRectangle((int)(x - 10), (int)(y - 5), (int)(m.x + 20), 1, Fade((Color){ 120, 110, 84, 255 }, alpha));
+    draw_text_shadow(font, text, (Vector2){ x, y }, 17.0f, Fade(HUD_ACCENT, alpha));
+}
+
+void thud_draw_text(const char *text, Vector2 pos, float size, Color color)
+{
+    if (!text || !text[0]) return;
+    draw_text_shadow(thud_font(), text, pos, size, color);
+}
+
+// -----------------------------------------------------------------------------
+//  Пиктограммы из линий
+// -----------------------------------------------------------------------------
+//  Картинок в репозитории нет намеренно: рисуем значки геометрией, чтобы
+//  их нельзя было «узнать» как чужие иконки.
+void thud_draw_icon(THudIcon icon, Vector2 pos, float size, Color color)
+{
+    float s = size;
+    int x = (int)pos.x, y = (int)pos.y;
+
+    switch (icon)
+    {
+        case THUD_ICON_HEALTH:
+        {
+            // Сердце из двух кругов и треугольника — грубо, но читается
+            DrawCircle(x + (int)(s*0.32f), y + (int)(s*0.32f), s*0.30f, color);
+            DrawCircle(x + (int)(s*0.68f), y + (int)(s*0.32f), s*0.30f, color);
+            DrawTriangle((Vector2){ pos.x + s*0.02f, pos.y + s*0.36f },
+                         (Vector2){ pos.x + s*0.98f, pos.y + s*0.36f },
+                         (Vector2){ pos.x + s*0.50f, pos.y + s*0.95f }, color);
+            break;
+        }
+
+        case THUD_ICON_MONEY:
+        {
+            DrawCircleLines(x + (int)(s*0.5f), y + (int)(s*0.5f), s*0.42f, color);
+            DrawRectangle(x + (int)(s*0.46f), y + (int)(s*0.22f), 2, (int)(s*0.56f), color);
+            break;
+        }
+
+        case THUD_ICON_HERB:
+        {
+            // Стебель и два листа
+            DrawRectangle(x + (int)(s*0.46f), y + (int)(s*0.15f), 2, (int)(s*0.7f), color);
+            DrawTriangle((Vector2){ pos.x + s*0.46f, pos.y + s*0.30f },
+                         (Vector2){ pos.x + s*0.05f, pos.y + s*0.45f },
+                         (Vector2){ pos.x + s*0.46f, pos.y + s*0.60f }, color);
+            DrawTriangle((Vector2){ pos.x + s*0.50f, pos.y + s*0.40f },
+                         (Vector2){ pos.x + s*0.92f, pos.y + s*0.55f },
+                         (Vector2){ pos.x + s*0.50f, pos.y + s*0.70f }, color);
+            break;
+        }
+
+        default: break;
+    }
+}
