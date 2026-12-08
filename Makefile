@@ -10,6 +10,7 @@
 #      make editor-setup — подключить уровень к TrenchBroom
 #      make check-asan   — то же с проверкой памяти
 #      make setup        — скачать исходники raylib, если системной нет
+#      make map          — пересобрать карту кода docs/MAP.md
 #
 #  Вся сборка — ОДНА команда и ОДИН исполняемый файл.
 # =============================================================================
@@ -94,7 +95,7 @@ DEP := $(OBJ:.o=.d)
 
 TARGET := build/testengine
 
-.PHONY: all run clean check check-asan setup dirs syntax
+.PHONY: all run clean check check-asan setup dirs syntax map map-check
 
 all: $(TARGET)
 
@@ -174,6 +175,19 @@ check-asan: | dirs
 	    $(TEST_SRC) $(ENGINE_SRC) tests/stubs/raylib_stub.c \
 	    -o build/tests/run_tests_asan -lm
 	./build/tests/run_tests_asan
+
+# --- Карта кода -------------------------------------------------------------
+#  docs/MAP.md собирается ИЗ ИСХОДНИКОВ: модули, публичный API с номерами
+#  строк, разделы тестов, шейдеры, объём данных. Это дешёвый способ понять,
+#  где что лежит, не читая 16 тысяч строк.
+#
+#  map-check нужен в паре с тестами: переехала функция в другой модуль, а
+#  карту забыли обновить — цель скажет об этом прямо.
+map:
+	@python3 tools/gen_map.py
+
+map-check:
+	@python3 tools/gen_map.py --check
 
 # Подключить карты и текстуры к TrenchBroom (редактор уровней)
 editor-setup:
