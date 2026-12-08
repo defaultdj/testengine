@@ -257,22 +257,19 @@ assets:
 #  скопировано как есть — без правки руками.
 #
 #  Пример:
-#    make verify-task LINK="https://drive.google.com/file/d/XXX/view" SHA256=$(sha256sum ...)
+#    make pack
+#    make verify-task LINK="https://drive.google.com/file/d/XXX/view" \
+#         DOWNLOAD="https://drive.google.com/uc?id=XXX&export=download" \
+#         SHA256=$$(sha256sum build/testengine.zip | cut -d" " -f1)
 verify-task:
-	@if [ -z "$(LINK)" ] || [ -z "$(SHA256)" ]; then \
-	    echo "нужно: make verify-task LINK=<ссылка на архив> SHA256=<сумма>"; \
+	@set -e; \
+	LINK="$(LINK)"; DOWNLOAD="$(DOWNLOAD)"; SHA="$(SHA256)"; \
+	if [ -z "$$LINK" ] || [ -z "$$SHA" ]; then \
+	    echo "нужно: make verify-task LINK=<ссылка> SHA256=<сумма> [DOWNLOAD=<ссылка на скачивание>]"; \
 	    echo "прим.: LINK=\"https://drive.google.com/file/d/XXXX/view\" SHA256=$$(sha256sum build/testengine.zip | cut -d' ' -f1)"; \
 	    exit 1; \
-	fi
-	@mkdir -p build
-	@sed -e 's|{{LINK}}|$(LINK)|' \
-	     -e 's|{{DOWNLOAD}}|$(DOWNLOAD)|' \
-	     -e 's|{{SHA256}}|$(SHA256)|' \
-	     docs/verify-task.template.md > build/verify-task.md
-	@echo "готово: build/verify-task.md (копировать целиком в другую ИИ)"
-	@echo "ссылка:   $(LINK)"
-	@echo "скачать:  $(DOWNLOAD)"
-	@echo "sha256:   $(SHA256)"
+	fi; \
+	python3 tools/verify_task.py "$$LINK" "$$DOWNLOAD" "$$SHA"
 
 # --- Упаковка для внешней проверки ------------------------------------------
 #  Архив без build/, logs/, shots/ и .git: чужие исходники raylib внутри,
