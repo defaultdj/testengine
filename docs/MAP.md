@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **18321** строк кода (`src/*.c`), **3338** строк в заголовках, **5158** строк тестов.
+Объём: **18461** строк кода (`src/*.c`), **3368** строк в заголовках, **5251** строк тестов.
 
 ---
 
@@ -16,7 +16,7 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2229 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
+| `main` | 2243 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
 | `t_asset` | 294 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 705 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
 | `t_cctv` | 237 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
@@ -25,9 +25,9 @@
 | `t_dialog` | 705 | диалоги с NPC | `t_hud`, `t_log` |
 | `t_eye` | 296 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
 | `t_health` | 431 | здоровье, раны и заражение | `t_hud`, `t_log` |
-| `t_herb` | 608 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
+| `t_herb` | 678 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
 | `t_hud` | 914 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
-| `t_interact` | 2021 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
+| `t_interact` | 2077 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
 | `t_inventory` | 2082 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
 | `t_jason` | 437 | маленький JSON-парсер для сцен и сохранений | — |
 | `t_level` | 220 | карта уровня (сетка клеток) | `t_log` |
@@ -190,10 +190,11 @@ int therb_mesh_triangles(void);   // t_herb.h:45
 Matrix therb_matrix(Vector3 base, float w, float h, float sway_rad);   // t_herb.h:48
 TPluckLook therb_pluck_look(float t);   // t_herb.h:61
 void therb_draw_pluck_dust(const TInteract *in, Camera3D cam);   // t_herb.h:65
-void therb_set_item_sprites(Texture2D atlas, int herb_segment, int coin_segment);   // t_herb.h:68
-Texture2D therb_item_texture(void);   // t_herb.h:69
-int therb_item_segment(const char *item);   // t_herb.h:70
-void therb_draw(const TInteract *in, float time);   // t_herb.h:74
+void therb_draw_pluck_scars(const TInteract *in, Camera3D cam);   // t_herb.h:69
+void therb_set_item_sprites(Texture2D atlas, int herb_segment, int coin_segment);   // t_herb.h:72
+Texture2D therb_item_texture(void);   // t_herb.h:73
+int therb_item_segment(const char *item);   // t_herb.h:74
+void therb_draw(const TInteract *in, float time);   // t_herb.h:78
 ```
 
 ### `t_hud.h` — экранный интерфейс: отладка, подсказки, консоль
@@ -232,39 +233,41 @@ void thud_draw(THud *hud, const char *stats_text, bool paused);   // t_hud.h:143
 ### `t_interact.h` — объекты, с которыми можно взаимодействовать
 
 ```c
-void tinter_init(TInteract *in);   // t_interact.h:243
-int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *item, int count);   // t_interact.h:246
-TThingKind tinter_focused_kind(const TInteract *in);   // t_interact.h:250
-const TInterObject *tinter_focused(const TInteract *in);   // t_interact.h:253
-void tinter_update(TInteract *in, Camera3D cam, float dt);   // t_interact.h:257
-float tinter_reach_to_box(const struct TInterObject *o, Vector3 from);   // t_interact.h:261
-bool tinter_use(TInteract *in, char *out_message, int cap);   // t_interact.h:264
-int tinter_use_ex(TInteract *in, char *out_message, int cap, bool *out_ok, bool *out_deny);   // t_interact.h:269
-void tinter_spawn_pickup(TInteract *in, const TInterObject *o, bool money);   // t_interact.h:273
-float tinter_open_anim(const TInteract *in, int index);   // t_interact.h:276
-void tinter_set_frame_message(TInteract *in, const char *text);   // t_interact.h:279
-void tinter_press(TInteract *in);   // t_interact.h:286
-int tinter_count(const TInteract *in, const char *item);   // t_interact.h:291
-bool tinter_add_item(TInteract *in, const char *item, int count);   // t_interact.h:294
-const char *tinter_prompt(const TInteract *in);   // t_interact.h:297
-const char *tinter_kind_name(TThingKind kind);   // t_interact.h:300
-float tinter_hold_time(TThingKind kind, bool used);   // t_interact.h:309
-void tinter_frame_action_text(const TInterObject *o, char *out, int cap);   // t_interact.h:315
-void tinter_start_pluck(TInteract *in, int idx);   // t_interact.h:320
-int tinter_pluck_index(const TInteract *in);   // t_interact.h:323
-float tinter_pluck_progress(const TInteract *in);   // t_interact.h:324
-bool tinter_unavailable_reason(const TInterObject *o, char *out, int cap);   // t_interact.h:329
-void tinter_draw(const TInteract *in, Vector3 player_pos);   // t_interact.h:335
-void tinter_people_update(TInteract *in, TNpcSet *set, Vector3 player_pos, float dt);   // t_interact.h:347
-float tinter_face_angle(int index);   // t_interact.h:352
-bool tinter_face_known(int index);   // t_interact.h:353
-void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, float dt, Camera3D cam);   // t_interact.h:355
-void tinter_draw_hud(const TInteract *in);   // t_interact.h:363
-void tinter_set_npc_set(const TNpcSet *set);   // t_interact.h:372
-int tinter_frame_target_index(const TInteract *in);   // t_interact.h:378
-void tinter_draw_focus_frame(const TInteract *in, Camera3D cam);   // t_interact.h:380
-void tinter_draw_pickup_fx(const TInteract *in, Camera3D cam);   // t_interact.h:383
-void tinter_draw_sliders(const TInteract *in);   // t_interact.h:386
+void tinter_init(TInteract *in);   // t_interact.h:260
+int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *item, int count);   // t_interact.h:263
+void tinter_set_day(TInteract *in, int day, float day_time);   // t_interact.h:268
+float tinter_scar_alpha(const TInterObject *o);   // t_interact.h:272
+TThingKind tinter_focused_kind(const TInteract *in);   // t_interact.h:276
+const TInterObject *tinter_focused(const TInteract *in);   // t_interact.h:279
+void tinter_update(TInteract *in, Camera3D cam, float dt);   // t_interact.h:283
+float tinter_reach_to_box(const struct TInterObject *o, Vector3 from);   // t_interact.h:287
+bool tinter_use(TInteract *in, char *out_message, int cap);   // t_interact.h:290
+int tinter_use_ex(TInteract *in, char *out_message, int cap, bool *out_ok, bool *out_deny);   // t_interact.h:295
+void tinter_spawn_pickup(TInteract *in, const TInterObject *o, bool money);   // t_interact.h:299
+float tinter_open_anim(const TInteract *in, int index);   // t_interact.h:302
+void tinter_set_frame_message(TInteract *in, const char *text);   // t_interact.h:305
+void tinter_press(TInteract *in);   // t_interact.h:312
+int tinter_count(const TInteract *in, const char *item);   // t_interact.h:317
+bool tinter_add_item(TInteract *in, const char *item, int count);   // t_interact.h:320
+const char *tinter_prompt(const TInteract *in);   // t_interact.h:323
+const char *tinter_kind_name(TThingKind kind);   // t_interact.h:326
+float tinter_hold_time(TThingKind kind, bool used);   // t_interact.h:335
+void tinter_frame_action_text(const TInterObject *o, char *out, int cap);   // t_interact.h:341
+void tinter_start_pluck(TInteract *in, int idx);   // t_interact.h:346
+int tinter_pluck_index(const TInteract *in);   // t_interact.h:349
+float tinter_pluck_progress(const TInteract *in);   // t_interact.h:350
+bool tinter_unavailable_reason(const TInterObject *o, char *out, int cap);   // t_interact.h:355
+void tinter_draw(const TInteract *in, Vector3 player_pos);   // t_interact.h:361
+void tinter_people_update(TInteract *in, TNpcSet *set, Vector3 player_pos, float dt);   // t_interact.h:373
+float tinter_face_angle(int index);   // t_interact.h:378
+bool tinter_face_known(int index);   // t_interact.h:379
+void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, float dt, Camera3D cam);   // t_interact.h:381
+void tinter_draw_hud(const TInteract *in);   // t_interact.h:389
+void tinter_set_npc_set(const TNpcSet *set);   // t_interact.h:398
+int tinter_frame_target_index(const TInteract *in);   // t_interact.h:404
+void tinter_draw_focus_frame(const TInteract *in, Camera3D cam);   // t_interact.h:406
+void tinter_draw_pickup_fx(const TInteract *in, Camera3D cam);   // t_interact.h:409
+void tinter_draw_sliders(const TInteract *in);   // t_interact.h:412
 ```
 
 ### `t_inventory.h` — сумка: отдельное окно «как в Windows 95, но мрачное»
@@ -557,7 +560,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1101**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1121**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
@@ -575,18 +578,18 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 | `[шейдеры]` | `test_shaders()` | 658–708 | 11 |
 | `[камера: пиксели лица]` | `test_cctv()` | 711–1177 | 76 |
 | `[карты TrenchBroom]` | `test_qmap()` | 1180–1443 | 31 |
-| `[взаимодействие]` | `test_interact()` | 1446–2074 | 137 |
-| `[задания]` | `test_quests()` | 2078–2139 | 23 |
-| `[диалоги]` | `test_dialogs()` | 2142–2353 | 57 |
-| `[файл диалогов]` | `test_dialogs_file()` | 2361–2427 | 4 |
-| `[сумка]` | `test_inventory()` | 2430–2524 | 40 |
-| `[здоровье и раны]` | `test_health()` | 2528–2624 | 30 |
-| `[крафт]` | `test_craft()` | 2627–2781 | 49 |
-| `[травы скопом: квест не ломается]` | `test_groups()` | 2785–2862 | 21 |
-| `[торговля]` | `test_trade()` | 2866–2965 | 39 |
-| `[звук]` | `test_audio()` | 2969–4927 | 408 |
-| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 4937–5098 | 40 |
-| `[движок: запуск и кадры]` | `test_engine_boot()` | 5100–5107 | 1 |
+| `[взаимодействие]` | `test_interact()` | 1446–2167 | 157 |
+| `[задания]` | `test_quests()` | 2171–2232 | 23 |
+| `[диалоги]` | `test_dialogs()` | 2235–2446 | 57 |
+| `[файл диалогов]` | `test_dialogs_file()` | 2454–2520 | 4 |
+| `[сумка]` | `test_inventory()` | 2523–2617 | 40 |
+| `[здоровье и раны]` | `test_health()` | 2621–2717 | 30 |
+| `[крафт]` | `test_craft()` | 2720–2874 | 49 |
+| `[травы скопом: квест не ломается]` | `test_groups()` | 2878–2955 | 21 |
+| `[торговля]` | `test_trade()` | 2959–3058 | 39 |
+| `[звук]` | `test_audio()` | 3062–5020 | 408 |
+| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 5030–5191 | 40 |
+| `[движок: запуск и кадры]` | `test_engine_boot()` | 5193–5200 | 1 |
 
 Самый большой раздел — `[звук]` (408 проверок).
 

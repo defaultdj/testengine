@@ -1692,10 +1692,16 @@ static void test_interact(void)
         CHECK(fabsf(l0.alpha - 1.0f) < 1e-4f);
         CHECK(fabsf(l0.lift) < 1e-4f);
 
-        // Рывок: куст ДОЛЖЕН просесть — иначе срыв читается как «исчез».
+        //  Рывок: куст ДОЛЖЕН вытянуться вверх — он же выходит из земли,
+        //  его тянут. Просадка читалась как «куст умер на месте»: игрок
+        //  этого и не хотел, рост вверх — само направление жеста.
         TPluckLook lmid = therb_pluck_look(0.06f);
-        fprintf(stderr, "  рывок: сжатие %.2f\n", (double)lmid.scale_y);
-        CHECK(lmid.scale_y < 0.90f);
+        fprintf(stderr, "  рывок: вытянут вверх на %.2f\n", (double)lmid.scale_y);
+        CHECK(lmid.scale_y > 1.10f);
+
+        //  И он в этот момент уже чуть приподнят: если куст только тянется,
+        //  но остаётся на месте, это «растёт», а не «выдёргивают».
+        CHECK(lmid.lift > 0.0f);
 
         // Середина: уже поднялся, наклонился, но ещё виден.
         TPluckLook lh = therb_pluck_look(0.5f);
@@ -1746,6 +1752,10 @@ static void test_interact(void)
 
         char msg[192];
         CHECK(tinter_use(pl, msg, sizeof(msg)));
+
+        //  Земля появляется ровно в момент срыва — вместе с эффектом,
+        //  а не отдельным «через секунду».
+        CHECK(pl->objects[0].pluck_scar > 0.9f);
 
         CHECK(tinter_pluck_index(pl) == 0);
         CHECK(pl->pluck_count == 1);
@@ -1966,8 +1976,17 @@ static void test_interact(void)
     CHECK(tinter_count(&plants, "трава") == 1);
     CHECK(plants.objects[herb].used);
 
-    // Сразу второй раз — «ещё не выросло», количество не растёт
+    //  Сразу второй раз: грядка ПУСТАЯ и прицелом больше не ловится —
+    //  рамка не должна цепляться за крошечный пенёк. Раньше ловилась, и
+    //  игрок видел рамку на пустом месте с подписью «ещё растёт».
     tinter_update(&plants, low, 0.016f);
+    CHECK(plants.focused == -1);
+    fprintf(stderr, "  после срыва грядка под прицелом: %s\n",
+            plants.focused < 0 ? "не ловится" : "ВСЁ ЕЩЁ ЛОВИТСЯ");
+
+    // Прямой вызов (например, из отладочного меню) всё равно обязан
+    // отказать и не начислить траву второй раз.
+    plants.focused = herb;
     CHECK(tinter_use(&plants, msg, sizeof(msg)));
     CHECK(tinter_count(&plants, "трава") == 1);
     CHECK(strstr(msg, "не выросло") != NULL);
@@ -2014,24 +2033,98 @@ static void test_interact(void)
         CHECK(!fx.frame_flash_deny);
         CHECK(fx.frame_shake == 0.0f);
 
-        // А теперь отказ: то же растение, второй раз.
+        // А теперь отказ: то же растение, второй раз. Пустую грядку уже
+        // не навести, поэтому цель ставим руками — проверяем именно отказ.
         tinter_update(&fx, low, 0.016f);
+        fx.focused = fh;
         CHECK(tinter_use(&fx, msg, sizeof(msg)));
         CHECK(fx.frame_flash_deny);
         CHECK(fx.frame_shake > 0.0f);
     }
 
-    // Проходит время -> растение снова готово
+    //  Время само по себе растение НЕ возвращает: 25 секунд на восьмиминутном
+    //  дне давали три урожая за день, и сбор травы был бесконечным.
+    //  Это регрессия на конкретный автомат.
     for (int i = 0; i < 100; i++) tinter_update(&plants, low, 0.5f);
+    CHECK(plants.objects[herb].used);
+
+    // Микроанимации всё равно погасли — дальше проверяем сбор, а не вспышку.
+    CHECK(plants.frame_flash == 0.0f);
+
+    //  ...а вот смена дня возвращает грядку в строй. День «замыкается» по
+    //  неделе (после воскресенья снова понедельник): проверяем переход
+    //  3 -> 4 и 7 -> 1.
+    tinter_set_day(&plants, 4, 0.0f);
+    tinter_update(&plants, low, 0.016f);
     CHECK(!plants.objects[herb].used);
 
-    // Микроанимации успели погаснуть за эти 50 секунд — значит дальше
-    // проверяем именно сбор травы, а не остатки вспышки.
-    CHECK(plants.frame_flash == 0.0f);
+    // На день вперёд — снова сорвать
+    tinter_update(&plants, low, 0.016f);
+    CHECK(plants.focused == herb);
+    CHECK(tinter_use(&plants, msg, sizeof(msg)));
+    CHECK(tinter_count(&plants, "трава") == 2);
+
+    // ---- Земля после срыва -------------------------------------------------
+    //  «Еле-еле» должно быть числом, иначе проверить его нечем: пятно не
+    //  должно ни сиять, ни исчезать сразу.
+    {
+        CHECK(tinter_scar_alpha(NULL) == 0.0f);
+        CHECK(tinter_scar_alpha(&plants.objects[herb]) > 0.30f);   // только вырван
+        CHECK(tinter_scar_alpha(&plants.objects[herb]) < 0.55f);   // но не «лужа»
+
+        // Гаснет сама, без участия игрока: за минуту должно упасть вдвое-втрое.
+        TInteract *sc = malloc(sizeof(TInteract));
+        tinter_init(sc);
+        tinter_add(sc, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
+        tinter_update(sc, cam, 0.016f);
+        sc->focused = 0;
+
+        char m2[192];
+        CHECK(tinter_use(sc, m2, sizeof(m2)));
+        CHECK(sc->objects[0].pluck_scar > 0.9f);
+
+        float before = tinter_scar_alpha(&sc->objects[0]);
+
+        for (int i = 0; i < 60; i++) tinter_update(sc, cam, 1.0f);   // минута
+        float after = tinter_scar_alpha(&sc->objects[0]);
+
+        fprintf(stderr, "  земля: %.2f -> %.2f за минуту\n", (double)before, (double)after);
+        CHECK(after < before*0.6f);
+        CHECK(after > 0.0f);          // через минуту ещё видно, но еле-еле
+
+        // За TINTER_PLUCK_SCAR_SECONDS исчезает полностью — иначе со временем
+        // вся земля стала бы пятнистой.
+        for (int i = 0; i < 130; i++) tinter_update(sc, cam, 1.0f);
+        CHECK(tinter_scar_alpha(&sc->objects[0]) == 0.0f);
+
+        // У не-растений земли нет, даже если поле выставлено руками.
+        sc->objects[0].kind = THING_CHEST;
+        sc->objects[0].pluck_scar = 1.0f;
+        CHECK(tinter_scar_alpha(&sc->objects[0]) == 0.0f);
+
+        tinv_close(&sc->bag);
+        free(sc);
+    }
+
+    //  В ТОТ ЖЕ день второй урожай не снимается: день тот же — рано.
+    tinter_set_day(&plants, 4, 0.0f);
+    tinter_update(&plants, low, 0.016f);
+    CHECK(plants.objects[herb].used);
+    CHECK(tinter_unavailable_reason(&plants.objects[herb], NULL, 0));
+
+    // Неделя замыкается: сорвали в воскресенье — выросло в понедельник.
+    //  Сравнение идёт по «не тот день», а не «больше дня», поэтому 7 -> 1
+    //  тоже считается сменой дня.
+    tinter_set_day(&plants, 1, 0.0f);
+    tinter_update(&plants, low, 0.016f);
+    CHECK(!plants.objects[herb].used);
 
     tinter_update(&plants, low, 0.016f);
     CHECK(tinter_use(&plants, msg, sizeof(msg)));
-    CHECK(tinter_count(&plants, "трава") == 2);
+    CHECK(plants.objects[herb].regrow_day == 1);
+    tinter_set_day(&plants, 7, 0.0f);          // «вчера» по номеру — тоже смена
+    tinter_update(&plants, low, 0.016f);
+    CHECK(!plants.objects[herb].used);
 
     // 7. Сумка
     TInteract bag;

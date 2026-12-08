@@ -64,6 +64,10 @@ TPluckLook therb_pluck_look(float t);
 // это 2-3 пикселя, и 3D-меш на таком размере стоил бы дороже, чем даёт.
 void therb_draw_pluck_dust(const TInteract *in, Camera3D cam);
 
+// Еле заметная земля на месте сорванного куста. Звать ПОСЛЕ EndMode3D,
+// вместе с therb_draw_pluck_dust.
+void therb_draw_pluck_scars(const TInteract *in, Camera3D cam);
+
 // Спрайты предметов для полёта: атлас, тайл травы, тайл монеты (-1 — нет).
 void therb_set_item_sprites(Texture2D atlas, int herb_segment, int coin_segment);
 Texture2D therb_item_texture(void);

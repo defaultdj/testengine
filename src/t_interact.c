@@ -75,7 +75,9 @@ void tinter_init(TInteract *in)
     in->frame_index = -1;
     in->frame_ghost = -1;      // «последней цели» ещё не было: уходить нечему
     in->hold_index = -1;       // и держать пока нечего
-    in->pluck_index = -1;      // и срывать нечего
+    in->pluck_index = -1;
+    in->day = 1;
+    in->day_time = 0.0f;      // и срывать нечего
     tinv_init(&in->bag);
     in->bag.ui_state_path[0] = '\0';   // тесты и «без файлов» — не пишем
 }
@@ -119,6 +121,33 @@ float tinter_hold_time(TThingKind kind, bool used)
         case THING_CABINET: return TINTER_HOLD_CABINET;
         default:            return 0.0f;
     }
+}
+
+//  Мир сообщает, какой сейчас день. Без этого «на следующий день» значило
+//  бы «посчитать день ещё раз внутри грядки» — и однажды эти два счёта
+//  разъехались бы (с длиной игрового дня так уже было).
+void tinter_set_day(TInteract *in, int day, float day_time)
+{
+    if (!in) return;
+
+    if (day < 1) day = 1;
+    in->day = day;
+    in->day_time = (day_time < 0.0f) ? 0.0f : day_time;
+}
+
+//  Сколько осталось видно вырванную землю: 0.45 в первую секунду и дальше
+//  вниз до нуля. Именно «еле-еле»: заметить можно, если знать, куда смотреть,
+//  но пустой двор не выглядит одинаковым.
+float tinter_scar_alpha(const TInterObject *o)
+{
+    if (!o) return 0.0f;
+    if (o->kind != THING_PLANT) return 0.0f;
+
+    float s = o->pluck_scar;
+    if (s <= 0.0f) return 0.0f;
+    if (s > 1.0f) s = 1.0f;
+
+    return 0.45f*s*s;      // гаснет не линейно: сначала чуть видно, потом нет
 }
 
 // Строка действия на рамке: «[E] сорвать», «[E] поговорить» и т.д.
@@ -175,9 +204,10 @@ bool tinter_unavailable_reason(const TInterObject *o, char *out, int cap)
     switch (o->kind)
     {
         case THING_PLANT:
-            if (o->used) why = o->regrow_timer > 1.0f
-                             ? "ещё растёт"
-                             : "уже сорвано";
+            //  Сорвано — значит «растёт заново»: грядка не «пустая», она
+            //  ждёт следующего дня. Слово «сорвано» игрок читал как
+            //  «здесь больше ничего не будет», а это неправда.
+            if (o->used) why = "растёт заново";
             break;
 
         case THING_CHEST:
@@ -310,8 +340,10 @@ int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *ite
     //  docs было и 25, и 40, и 60 секунд).
     if (kind == THING_PLANT)
     {
-        o->regrow_time = TINTER_REGROW_SECONDS;
-        o->regrow_timer = 0.0f;
+        // Сколько дней ждать — вопрос не к объекту: он запомнит день срыва,
+        // а «вырос или нет» решится сравнением с текущим днём.
+        o->regrow_day = in->day;
+        o->pluck_scar = 0.0f;
     }
 
     return in->object_count++;
@@ -502,18 +534,34 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
 {
     if (!in) return;
 
-    // Растения отрастают — их таймеры тикают всегда, даже если не смотрим
+    // Растения отрастают — но не «через N секунд», а на следующий день.
+    //
+    //  Раньше здесь тикал таймер на 25 секунд: на восьмиминутном дне трава
+    //  успевала вырасти трижды за день, и «сбор трав» был бесконечным
+    //  автоматом — стоило постоять на грядке. Теперь грядка помнит ДЕНЬ,
+    //  в который её сорвали, и ждёт смены дня. День приходит снаружи
+    //  (tinter_set_day), потому что его считает мир, а не грядка.
     for (int i = 0; i < in->object_count; i++)
     {
         TInterObject *o = &in->objects[i];
-        if (o->kind != THING_PLANT || !o->used) continue;
+        if (o->kind != THING_PLANT) continue;
 
-        o->regrow_timer -= dt;
-        if (o->regrow_timer <= 0.0f)
+        // Земля после срыва гаснет со временем и без внимания игрока:
+        // вырванное место живёт минуты, а не до перезапуска.
+        if (o->pluck_scar > 0.0f)
         {
+            o->pluck_scar -= dt/TINTER_PLUCK_SCAR_SECONDS;
+            if (o->pluck_scar < 0.0f) o->pluck_scar = 0.0f;
+        }
+
+        if (!o->used) continue;
+
+        if (in->day != o->regrow_day)
+        {
+            // День сменился (считаем «не тот день», а не «больше дня»:
+            // неделя замыкается, и «сегодня меньше, чем вчера» — норма).
             o->used = false;
-            o->regrow_timer = 0.0f;
-            TLOG_INFO("выросло заново: %s", o->name);
+            TLOG_INFO("выросло заново: %s (день %d)", o->name, in->day);
         }
     }
 
@@ -738,6 +786,13 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
     for (int i = 0; i < in->object_count; i++)
     {
         const TInterObject *o = &in->objects[i];
+
+        //  Сорванная грядка НЕ ЛОВИТСЯ прицелом: трава сорвана, смотреть не
+        //  на что. Раньше рамка цеплялась за крошечный пенёк (grow = 0.2),
+        //  и на пустом месте висела подпись «растёт заново». Выросла —
+        //  снова ловится. У остальных объектов (сундук, шкаф) габарит
+        //  рисуется всегда, поэтому это правило только для грядки.
+        if (o->kind == THING_PLANT && o->used) continue;
 
         // Дальность — до БЛИЖАЙШЕЙ точки габарита, а не до его центра.
         //
@@ -1050,7 +1105,8 @@ int tinter_use_ex(TInteract *in, char *out_message, int cap, bool *out_ok, bool 
             }
 
             o->used = true;
-            o->regrow_timer = o->regrow_time;
+            o->regrow_day = in->day;
+            o->pluck_scar = 1.0f;      // земля только что вырвана
 
             const char *what = o->item[0] ? o->item : "трава";
 

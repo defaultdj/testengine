@@ -1655,6 +1655,17 @@ static void engine_frame(TEngine *e)
                 if (ttrade_restock_if(&e->trade, e->weekday))
                     thud_message(&e->hud, "у торговца привоз");
             }
+
+            //  Грядкам нужен тот же день, что и торговцу: «выросло заново»
+            //  решается сравнением дней, а не таймером на 25 секунд.
+            //  Время внутри дня — для земли, которая остаётся после срыва.
+            {
+                float day_len = ENGINE_DAY_LEN;
+                float in_day = fmodf(e->play_time, day_len);
+                if (in_day < 0.0f) in_day += day_len;
+
+                tinter_set_day(&e->interact, e->weekday, in_day);
+            }
         }
 
         tworld_update(&e->world, dt);
@@ -1929,6 +1940,9 @@ static void engine_frame(TEngine *e)
         // Комья земли из-под сорванной травы — после мира, экранными
         // прямоугольниками: на 2-3 пикселях 3D-меш стоил бы дороже, чем даёт.
         therb_draw_pluck_dust(&e->interact, cam);
+
+        // Земля на месте вырванных кустов: еле-еле и гаснет за пару минут.
+        therb_draw_pluck_scars(&e->interact, cam);
         tinter_draw_sliders(&e->interact);
     }
 

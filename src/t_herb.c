@@ -374,24 +374,32 @@ TPluckLook therb_pluck_look(float t)
     if (t < 0.0f) t = 0.0f;
     if (t > 1.0f) t = 1.0f;
 
-    // Рывок: короткое сжатие 0.12 с, возврат к 1.0 к 0.15.
+    //  РЫВОК (0.12 с): куст ВЫТЯГИВАЕТСЯ из земли. Первая версия его
+    //  просаживала — «упирается, земля держит». По игре это читалось как
+    //  «куст умер на месте», а не «его тянут»: рост вверх — это и есть
+    //  направление тяги, и его требует сам жест (держать E).
     const float grip = 0.12f;
 
     if (t < grip)
     {
         float k = t/grip;                       // 0..1
-        r.scale_y = 1.0f - 0.18f*sinf(k*3.14159f);
+
+        r.scale_y = 1.0f + 0.22f*sinf(k*3.14159f);   // тянется вверх
+        r.lift    = 0.06f*sinf(k*3.14159f);           // корни уже поддались
         return r;
     }
 
     float u = (t - grip)/(1.0f - grip);          // 0..1 после рывка
     float e = tanhf(u*2.2f);                     // быстро тронулось, мягко встало
 
-    r.scale_y = 1.0f - 0.10f*(1.0f - e);         // чуть вытянулся
-    r.lift    = 0.45f*e;                         // поднялся над землёй
+    //  После рывка куст не «сжимается обратно»: он уходит вверх и в сторону.
+    //  Вытянутость плавно спадает, потому что дальше работает подъём, —
+    //  иначе куст выглядел бы растянутой резинкой.
+    r.scale_y = 1.0f + 0.22f*(1.0f - u);         // спад вытянутости
+    r.lift    = 0.06f + 0.52f*e;                 // поднялся над землёй
     r.tilt    = 0.42f*e;                         // и наклонился вбок
     r.sway    = 0.30f*sinf(u*7.0f)*(1.0f - u);   // дрожь, гаснущая к концу
-    r.alpha   = 1.0f - u*u;                      // растворяется
+    r.alpha   = 1.0f - u*u*u;                    // растворяется, ближе к концу
 
     return r;
 }
@@ -404,13 +412,19 @@ static void herb_draw_one(const TInterObject *o, float time, float pluck)
 {
     if (!g_herb_mesh_ready || !g_herb_shader_ready) return;
 
-    float grow = o->used ? 0.20f : 1.0f;
+    //  Сорванный куст не рисуется вовсе. Раньше он «сжимался до пенька»
+    //  (grow = 0.2) — и на месте сорванной травы торчал крошечный спрайт,
+    //  который ещё и ловился прицелом. Теперь там только еле заметная
+    //  земля (therb_draw_pluck_scars), а сам куст исчезает.
+    if (o->used && pluck <= 0.0f) return;
 
     // Куст теперь занимает тайл целиком (раньше в тайле была лишь
     // четвертинка картинки), поэтому высоту плейна уменьшаем: иначе
     // кустик травы вырастает в человеческий рост.
+    float h0 = o->size.y * 1.70f;
+
     float w = o->size.x * 1.45f;
-    float h = o->size.y * 1.70f * grow;
+    float h = h0;
 
     float sway = sinf(time*1.3f + o->base.x*0.7f) * 4.0f * 3.14159f/180.0f;
 
@@ -422,14 +436,12 @@ static void herb_draw_one(const TInterObject *o, float time, float pluck)
     {
         TPluckLook look = therb_pluck_look(pluck);
 
-        h *= look.scale_y;
-        base.y += look.lift*h;
+        // Подъём считается от НОРМАЛЬНОЙ высоты куста (h0), а не от уже
+        // растянутой: иначе куст с вытянутым ry уезжал бы выше головы.
+        h      = h0*look.scale_y;
+        base.y = o->base.y + look.lift*h0;
         sway  += look.tilt + look.sway;
         alpha  = look.alpha;
-
-        // Куст уже «сорван» (grow = 0.2) — но пока эффект идёт, рисуем его
-        // нормального размера: иначе срыв выглядит как «усох и улетел».
-        h = o->size.y * 1.70f * 1.0f * look.scale_y;
     }
 
     // Альфа: шейдер травы уже умеет её — передаём через uniform, чтобы не
@@ -529,6 +541,64 @@ void therb_draw_pluck_dust(const TInteract *in, Camera3D cam)
 
         DrawRectangle((int)roundf(x), (int)roundf(y),
                       (int)ceilf(px), (int)ceilf(px), dirt);
+    }
+}
+
+// ---- Вырванная земля на месте сорванного куста ------------------------------
+//
+//  Еле заметное пятно на земле: 0.45 альфы сразу после срыва, к нулю за
+//  пару игровых минут (TINTER_PLUCK_SCAR_SECONDS). Задумано именно как
+//  «видно, если знать, куда смотреть»: пустой двор не должен выглядеть
+//  одинаково, но и «лужа» из-под травы тоже не нужна.
+//
+//  Рисуется так же, как комья: прямоугольниками в экранных координатах.
+//  Пятно на земле — 4-8 пикселей, 3D-диск на таком размере не отличить.
+void therb_draw_pluck_scars(const TInteract *in, Camera3D cam)
+{
+    if (!in) return;
+
+    for (int i = 0; i < in->object_count; i++)
+    {
+        const TInterObject *o = &in->objects[i];
+        if (o->kind != THING_PLANT || !o->used) continue;
+
+        float a = tinter_scar_alpha(o);
+        if (a <= 0.004f) continue;
+
+        //  Пятно «вдавлено» в землю: чуть отступаем назад и вниз по экрану,
+        //  иначе оно висело бы на уровне корня и читалось как тень куста.
+        Vector3 ground = { o->base.x, o->base.y + 0.01f, o->base.z };
+        Vector2 c = GetWorldToScreen(ground, cam);
+
+        if (!isfinite(c.x) || !isfinite(c.y)) continue;
+
+        float dist = Vector3Distance(cam.position, ground);
+        float w = 9.0f*(6.0f/(dist + 4.0f));
+        float h = w*0.45f;                     // сплюснуто: это земля, а не шар
+
+        if (w < 2.0f) w = 2.0f;
+        if (w > 9.0f) w = 9.0f;
+        h = w*0.45f;
+
+        unsigned char al = (unsigned char)(255.0f*a);
+
+        // Два слоя: тёмная середина и чуть более светлый край — так пятно
+        // не выглядит ровным квадратом-заплаткой.
+        Color edge = { 70, 58, 42, (unsigned char)(al*0.55f) };
+        Color core = { 52, 42, 31, al };
+
+        DrawRectangle((int)roundf(c.x - w*0.5f), (int)roundf(c.y - h*0.5f),
+                      (int)ceilf(w), (int)ceilf(h), edge);
+
+        DrawRectangle((int)roundf(c.x - w*0.32f), (int)roundf(c.y - h*0.32f),
+                      (int)ceilf(w*0.64f), (int)ceilf(h*0.64f), core);
+
+        // Пара комков земли, оставшихся у края: куст вырван, а не срезан.
+        Color bit = { 64, 52, 38, (unsigned char)(al*0.8f) };
+        DrawRectangle((int)roundf(c.x + w*0.42f), (int)roundf(c.y - 1.0f),
+                      2, 2, bit);
+        DrawRectangle((int)roundf(c.x - w*0.55f), (int)roundf(c.y + 1.0f),
+                      2, 2, bit);
     }
 }
 
