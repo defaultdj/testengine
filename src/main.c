@@ -36,6 +36,7 @@
 #include "t_audio.h"
 
 #include <unistd.h>
+#include <time.h>      // time() — зерно прилавка на партию
 
 // Прототип, чтобы тесты могли объявить его сами, а компилятор не ругался
 int tengine_main(void);

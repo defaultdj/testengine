@@ -151,15 +151,19 @@ ENGINE_SRC := $(wildcard src/*.c)
 #
 # Эта цель компилирует каждый .c без объектников, против настоящих
 # заголовков third_party. Ни GPU, ни X11 для этого не нужны.
+#  -Werror=implicit-function-declaration НЕ придирка. В C11 вызов функции без
+#  объявления — формально предупреждение, и именно так main.c ушёл без
+#  <time.h>: тесты и syntax были зелёными, а у игрока `make run` падал на
+#  «неявная декларация функции time». Теперь это ошибка на этапе проверки.
 syntax:
 	@fail=0; \
 	for f in $(ENGINE_SRC); do \
-	    $(CC) $(CSTD) $(WARN) -O0 -fsyntax-only -Isrc -Ithird_party/raylib/include $$f \
+	    $(CC) $(CSTD) $(WARN) -Werror=implicit-function-declaration -O0 -fsyntax-only -Isrc -Ithird_party/raylib/include $$f \
 	        || fail=1; \
 	done; \
 	echo "==> режим автопрогона (make demo): та же проверка"; \
 	for f in $(ENGINE_SRC) tests/demo.c; do \
-	    $(CC) $(CSTD) $(WARN) -O0 -fsyntax-only -DTENGINE_DEMO -DTENGINE_NO_MAIN \
+	    $(CC) $(CSTD) $(WARN) -Werror=implicit-function-declaration -O0 -fsyntax-only -DTENGINE_DEMO -DTENGINE_NO_MAIN \
 	        -Isrc -Ithird_party/raylib/include $$f \
 	        || fail=1; \
 	done; \
