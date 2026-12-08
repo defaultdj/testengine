@@ -612,6 +612,13 @@ static bool engine_init(TEngine *e)
     e->level.start_position = start_pos;
     e->level.start_yaw = start_yaw;
 
+    //  Карта — взаимодействию. Нужна для «за укрытием»: луч от глаз
+    //  проверяет клетки уровня, поэтому стена между игроком и сундуком —
+    //  это стена, а не декорация. Ставим ДО первого tinter_update: пока
+    //  указателя нет, укрытие считается нулевым, и объект за стеной
+    //  цепляется прицелом (это старое поведение, оно было багом).
+    tinter_set_level(&e->level);
+
     // Игрок
     tplayer_init(&e->player, e->level.start_position, e->level.start_yaw);
     tplayer_set_eye_height(&e->player, e->cfg.eye_height);
@@ -1666,6 +1673,20 @@ static void engine_frame(TEngine *e)
         }
         else
         {
+            //  Кто перед нами и как он к нам относится. Репутацию знает
+            //  t_health, а панель у рамки — t_interact; связывает их main.c,
+            //  чтобы ни один из двух модулей не узнал о существовании
+            //  другого. Строка нужна только для человека в прицеле.
+            {
+                const TInterObject *aim_npc = tinter_focused(&e->interact);
+
+                if (aim_npc && aim_npc->kind == THING_NPC)
+                    tinter_set_npc_mood(&e->interact,
+                                        tinter_mood_word(e->health.reputation));
+                else
+                    tinter_set_npc_mood(&e->interact, "");
+            }
+
             tinter_update(&e->interact, aim_cam, dt);
         }
 

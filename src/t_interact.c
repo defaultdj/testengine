@@ -87,6 +87,18 @@ TInterCover tinter_cover_of(float visible)
     return TINTER_COVER_NONE;
 }
 
+TInterCover tinter_cover_at(const TInteract *in, int index, Camera3D cam)
+{
+    if (!in) return TINTER_COVER_NONE;
+    if (index < 0 || index >= in->object_count) return TINTER_COVER_NONE;
+    if (!G_level) return TINTER_COVER_NONE;
+
+    const TInterObject *o = &in->objects[index];
+
+    return tinter_cover_of(tinter_visible_fraction(cam.position, o->base,
+                                                   o->size, G_level));
+}
+
 static bool same_word(const char *a, const char *b)
 {
     return strcmp(a, b) == 0;
@@ -375,6 +387,66 @@ Color tinter_status_color(TInterCover cover, const TInterObject *o)
         return (Color){ 176, 150, 96, 255 };     // ещё растёт — не отказ, а ожидание
 
     return (Color){ 158, 190, 132, 255 };        // спокойный зелёный «доступно»
+}
+
+int tinter_panel_lines(const TInteract *in, const TInterObject *o, TInterCover cover,
+                       char out[TINTER_PANEL_MAX][TINTER_PANEL_TEXT],
+                       Color cols[TINTER_PANEL_MAX], int max)
+{
+    if (!in || !o || !out || max <= 0) return 0;
+
+    if (max > TINTER_PANEL_MAX) max = TINTER_PANEL_MAX;
+
+    int n = 0;
+
+    #define PANEL_ROW(COLOR, ...) do { \
+        if (n < max) { \
+            snprintf(out[n], TINTER_PANEL_TEXT, __VA_ARGS__); \
+            if (cols) cols[n] = (COLOR); \
+            n++; \
+        } \
+    } while (0)
+
+    const Color c_head  = { 226, 220, 200, 255 };
+    const Color c_dim   = { 150, 146, 130, 255 };
+    const Color c_ready = tinter_status_color(cover, o);
+
+    //  Строка 1 — НАЗВАНИЕ. Не «что это по виду», а имя конкретной вещи:
+    //  игрок уже понял, что это сундук, ему нужно «сундук у лестницы».
+    PANEL_ROW(c_head, "%s", o->title[0] ? o->title : o->name);
+
+    //  Строка 2 — вид и дистанция. Дистанция нужна не для красоты: по ней
+    //  игрок понимает, дотянется ли он, НЕ подходя. Это та экономия шагов,
+    //  за которую Deus Ex и любили.
+    {
+        char dist[24];
+        float m = tinter_reach_to_box(o, in->frame_eye);
+        tinter_distance_text(m, dist, sizeof(dist));
+
+        PANEL_ROW(c_dim, "%s · %s", tinter_kind_name(o->kind), dist);
+    }
+
+    //  Строка 3 — СОСТОЯНИЕ. Самое важное: именно её раньше не было.
+    {
+        char st[48];
+        tinter_status_text(o, cover, st, sizeof(st));
+        PANEL_ROW(c_ready, "%s", st);
+    }
+
+    //  Строка 4 — ЧЕЛОВЕК: отношение, если его знает main.c. У предметов
+    //  строки нет вовсе, а не пустая строка: пустая строка на панели — это
+    //  дырка, которая сбивает высоту.
+    if (o->kind == THING_NPC && in->npc_mood[0])
+        PANEL_ROW(c_dim, "%s", in->npc_mood);
+
+    //  Строка 5 — что человек говорит прямо сейчас. Одна строка, не больше:
+    //  панель рядом с рамкой, а не диалоговое окно.
+    if (o->kind == THING_NPC && in->npc_line[0])
+        PANEL_ROW(c_dim, "«%.40s»", in->npc_line);
+
+    #undef PANEL_ROW
+
+    return n;
 }
 
 void tinter_distance_text(float meters, char *out, int cap)
@@ -1147,6 +1219,10 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
         //  бесплатный, а кандидатов на экране обычно один-два.
         float score = 0.0f;
 
+        // Чем ближе прицел к центру объекта и чем ближе сам объект — тем лучше
+        float norm = (dx/half_w)*(dx/half_w) + (dy/half_h)*(dy/half_h);
+        score += norm*10.0f + dist*0.05f;
+
         if (G_level)
         {
             float vis = tinter_visible_fraction(cam.position, o->base, o->size, G_level);
@@ -1158,10 +1234,6 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             //  игрок смотрит прямо.
             score += (1.0f - vis)*2.0f;
         }
-
-        // Чем ближе прицел к центру объекта и чем ближе сам объект — тем лучше
-        float norm = (dx/half_w)*(dx/half_w) + (dy/half_h)*(dy/half_h);
-        score += norm*10.0f + dist*0.05f;
 
         if (score < best_score)
         {
@@ -1178,6 +1250,7 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
     {
         in->visible = 1.0f;
         in->cover   = TINTER_COVER_NONE;
+        in->frame_eye = cam.position;
 
         if (in->focused >= 0)
         {
@@ -1968,6 +2041,25 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
 
     const TInterObject *o = &in->objects[idx];
 
+    //  Видимость цели считаем ЗДЕСЬ, а не берём in->cover.
+    //
+    //  Причина: пока рамка гаснет (frame_index уже -1, рисуется frame_ghost),
+    //  in->cover относится к НОВОЙ цели или к «ничего». А рамка гаснет на
+    //  СТАРОМ объекте — и если игрок успел шагнуть за угол, эта рамка должна
+    //  стать отметкой «за укрытием», а не обводить то, чего больше не видно.
+    //  Один лишний расчёт луча на кадр — дешевле, чем соврать в этот момент.
+    TInterCover cover = tinter_cover_at(in, idx, cam);
+
+    //  Без карты (тесты, игра без геометрии) — доверяем тому, что посчитал
+    //  tinter_update: тогда поведение остаётся прежним, и укрытия просто нет.
+    if (!G_level) cover = in->cover;
+
+    //  Полностью скрытая цель: рамки НЕТ, вместо неё — ромб «здесь что-то
+    //  есть, но не для тебя». Ниже считаем прямоугольник, чтобы отметке было
+    //  куда встать: габарит на экране у перекрытого объекта всё равно есть,
+    //  если он в поле зрения.
+    const bool hidden = (cover == TINTER_COVER_HIDDEN);
+
     // Восемь углов коробки объекта: по ним получаем габарит на экране.
     float hx = o->size.x*0.5f, hz = o->size.z*0.5f;
     Vector3 base = o->base;
@@ -2197,27 +2289,36 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
         if (r.height < 14.0f) r.height = 14.0f;
     }
 
-    // ---- Что писать: название, действие, сообщение --------------------------
+    // ---- Что писать: панель прибора -----------------------------------------
     //
-    //  Строки считаются ДО отрисовки: подпись — отдельная плашка рядом с
-    //  объектом, и она не должна наезжать ни на лицо, ни на шляпу.
+    //  Раньше здесь собиралась подпись из трёх строк (название, действие,
+    //  сообщение) и клалась плашкой рядом с рамкой. Deus Ex так не делал: он
+    //  показывал ПОКАЗАНИЕ прибора — несколько коротких строк с состоянием
+    //  цели, выноской и дистанцией. Отсюда панель:
+    //
+    //    строка 1  название цели
+    //    строка 2  вид · дистанция до неё
+    //    строка 3  СОСТОЯНИЕ (закрыто / пусто / растёт 60% / перекрыто)
+    //    строка 4  у человека — отношение («насторожен»)
+    //    строка 5  у человека — что он говорит прямо сейчас
+    //
+    //  Содержимое строк считается в tinter_panel_lines: там его проверяют
+    //  тесты. Здесь — только место и кисть.
+    char  rows[TINTER_PANEL_MAX][TINTER_PANEL_TEXT];
+    Color row_cols[TINTER_PANEL_MAX];
+    int   row_n = tinter_panel_lines(in, o, cover, rows, row_cols, TINTER_PANEL_MAX);
+
+    //  Строка действия («[E] сорвать» / причина отказа) идёт ОТДЕЛЬНО, ниже:
+    //  это не данные о цели, а то, что игроку предлагают сделать. Смешивать
+    //  их в одном списке — та же ошибка, что «[E] торговать (Q — поговорить)»:
+    //  прибор начинал обещать не то, что произойдёт.
     char action[96];
-    action[0] = '\0';
-
-    // ---- Статус «недоступно» -----------------------------------------------
-    //
-    //  Раньше «нельзя» игрок узнавал ТОЛЬКО после нажатия: жал E, получал
-    //  «пусто». Теперь причина видна до нажатия, вместо строки действия.
-    //  Рамка при этом гаснет, а не горит обещанием.
-    char deny[48];
-    bool unavailable = tinter_unavailable_reason(o, deny, sizeof(deny));
-
     tinter_frame_action_text(o, action, sizeof(action));
 
-    const char *title = o->title[0] ? o->title : o->name;
+    bool unavailable = tinter_unavailable_reason(o, NULL, 0);
 
-    // Печатаем текст по букве: берём первые frame_msg_chars символов.
-    // UTF-8 режем только по границам байтов, иначе рвётся кириллица.
+    // Печатаем текст по букве (сообщение после действия) — приём из
+    // двухтысячных: глаз ловит движение текста раньше, чем прочитает его.
     char typed[128];
     const char *msg = tinter_frame_message(in);
     snprintf(typed, sizeof(typed), "%s", msg);
@@ -2232,56 +2333,43 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
         typed[n] = '\0';
     }
 
-    // Каскад: контур → (0.12 с) название → (ещё ~0.08 с) действия.
+    //  Каскад: контур → панель → строка действия. Раньше название и действия
+    //  шли двумя отдельными альфами (frame_info / frame_actions). Теперь
+    //  каскадом управляет сама панель (in->panel, свой вход/выход 0.18/0.22 с),
+    //  а frame_info/frame_actions остались для отладочной панели F10 и тестов.
     float ta = remap01(in->frame_info,    0.43f, 0.57f)*fade;
     float aa = remap01(in->frame_actions, 0.50f, 0.50f)*fade;
+    T_UNUSED(ta);
+    T_UNUSED(aa);
 
-    // Размер плашки считаем с alpha=1: иначе она «прыгает» по высоте,
-    // когда проявляются строки. Видимость строк — только при отрисовке.
-    Rectangle caption;
+    //  Крышка панели (panel) идёт поверх каскада: она медленнее и это видно.
+    float pa = in->panel*fade;
+    if (pa > 1.0f) pa = 1.0f;
 
-    thud_object_caption_rect(r, title, action, typed,
-                             1.0f, 1.0f, in->frame_msg_alpha, &caption);
+    // ---- Место панели -------------------------------------------------------
+    //  Строк в панели столько, сколько их реально есть, плюс строка действия.
+    //  Считаем ДО рисования: подпись о результате тоже надо куда-то поставить,
+    //  и она должна знать, где панель (иначе ляжет на неё).
+    float ui_h = (float)GetScreenHeight()/720.0f;
+    if (ui_h < 1.0f) ui_h = 1.0f;
 
-    // ---- Подпись не должна лежать на объекте -------------------------------
-    //
-    //  Сверху плашка встаёт над рамкой — там она уже не на объекте. А если
-    //  места сверху нет и она уехала ПОД рамку, вблизи человека она ложится
-    //  на его тело. Тогда уводим её вбок: слева или справа, где свободно.
-    {
-        float overlap_x = (caption.x < r.x + r.width) && (caption.x + caption.width > r.x);
-        float overlap_y = (caption.y < r.y + r.height) && (caption.y + caption.height > r.y);
+    float row_h = 16.0f*ui_h;
+    int   panel_rows = row_n + 1;              // + строка действия
 
-        if (overlap_x && overlap_y)
-        {
-            float screen_w = (float)GetScreenWidth();
+    TTargetPanel panel;
+    thud_panel_rect(r, panel_rows, row_h, 132.0f*ui_h, &panel);
 
-            float right = r.x + r.width + 10.0f;
-            float left  = r.x - 10.0f - caption.width;
+    //  Сообщение после действия («взял: полынь») — отдельная строка ПОД
+    //  панелью. Так она не сдвигает показания и не перерисовывает панель
+    //  в момент, когда игрок уже начал её читать.
+    float msg_alpha = in->frame_msg_alpha;
+    Rectangle msg_box = { panel.box.x, panel.box.y + panel.box.height + 6.0f,
+                          panel.box.width, 18.0f*ui_h };
 
-            if (right + caption.width <= screen_w - 8.0f)
-                caption.x = right;
-            else if (left >= 8.0f)
-                caption.x = left;
-            else
-                caption.x = (screen_w > caption.width) ? (screen_w - caption.width)*0.5f : 8.0f;
+    if (msg_box.y + msg_box.height > H - 6.0f)
+        msg_box.y = panel.box.y - msg_box.height - 6.0f;
 
-            caption.y = r.y + 6.0f;
-
-            if (caption.y + caption.height > H - 8.0f) caption.y = H - 8.0f - caption.height;
-            if (caption.y < 8.0f) caption.y = 8.0f;
-        }
-    }
-
-    // Плашка «выезжает» к рамке: ~6 px за время появления названия.
-    {
-        bool above = (caption.y + caption.height*0.5f) < (r.y + r.height*0.5f);
-        caption.y += (1.0f - ta)*6.0f*ui*(above ? 1.0f : -1.0f);
-    }
-
-    // Зарядка действия: рамка «напрягается» — уголки подрастают на треть,
-    // пока идёт удержание. Скачок маленький, но вместе с полоской читается
-    // как «сейчас что-то будет».
+    // ---- Геометрия контура --------------------------------------------------
     float hold = (in->hold_index >= 0) ? in->hold : 0.0f;
     if (hold > 1.0f) hold = 1.0f;
 
@@ -2309,16 +2397,186 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
                              (unsigned char)(frame_col.a*0.72f) };
     }
 
-    thud_draw_corner_frame(r, frame_col, thick, arm);
+    // ---- ПЕРЕКРЫТО: контур пунктиром ---------------------------------------
+    //
+    //  Здесь нельзя оставлять сплошной контур. Сплошной читается как «цель
+    //  в руках», а она за стеной: игрок начинает жать E сквозь камень.
+    //  Пунктир — тот же уголок, но пунктирный, и это видно боковым зрением,
+    //  ещё до чтения строки «ПЕРЕКРЫТО».
+    const bool partial = (cover == TINTER_COVER_PARTIAL);
 
-    // Полоска заряда — ПОСЛЕ рамки, но ДО подписи: она часть рамки, а не
+    if (hidden)
+    {
+        //  Только отметка. Ни уголков, ни полоски заряда: жать E некуда,
+        //  и прибор об этом говорит формой, а не цветом.
+        thud_draw_hidden_marker(r, fade, in->flow);
+
+        TInteract *mi = (TInteract *)in;
+        mi->frame_rect = r;
+        mi->panel_rect = (Rectangle){ 0 };
+
+        return;
+    }
+
+    if (partial)
+    {
+        //  Рисуем шесть коротких штрихов на каждой стороне вместо сплошных
+        //  «уголков»: форма та же, характер другой.
+        const float dash = fmaxf(3.0f, 4.0f*ui);
+        const float gap  = fmaxf(3.0f, 4.0f*ui);
+        const float arm_limit = fminf(r.width, r.height)*0.5f;
+
+        float arm_p = fminf(arm, arm_limit);
+        if (arm_p < dash*2.0f) arm_p = dash*2.0f;
+
+        float step = dash + gap;
+        int   cnt  = (int)(arm_p/step);
+        if (cnt < 1) cnt = 1;
+
+        for (int i = 0; i < cnt; i++)
+        {
+            float off = (float)i*step;
+
+            // верх-лево (горизонталь и вертикаль), и так по кругу
+            DrawRectangle((int)(r.x + off), (int)r.y, (int)dash, (int)thick, frame_col);
+            DrawRectangle((int)r.x, (int)(r.y + off), (int)thick, (int)dash, frame_col);
+
+            DrawRectangle((int)(r.x + r.width - off - dash), (int)r.y,
+                          (int)dash, (int)thick, frame_col);
+            DrawRectangle((int)(r.x + r.width - thick), (int)(r.y + off),
+                          (int)thick, (int)dash, frame_col);
+
+            DrawRectangle((int)(r.x + off), (int)(r.y + r.height - thick),
+                          (int)dash, (int)thick, frame_col);
+            DrawRectangle((int)r.x, (int)(r.y + r.height - off - dash),
+                          (int)thick, (int)dash, frame_col);
+
+            DrawRectangle((int)(r.x + r.width - off - dash), (int)(r.y + r.height - thick),
+                          (int)dash, (int)thick, frame_col);
+            DrawRectangle((int)(r.x + r.width - thick), (int)(r.y + r.height - off - dash),
+                          (int)thick, (int)dash, frame_col);
+        }
+    }
+    else
+    {
+        thud_draw_corner_frame(r, frame_col, thick, arm);
+    }
+
+    // Полоска заряда — ПОСЛЕ рамки, но ДО панели: она часть рамки, а не
     // отдельное окно.
     thud_draw_hold_progress(r, hold, frame_col, ui);
 
-    // Подпись рисуется ровно там, где её уже посчитали. Каскад (название
-    // раньше действий) остаётся: альфы разные.
-    thud_draw_object_caption_at(caption, title, action, typed,
-                                in->frame_msg_alpha, ta, aa);
+    // ---- Панель и выноска ---------------------------------------------------
+    {
+        //  Строки уходят в HUD как есть; последняя — строка действия, с
+        //  янтарной клавишей внутри. Цвет клавиши задаёт HUD, а не данные.
+        TPanelLine lines[TINTER_PANEL_MAX + 1];
+        int n = 0;
+
+        for (int i = 0; i < row_n && n < TINTER_PANEL_MAX; i++, n++)
+        {
+            //  «%.63s»: панель отдаёт строки фиксированной длины, и обрезка
+            //  здесь нужна явная — иначе компилятор справедливо ругается,
+            //  что буфер строки меньше источника, а игрок увидит мусор на
+            //  конце строки при смене шрифта с узкого на широкий.
+            snprintf(lines[n].text, sizeof(lines[n].text), "%.63s", rows[i]);
+            lines[n].color = row_cols[i];
+        }
+
+        if (action[0])
+        {
+            snprintf(lines[n].text, sizeof(lines[n].text), "%.63s", action);
+            lines[n].color = unavailable ? (Color){ 176, 96, 76, 255 }
+                                         : (Color){ 235, 214, 168, 255 };
+            n++;
+        }
+
+        //  Альфа строк: панель появляется своим ходом (pa), но ПЕРВАЯ строка
+        //  не должна ждать каскада — она часть показания.
+        float glitch = in->glitch;
+
+        if (pa > 0.02f)
+        {
+            thud_draw_target_panel(&panel, lines, pa, in->flow, glitch);
+
+            //  Запоминаем место панели: подпись о результате прижимается к
+            //  ней, а не к центру экрана.
+            {
+                TInteract *mi = (TInteract *)in;
+                mi->panel_rect = panel.box;
+                mi->frame_rect = r;
+            }
+        }
+    }
+
+    // ---- Сообщение о результате ---------------------------------------------
+    //  Отдельно от панели и с печатью по буквам: это не показание прибора,
+    //  а «что произошло». Держим под панелью, в той же колонке.
+    if (msg_alpha > 0.01f && typed[0])
+    {
+        Font font = thud_font();
+        float size = 14.0f*ui_h;
+
+        Vector2 m = MeasureTextEx(font, msg, size, 1.0f);
+        float tw = m.x;
+
+        //  Жёсткая ширина — ширина панели: сообщение не должно растягивать
+        //  колонку. Длинное сообщение режем по словам, а не по буквам.
+        float max_w = panel.box.width - 14.0f*ui_h;
+
+        if (tw <= max_w)
+        {
+            const char *cut = typed;
+            Color mc = Fade((Color){ 226, 210, 160, 255 }, msg_alpha);
+            draw_text_shadow(font, cut,
+                             (Vector2){ roundf(msg_box.x + 7.0f*ui_h),
+                                        roundf(msg_box.y) }, size, mc);
+        }
+        else
+        {
+            //  Перенос по словам выполняет t_ui (там уже есть готовый
+            //  измеритель), но тянуть UI в t_interact ради двух строк — нет.
+            //  Поэтому здесь один честный приём: режем по последнему пробелу
+            //  и печатаем две строки.
+            char first[128];
+            snprintf(first, sizeof(first), "%s", typed);
+
+            int cut_at = -1;
+            for (int i = 0; first[i]; i++)
+            {
+                if (first[i] != ' ') continue;
+
+                first[i] = '\0';
+                Vector2 w = MeasureTextEx(font, first, size, 1.0f);
+                first[i] = ' ';
+
+                if (w.x > max_w) break;
+                cut_at = i;
+            }
+
+            if (cut_at > 0)
+            {
+                first[cut_at] = '\0';
+                const char *rest = typed + cut_at + 1;
+
+                Color mc = Fade((Color){ 226, 210, 160, 255 }, msg_alpha);
+
+                draw_text_shadow(font, first,
+                                 (Vector2){ roundf(msg_box.x + 7.0f*ui_h), roundf(msg_box.y) },
+                                 size, mc);
+                draw_text_shadow(font, rest,
+                                 (Vector2){ roundf(msg_box.x + 7.0f*ui_h), roundf(msg_box.y + size + 2.0f) },
+                                 size, mc);
+            }
+            else
+            {
+                Color mc = Fade((Color){ 226, 210, 160, 255 }, msg_alpha);
+                draw_text_shadow(font, typed,
+                                 (Vector2){ roundf(msg_box.x + 7.0f*ui_h), roundf(msg_box.y) },
+                                 size, mc);
+            }
+        }
+    }
 }
 
 // Летящие в сумку предметы и слайдеры «трава +1».

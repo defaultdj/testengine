@@ -78,7 +78,7 @@ static bool load_fonts(THud *hud)
 // Держим копию структуры Font — это просто id + атлас, копировать безопасно.
 static Font g_prompt_font;
 
-static void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color);
+void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color);
 
 bool thud_font_ready(void) { return g_prompt_font.texture.id > 0; }
 Font thud_font(void) { return (g_prompt_font.texture.id > 0) ? g_prompt_font : GetFontDefault(); }
@@ -249,7 +249,7 @@ void thud_update(THud *hud, float dt)
 }
 
 // Рисует текст с "тенью" в один пиксель: так читается на любом фоне
-static void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color)
+void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color)
 {
     DrawTextEx(font, text, (Vector2){ pos.x + 1.0f, pos.y + 1.0f }, size, 1.0f, (Color){ 0, 0, 0, 160 });
     DrawTextEx(font, text, pos, size, 1.0f, color);
@@ -663,6 +663,276 @@ void thud_draw_hold_progress(Rectangle r, float progress, Color color, float ui)
         DrawRectangle((int)roundf(hx), (int)roundf(y - ui),
                       (int)roundf(1.5f*ui), (int)roundf(h + 2.0f*ui),
                       (Color){ 255, 232, 170, a });
+    }
+}
+
+// -----------------------------------------------------------------------------
+//  Диегетическая панель у рамки
+// -----------------------------------------------------------------------------
+//  Всё, что здесь есть, подчинено одной идее: это НЕ окно интерфейса, а
+//  показание прибора. Отсюда три ограничения, которые видно на экране:
+//
+//   1) у панели нет заголовка, нет тени-«облачка» и нет скруглений —
+//      только тонкая кромка и подложка, чтобы текст читался на любом фоне;
+//   2) выноска не «приклеена» к панели, а БЕЖИТ по ней: короткие штрихи,
+//      смещение которых зависит от phase. Живая линия читается как сигнал,
+//      неподвижная — как декоративная рамка;
+//   3) у края экрана панель прижимается, а не обрезается: показание,
+//      которого не видно, прибор не выдаёт.
+//
+//  Панель не считает ничего сама: где встать — thud_panel_rect, что написать
+//  — t_interact. Здесь только кисть.
+void thud_panel_rect(Rectangle frame, int lines, float row_h, float wide,
+                     TTargetPanel *out)
+{
+    if (!out) return;
+
+    if (lines < 1) lines = 1;
+    if (row_h < 1.0f) row_h = 15.0f;
+
+    const float pad_x = 9.0f;
+    const float pad_y = 6.0f;
+    const float gap   = 12.0f;      // зазор до рамки: панель не липнет к контуру
+
+    float sw = (float)GetScreenWidth();
+    float sh = (float)GetScreenHeight();
+
+    float h = (float)lines*row_h + pad_y*2.0f;
+    float w = wide + pad_x*2.0f;
+
+    if (w < 96.0f) w = 96.0f;
+    if (w > sw*0.42f) w = sw*0.42f;      // панель никогда не занимает пол-экрана
+
+    //  Приоритет стороны: справа, слева, над. Справа — потому что рамка обычно
+    //  по центру, а читаем мы слева направо: панель справа не закрывает
+    //  объект, на который смотрим.
+    float x_right = frame.x + frame.width + gap;
+    float x_left  = frame.x - gap - w;
+
+    bool side_right = true;
+    float x;
+
+    if (x_right + w <= sw - 10.0f)
+    {
+        x = x_right;
+    }
+    else if (x_left >= 10.0f)
+    {
+        x = x_left;
+        side_right = false;
+    }
+    else
+    {
+        //  Оба бока заняты (объект занимает почти весь экран — стоим
+        //  вплотную). Ставим над рамкой по центру: это последнее место,
+        //  которое остаётся, и там она хотя бы читается.
+        x = frame.x + frame.width*0.5f - w*0.5f;
+        side_right = true;
+    }
+
+    //  Вертикаль: панель выравнивается по ВЕРХУ рамки, а не по центру. Так
+    //  она не съезжает вниз, когда объект высокий (шкаф), и не уезжает за
+    //  верхний край у низкого (сундук на полу).
+    float y = frame.y - (lines - 1)*row_h*0.35f;
+
+    if (y + h > sh - 10.0f) y = sh - 10.0f - h;
+    if (y < 10.0f) y = 10.0f;
+    if (x < 10.0f) x = 10.0f;
+    if (x + w > sw - 10.0f) x = sw - 10.0f - w;
+
+    out->box = (Rectangle){ x, y, w, h };
+    out->lines = lines;
+    out->side_right = side_right;
+
+    //  Точка примыкания выноски: та сторона панели, что смотрит на рамку,
+    //  и середина по высоте.
+    out->anchor_x = side_right ? x : (x + w);
+    out->anchor_y = y + h*0.5f;
+    out->leader   = (Rectangle){ frame.x, frame.y, frame.width, frame.height };
+}
+
+void thud_draw_target_panel(const TTargetPanel *p, const TPanelLine *lines,
+                            float alpha, float flow, float glitch)
+{
+    if (!p || !lines || alpha <= 0.01f) return;
+
+    Font font = thud_font();
+
+    float a = alpha > 1.0f ? 1.0f : alpha;
+    if (a < 0.0f) a = 0.0f;
+
+    //  Сбой прибора: на 0.08 с панель съезжает на пару пикселей и теряет
+    //  часть альфы. Дрожь детерминированная (от phase, а не от rand) — иначе
+    //  тест не может её предсказать, а кадр нельзя повторить.
+    float jitter = 0.0f;
+    float ga = 1.0f;
+
+    if (glitch > 0.0f)
+    {
+        float g = glitch/0.08f;
+        if (g > 1.0f) g = 1.0f;
+
+        jitter = (flow > 0.5f ? 2.0f : -2.0f)*g;
+        ga = 1.0f - 0.28f*g;
+        a *= ga;
+    }
+
+    Rectangle box = p->box;
+    box.x += jitter;
+
+    const Color edge = { 150, 156, 138, (unsigned char)(150.0f*a) };
+    const Color bg   = {  10,  12,  11, (unsigned char)(176.0f*a) };
+    const Color wipe = { 176, 198, 150, (unsigned char)( 70.0f*a) };
+
+    DrawRectangle((int)box.x, (int)box.y, (int)box.width, (int)box.height, bg);
+
+    //  Верхняя кромка «прорисовывается» слева направо при появлении: пока
+    //  alpha мала, кромка короче. Это дешёвый способ сделать появление
+    //  читаемым, не двигая саму панель (двигающаяся панель — это уже
+    //  «выезжающее окно», а не показание).
+    float edge_len = box.width*(0.25f + 0.75f*a);
+    DrawRectangle((int)box.x, (int)box.y, (int)edge_len, 1, edge);
+    DrawRectangle((int)box.x, (int)(box.y + box.height - 1), (int)box.width, 1,
+                  (Color){ edge.r, edge.g, edge.b, (unsigned char)(edge.a*0.45f) });
+    DrawRectangle((int)box.x, (int)box.y, 1, (int)box.height,
+                  (Color){ edge.r, edge.g, edge.b, (unsigned char)(edge.a*0.45f) });
+
+    //  Бегущая полоска по нижней кромке: очень короткая и очень тусклая.
+    //  Задача — показать «прибор работает», а не привлечь к себе взгляд.
+    {
+        float wmark = box.width*0.16f;
+        float mx = box.x + (box.width + wmark)*(flow - wmark/box.width);
+        if (mx < box.x) mx = box.x;
+
+        DrawRectangle((int)mx, (int)(box.y + box.height - 1), (int)wmark, 1, wipe);
+    }
+
+    // ---- Выноска ------------------------------------------------------------
+    //  От панели к рамке, пунктиром. Точка входа — середина стороны панели,
+    //  выход — ближайшая точка контура рамки по горизонтали (по центру).
+    {
+        float x0 = p->anchor_x, y0 = p->anchor_y;
+        float x1 = (x0 < box.x + box.width*0.5f)
+                     ? p->leader.x                                  // панель слева
+                     : (p->leader.x + p->leader.width);             // панель справа
+        float y1 = p->leader.y + p->leader.height*0.5f;
+
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        float len = sqrtf(dx*dx + dy*dy);
+
+        if (len > 2.0f)
+        {
+            const float dash = 4.0f;
+            const float step = 8.0f;
+            int segs = (int)(len/step);
+
+            for (int i = 0; i < segs; i++)
+            {
+                //  Смещение бежит к рамке: +flow в фазе, поэтому «искры»
+                //  ползут от строки к предмету — от данных к цели.
+                float u = ((float)i/ (float)segs) + flow;
+                u -= (float)(int)u;
+
+                float t0 = u;
+                float t1 = u + dash/len;
+                if (t1 > 1.0f) t1 = 1.0f;
+
+                //  Ближе к рамке — ярче: выноска «приходит» в цель.
+                float near = u;
+                unsigned char la = (unsigned char)(edge.a*(0.25f + 0.75f*near));
+
+                DrawLineEx((Vector2){ x0 + dx*t0, y0 + dy*t0 },
+                           (Vector2){ x0 + dx*t1, y0 + dy*t1 },
+                           1.0f, (Color){ edge.r, edge.g, edge.b, la });
+            }
+
+            //  Уголок-«наконечник» у рамки: одна жирная точка, чтобы связь
+            //  читалась даже когда панель далеко.
+            DrawRectangle((int)x1 - 1, (int)y1 - 1, 2, 2, edge);
+        }
+    }
+
+    // ---- Строки -------------------------------------------------------------
+    {
+        const float pad_x = 9.0f;
+        const float pad_y = 6.0f;
+
+        float row_h = (p->lines > 0) ? (box.height - pad_y*2.0f)/(float)p->lines
+                                     : 15.0f;
+
+        for (int i = 0; i < p->lines; i++)
+        {
+            const TPanelLine *ln = &lines[i];
+            if (!ln->text[0]) continue;
+
+            //  Первая строка крупнее: это название/заголовок показания.
+            float size = (i == 0) ? 15.0f : 13.0f;
+            if (row_h < size + 2.0f) size = row_h - 2.0f;
+            if (size < 9.0f) size = 9.0f;
+
+            Vector2 m = MeasureTextEx(font, ln->text, size, 1.0f);
+
+            float tx = box.x + pad_x;
+
+            //  Первую строку центрируем, остальные — по левому краю. Так
+            //  заголовок читается как заголовок, а данные — как данные.
+            if (i == 0 && m.x < box.width - pad_x*2.0f)
+                tx = box.x + (box.width - m.x)*0.5f;
+
+            float ty = box.y + pad_y + (float)i*row_h + (row_h - size)*0.5f;
+
+            Color c = ln->color;
+            c.a = (unsigned char)((float)c.a*a);
+
+            draw_text_shadow(font, ln->text, (Vector2){ roundf(tx), roundf(ty) },
+                             size, c);
+        }
+    }
+}
+
+void thud_draw_hidden_marker(Rectangle frame, float alpha, float flow)
+{
+    if (alpha <= 0.01f) return;
+
+    float a = alpha > 1.0f ? 1.0f : alpha;
+
+    //  Ромб, а не рамка: форму сигнала игрок отличает от «настоящей» цели
+    //  быстрее, чем читает надпись. Размер мал намеренно — это не объект,
+    //  а отметка «здесь что-то есть».
+    float cx = frame.x + frame.width*0.5f;
+    float cy = frame.y + frame.height*0.5f;
+    float r  = 9.0f + 1.5f*sinf(flow*6.28318531f);
+
+    Color c = { 150, 156, 138, (unsigned char)(190.0f*a) };
+
+    Vector2 pts[4] = {
+        { cx,     cy - r },
+        { cx + r, cy     },
+        { cx,     cy + r },
+        { cx - r, cy     },
+    };
+
+    for (int i = 0; i < 4; i++)
+    {
+        Vector2 p0 = pts[i];
+        Vector2 p1 = pts[(i + 1) % 4];
+
+        //  Пунктир: сплошной ромб читается как «объект», пунктир — как
+        //  «отметка на карте». Нам нужно второе.
+        float dx = p1.x - p0.x, dy = p1.y - p0.y;
+        float len = sqrtf(dx*dx + dy*dy);
+        int segs = (int)(len/6.0f);
+
+        for (int s = 0; s < segs; s++)
+        {
+            float t0 = (float)s/(float)segs;
+            float t1 = t0 + 0.55f/(float)segs;
+            if (t1 > 1.0f) t1 = 1.0f;
+
+            DrawLineEx((Vector2){ p0.x + dx*t0, p0.y + dy*t0 },
+                       (Vector2){ p0.x + dx*t1, p0.y + dy*t1 }, 1.0f, c);
+        }
     }
 }
 

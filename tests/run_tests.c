@@ -56,6 +56,7 @@ static int g_fail = 0;
 } while (0)
 
 static TInteract shared_inter_storage;
+static TInteract shared_inter_storage_b;
 static TInventory shared_bag_storage;
 
 static Camera3D test_aim_camera(float x, float z);
@@ -5536,6 +5537,453 @@ static void test_death_locks_world(void)
     }
 }
 
+
+// --- Рамка: диегетическая панель и укрытие ------------------------------------
+//
+//  Что здесь проверяется и почему именно так:
+//
+//   * укрытие — по КАРТЕ, а не «на глаз»: луч идёт по сетке TLevel, поэтому
+//     ответ можно посчитать точно и повторить;
+//   * строки панели — числами: «пусто», «перекрыто», «1.2 м» проверяются
+//     сравнением строк, а не пикселями (GPU в песочнице нет);
+//   * место панели — прямоугольником: она не должна наезжать на рамку и
+//     уезжать за экран.
+//
+//  Всё это вынесено из отрисовки намеренно. Внутри tinter_draw_focus_frame
+//  половину этих решений проверить НЕЛЬЗЯ, и именно так уже проскочили две
+//  ошибки (рамка не уходила при frame_index < 0, причина отказа перестала
+//  печататься).
+static void test_frame_panel(void)
+{
+    fprintf(stderr, "\n[рамка: панель и укрытие]\n");
+
+    // ---- Карта: коридор, стена и комната за ней -----------------------------
+    //  '#' — стена, '.' — пол. Игрок в левом коридоре, сундук — в правой
+    //  комнате, между ними стена в колонке 3.
+    const char *map =
+        "#######\n"
+        "#..#..#\n"
+        "#..#..#\n"
+        "#..#..#\n"
+        "#######\n";
+
+    TLevel lvl;
+    char err[256];
+    CHECK(tlevel_parse(&lvl, map, -1, -1, err, sizeof(err)));
+
+    // ---- Луч: стена между точками отсекает --------------------------------
+    {
+        // Середина левой комнаты (клетка 1,1) и правой (5,1).
+        Vector3 a = tlevel_cell_to_world(1, 1);
+        Vector3 b = tlevel_cell_to_world(5, 1);
+
+        CHECK(tinter_los_blocked(a, b, &lvl));
+        CHECK(!tinter_los_blocked(a, tlevel_cell_to_world(2, 1), &lvl));
+
+        // Без карты проверять нечего — «не отсекает». Иначе игра без уровня
+        // теряла бы ВСЁ взаимодействие, а не только скрытое.
+        CHECK(!tinter_los_blocked(a, b, NULL));
+    }
+
+    // ---- Видимость габарита: за стеной ноль, рядом единица ----------------
+    {
+        Vector3 eye   = tlevel_cell_to_world(1, 1);
+        Vector3 size  = { 0.8f, 0.6f, 0.8f };
+
+        Vector3 near_base = tlevel_cell_to_world(2, 1);   // та же комната
+        near_base.y = 0.0f;
+
+        Vector3 far_base = tlevel_cell_to_world(5, 1);    // за стеной
+        far_base.y = 0.0f;
+
+        float vis_near = tinter_visible_fraction(eye, near_base, size, &lvl);
+        float vis_far  = tinter_visible_fraction(eye, far_base, size, &lvl);
+
+        fprintf(stderr, "  видимость: рядом %.2f, за стеной %.2f\n",
+                (double)vis_near, (double)vis_far);
+
+        CHECK(vis_near > 0.99f);
+        CHECK(vis_far  < 0.01f);
+
+        CHECK(tinter_cover_of(vis_near) == TINTER_COVER_NONE);
+        CHECK(tinter_cover_of(vis_far)  == TINTER_COVER_HIDDEN);
+
+        // Порог — по доле видимого, а не «пробило/не пробило»: угол стены,
+        // отгрызший часть габарита, обязан дать ПЕРЕКРЫТО.
+        CHECK(tinter_cover_of(0.5f) == TINTER_COVER_PARTIAL);
+        CHECK(tinter_cover_of(TINTER_COVER_MIN_VISIBLE*0.5f) == TINTER_COVER_HIDDEN);
+    }
+
+    // ---- Сквозь стену прицел НЕ цепляет -----------------------------------
+    {
+        tinter_set_level(&lvl);
+
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        // Игрок в левой комнате (клетка 1,1), смотрит вправо (+x).
+        Vector3 eye = tlevel_cell_to_world(1, 1);
+        Vector3 chest_pos = tlevel_cell_to_world(5, 1);   // за стеной
+
+        tinter_add(in, THING_CHEST, chest_pos, "монеты", 3);
+
+        //  Смотрим ПРЯМО В СУНДУК (он на полу, поэтому вниз): иначе прицел
+        //  в него не попадает вовсе, и тест «не поймал» проходил бы вообще
+        //  без проверки укрытия — то есть был бы пустым.
+        Camera3D cam = { 0 };
+        cam.position = (Vector3){ eye.x, 1.2f, eye.z };
+        cam.up       = (Vector3){ 0, 1, 0 };
+        cam.fovy     = 60.0f;
+
+        const TInterObject *co = &in->objects[0];
+        cam.target = (Vector3){ co->position.x, co->position.y + co->size.y*0.5f,
+                                co->position.z };
+
+        for (int i = 0; i < 5; i++) tinter_update(in, cam, 0.016f);
+
+        //  Прицел наведён точно, расстояние ближе вытянутой руки — и всё
+        //  равно НЕ цепляет: между нами стена. До правки здесь стоял 0.
+        CHECK(in->focused == -1);
+        CHECK(in->frame_index == -1);
+
+        // Тот же сундук, но переставленный в СВОЮ комнату — ловится.
+        in->objects[0].position = tlevel_cell_to_world(2, 1);
+        in->objects[0].base     = tlevel_cell_to_world(2, 1);
+        in->objects[0].base.y   = 0.0f;
+
+        co = &in->objects[0];
+        cam.target = (Vector3){ co->position.x, co->position.y + co->size.y*0.5f,
+                                co->position.z };
+
+        for (int i = 0; i < 5; i++) tinter_update(in, cam, 0.016f);
+
+        CHECK(in->focused == 0);
+        CHECK(in->cover == TINTER_COVER_NONE);
+
+        tinter_set_level(NULL);                   // не протекаем в другие тесты
+    }
+
+    // ---- Цель ВПЛОТНУЮ к стене: не ловится и не обводится ------------------
+    //
+    //  Тот же случай, но строже. Сундук стоит у стены, игрок — по другую
+    //  сторону, в полуметре. Раньше объект проходил по дальности (TINTER_REACH
+    //  меряется до БЛИЖАЙШЕЙ грани габарита!) и по прицелу, и рамка обводила
+    //  то, чего не видно, а E открывал сундук сквозь камень.
+    //
+    //  Этот тест падает, если убрать фильтр видимости: рядом стоящий объект
+    //  проходит и дальность, и габарит на экране. Проверено инверсией.
+    {
+        const char *map3 =
+            "#######\n"
+            "#..#..#\n"
+            "#######\n";
+        TLevel lvl3;
+        CHECK(tlevel_parse(&lvl3, map3, -1, -1, err, sizeof(err)));
+
+        tinter_set_level(&lvl3);
+
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        // Стена — колонка 3. По левую сторону (2,1), справа (4,1).
+        Vector3 wall = tlevel_cell_to_world(3, 1);
+        Vector3 eye  = tlevel_cell_to_world(2, 1);
+        eye.y = 1.2f;
+
+        //  Сундук за стеной, но вплотную к ней: ближняя грань габарита —
+        //  на расстоянии меньше метра от игрока.
+        int idx = tinter_add(in, THING_CHEST, wall, "монеты", 1);
+        CHECK(idx == 0);
+
+        Camera3D cam = { 0 };
+        cam.position = (Vector3){ eye.x, wall.y + 1.2f, eye.z };
+        cam.up       = (Vector3){ 0, 1, 0 };
+        cam.fovy     = 60.0f;
+
+        const TInterObject *co = &in->objects[0];
+        cam.target = (Vector3){ co->position.x, co->position.y + co->size.y*0.5f,
+                                co->position.z };
+
+        float reach = tinter_reach_to_box(co, cam.position);
+        fprintf(stderr, "  до ближней грани: %.2f м (рука %.2f)\n",
+                (double)reach, (double)TINTER_REACH);
+        CHECK(reach < TINTER_REACH);          // ДОСТАЁТ — и всё равно нельзя
+
+        for (int i = 0; i < 5; i++) tinter_update(in, cam, 0.016f);
+
+        //  Укрытие для этой цели: считается ПО КАРТЕ, наружу, без GL.
+        CHECK(tinter_cover_at(in, 0, cam) == TINTER_COVER_HIDDEN);
+
+        //  И поэтому прицел её не берёт. Это то самое место: без фильтра
+        //  здесь 0, и игрок жмёт E сквозь стену.
+        CHECK(in->focused == -1);
+
+        tinter_set_level(NULL);
+    }
+
+    // ---- Невидимая цель, когда рамка уже гаснет ----------------------------
+    //  frame_index = -1, рисуется frame_ghost. Укрытие этой цели обязано
+    //  считаться заново: за 0.2 с выхода игрок успевает шагнуть за угол,
+    //  и рамка должна стать отметкой, а не обводить ставшую невидимой вещь.
+    {
+        const char *map4 =
+            "#######\n"
+            "#..#..#\n"
+            "#######\n";
+        TLevel lvl4;
+        CHECK(tlevel_parse(&lvl4, map4, -1, -1, err, sizeof(err)));
+
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        tinter_set_level(&lvl4);
+
+        Vector3 floor_cell = tlevel_cell_to_world(2, 1);
+        tinter_add(in, THING_CABINET, floor_cell, "хлеб", 1);
+
+        Camera3D cam = test_aim_camera(0, 0);
+        cam.position = (Vector3){ floor_cell.x, 1.2f, floor_cell.z };
+        cam.target   = (Vector3){ floor_cell.x, floor_cell.y + 0.4f, floor_cell.z + 0.1f };
+
+        for (int i = 0; i < 20; i++) tinter_update(in, cam, 0.016f);
+        CHECK(in->cover == TINTER_COVER_NONE);
+
+        //  Отвернулись — рамка гаснет. Цели в прицеле уже нет, но укрытие
+        //  ГАСНУЩЕЙ цели считается по её индексу, а не по in->cover.
+        Camera3D away = cam;
+        away.target = (Vector3){ floor_cell.x, 1.2f, floor_cell.z - 10.0f };
+        tinter_update(in, away, 0.016f);
+
+        CHECK(in->frame_index == -1);
+        CHECK(tinter_frame_target_index(in) == 0);       // рамка ещё уходит
+
+        //  Ставим игрока по другую сторону стены: та же цель теперь скрыта.
+        Vector3 behind_wall = tlevel_cell_to_world(4, 1);
+        Camera3D blocked = cam;
+        blocked.position = (Vector3){ behind_wall.x, 1.2f, behind_wall.z };
+        blocked.target   = (Vector3){ floor_cell.x, 1.2f, floor_cell.z };
+
+        CHECK(tinter_cover_at(in, tinter_frame_target_index(in), blocked)
+              == TINTER_COVER_HIDDEN);
+
+        tinter_set_level(NULL);
+    }
+
+    // ---- Строки панели: состояние, а не обещание ---------------------------
+    {
+        tinter_set_level(NULL);
+
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        int chest = tinter_add(in, THING_CHEST, (Vector3){ 0, 0, 1.5f }, "монеты", 2);
+        int plant = tinter_add(in, THING_PLANT, (Vector3){ 1, 0, 1.5f }, "полынь", 1);
+        int npc   = tinter_add(in, THING_NPC,   (Vector3){ -1, 0, 1.5f }, "травница", 0);
+
+        CHECK(chest >= 0 && plant >= 0 && npc >= 0);
+
+        char  rows[TINTER_PANEL_MAX][TINTER_PANEL_TEXT];
+        Color cols[TINTER_PANEL_MAX];
+
+        // --- целый сундук
+        int n = tinter_panel_lines(in, &in->objects[chest], TINTER_COVER_NONE,
+                                   rows, cols, TINTER_PANEL_MAX);
+        CHECK(n >= 3);
+        CHECK(strlen(rows[0]) > 0);                           // название
+        CHECK(strstr(rows[1], "сундук") != NULL);             // вид
+        CHECK(strstr(rows[1], "м") != NULL);                  // дистанция
+        CHECK(strcmp(rows[2], "ЗАКРЫТО") == 0);               // состояние
+
+        // --- открытый сундук: состояние меняется, название — нет
+        in->objects[chest].used = true;
+        n = tinter_panel_lines(in, &in->objects[chest], TINTER_COVER_NONE,
+                               rows, cols, TINTER_PANEL_MAX);
+        CHECK(n >= 3);
+        CHECK(strcmp(rows[2], "ПУСТО") == 0);
+
+        //  Разница с прошлой сессией: раньше «пусто» было видно только ПОСЛЕ
+        //  нажатия E. Теперь прибор говорит это заранее — и слово совпадает
+        //  с тем, что напишет рамка в строке действия после отказа.
+        {
+            char st[48], act[96];
+            tinter_status_text(&in->objects[chest], TINTER_COVER_NONE, st, sizeof(st));
+            tinter_frame_action_text(&in->objects[chest], act, sizeof(act));
+            CHECK(strcmp(st, "ПУСТО") == 0);
+            CHECK(strcmp(act, "пусто") == 0);
+        }
+
+        // --- трава, которая ещё выходит из земли: процент, а не «нельзя»
+        in->objects[plant].regrow_grow = 0.6f;
+        n = tinter_panel_lines(in, &in->objects[plant], TINTER_COVER_NONE,
+                               rows, cols, TINTER_PANEL_MAX);
+        CHECK(n >= 3);
+        CHECK(strcmp(rows[2], "РАСТЁТ 60%") == 0);
+
+        // --- перекрытая цель: прибор не пересказывает содержимое
+        n = tinter_panel_lines(in, &in->objects[chest], TINTER_COVER_PARTIAL,
+                               rows, cols, TINTER_PANEL_MAX);
+        CHECK(strcmp(rows[2], "ПЕРЕКРЫТО") == 0);
+        CHECK(strstr(rows[2], "ПУСТО") == NULL);
+
+        n = tinter_panel_lines(in, &in->objects[chest], TINTER_COVER_HIDDEN,
+                               rows, cols, TINTER_PANEL_MAX);
+        CHECK(strcmp(rows[2], "НЕТ СИГНАЛА") == 0);
+
+        // --- человек: отношение и реплика — отдельные строки, но только
+        //     если их кто-то задал (main.c). Пустая строка на панели — дырка.
+        n = tinter_panel_lines(in, &in->objects[npc], TINTER_COVER_NONE,
+                               rows, cols, TINTER_PANEL_MAX);
+        int base_rows = n;
+
+        tinter_set_npc_mood(in, tinter_mood_word(0.0f));
+        n = tinter_panel_lines(in, &in->objects[npc], TINTER_COVER_NONE,
+                               rows, cols, TINTER_PANEL_MAX);
+        CHECK(n == base_rows + 1);
+        CHECK(strcmp(rows[base_rows], "НАСТОРОЖЕН") == 0);
+
+        tinter_set_npc_line(in, "травы нынче мало");
+        n = tinter_panel_lines(in, &in->objects[npc], TINTER_COVER_NONE,
+                               rows, cols, TINTER_PANEL_MAX);
+        CHECK(n == base_rows + 2);
+
+        //  Порогов пять, и они не должны схлопнуться: иначе «ВРАГ» и «СВОЙ»
+        //  окажутся одним словом, и отношение перестанет читаться.
+        CHECK(!tstr_ieq(tinter_mood_word(80.0f),  tinter_mood_word(-80.0f)));
+        CHECK(!tstr_ieq(tinter_mood_word(30.0f),  tinter_mood_word(0.0f)));
+        CHECK(tstr_ieq(tinter_mood_word(0.0f), tinter_mood_word(0.0f)));
+    }
+
+    // ---- Дистанция: формат, а не «1.23456» ---------------------------------
+    {
+        char buf[24];
+        tinter_distance_text(0.84f, buf, sizeof(buf));
+        CHECK(strcmp(buf, "0.8 м") == 0);
+
+        tinter_distance_text(12.4f, buf, sizeof(buf));
+        CHECK(strcmp(buf, "12 м") == 0);
+
+        // Отрицательное не бывает, но если придёт — не «-1.0 м»
+        tinter_distance_text(-3.0f, buf, sizeof(buf));
+        CHECK(buf[0] == '0');
+    }
+
+    // ---- Место панели: рядом с рамкой и внутри экрана ----------------------
+    {
+        Rectangle frame = { 500.0f, 300.0f, 120.0f, 90.0f };
+        TTargetPanel p;
+
+        thud_panel_rect(frame, 4, 16.0f, 130.0f, &p);
+
+        // Справа от рамки: панель не наезжает на контур.
+        CHECK(p.side_right);
+        CHECK(p.box.x >= frame.x + frame.width);
+
+        // И не уезжает за экран.
+        CHECK(p.box.x + p.box.width <= (float)GetScreenWidth() - 9.0f);
+        CHECK(p.box.y >= 9.0f);
+        CHECK(p.box.y + p.box.height <= (float)GetScreenHeight() - 9.0f);
+
+        // Выноска примыкает к той стороне панели, что смотрит на рамку.
+        CHECK(p.anchor_x == p.box.x);
+
+        // --- рамка у самого ПРАВОГО края: панель обязана уйти влево
+        Rectangle at_right = { (float)GetScreenWidth() - 130.0f, 300.0f, 120.0f, 90.0f };
+        thud_panel_rect(at_right, 4, 16.0f, 130.0f, &p);
+
+        CHECK(!p.side_right);
+        CHECK(p.box.x + p.box.width <= at_right.x);
+        CHECK(p.box.x >= 9.0f);
+
+        // --- рамка на весь экран (стоим вплотную): всё равно внутри
+        Rectangle huge = { 0.0f, 0.0f, (float)GetScreenWidth(), (float)GetScreenHeight() };
+        thud_panel_rect(huge, 3, 16.0f, 130.0f, &p);
+        CHECK(p.box.x >= 9.0f);
+        CHECK(p.box.y >= 9.0f);
+        CHECK(p.box.width <= (float)GetScreenWidth()*0.42f + 1.0f);
+
+        // --- высота зависит от числа строк, иначе строки наедут друг на друга
+        TTargetPanel p2;
+        thud_panel_rect(frame, 1, 16.0f, 130.0f, &p2);
+        CHECK(p.box.height > p2.box.height + 30.0f);
+    }
+
+    // ---- Каскад панели живёт в структуре, а не в static --------------------
+    //  Раньше frame_clock/calm/shake_sign были static внутри функций: два
+    //  мира в одном процессе (а именно так идут тесты) делили одно состояние.
+    {
+        tinter_set_level(NULL);
+
+        TInteract *a = &shared_inter_storage;
+        TInteract *b = &shared_inter_storage_b;
+
+        tinter_init(a);
+        tinter_init(b);
+
+        tinter_add(a, THING_CHEST, (Vector3){ 0, 0, 1.4f }, "монеты", 1);
+        tinter_add(b, THING_CHEST, (Vector3){ 0, 0, 1.4f }, "монеты", 1);
+
+        Camera3D cam = test_aim_camera(0, 0);
+        cam.position.y = 0.2f;
+
+        for (int i = 0; i < 30; i++) tinter_update(a, cam, 0.016f);
+
+        CHECK(a->panel > 0.9f);
+        CHECK(b->panel == 0.0f);            // <-- общий static подставил бы сюда 1.0
+
+        //  Панель уходит СВОИМ ходом, медленнее уголков: пока рамка уже
+        //  сдулась, строки ещё дочитываются. Иначе последнюю строку не
+        //  успевают прочитать.
+        Camera3D away = test_aim_camera(0, 0);
+        away.target = (Vector3){ 0, 1.6f, -10.0f };
+
+        tinter_update(a, away, 0.016f);
+
+        CHECK(a->frame_index == -1);
+        CHECK(a->panel > 0.8f);             // панель ещё не погасла
+
+        for (int i = 0; i < 40; i++) tinter_update(a, away, 0.016f);
+        CHECK(a->panel == 0.0f);
+    }
+
+    // ---- Укрытие считается и для ГАСНУЩЕЙ рамки ---------------------------
+    //  Пока frame_index уже -1, рисуется frame_ghost. Если игрок за это время
+    //  шагнул за угол, рамка обязана стать отметкой, а не обводить невидимое.
+    {
+        tinter_set_level(NULL);
+
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        tinter_add(in, THING_CABINET, (Vector3){ 0, 0, 1.4f }, "хлеб", 1);
+
+        Camera3D cam = test_aim_camera(0, 0);
+        for (int i = 0; i < 20; i++) tinter_update(in, cam, 0.016f);
+        CHECK(in->frame_index == 0);
+        CHECK(in->cover == TINTER_COVER_NONE);
+
+        //  Отвернулись: цели нет, рамка гаснет на прежнем месте.
+        Camera3D away = cam;
+        away.target = (Vector3){ 0, 1.6f, -10.0f };
+        tinter_update(in, away, 0.016f);
+
+        CHECK(in->frame_index == -1);
+        CHECK(tinter_frame_target_index(in) == 0);    // рамка ещё гаснет
+
+        //  Теперь между нами и шкафом встала стена — карта та же, что выше.
+        const char *map2 =
+            "#######\n"
+            "#..#..#\n"
+            "#######\n";
+        TLevel lvl2;
+        CHECK(tlevel_parse(&lvl2, map2, -1, -1, err, sizeof(err)));
+
+        //  Вызывается только чтобы убедиться: cover в структуре остаётся
+        //  прежним, а решение «отметка или контур» принимается по РАСЧЁТУ
+        //  в отрисовке. Здесь проверяем именно состояние, доступное без GL.
+        CHECK(in->cover == TINTER_COVER_NONE);
+    }
+}
+
 static void test_engine_boot(void)
 {
     fprintf(stderr, "\n[движок: запуск и кадры]\n");
@@ -5546,6 +5994,7 @@ static void test_engine_boot(void)
 }
 
 static TInteract shared_inter_storage;
+static TInteract shared_inter_storage_b;
 
 static Camera3D test_aim_camera(float x, float z)
 {
@@ -5583,6 +6032,7 @@ int main(void)
     test_trade();
     test_audio();
     test_death_locks_world();
+    test_frame_panel();
     test_engine_boot();
 
     // Отпускаем всё, что накопила заглушка raylib (сохранённые меши и

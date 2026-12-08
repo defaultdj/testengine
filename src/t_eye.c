@@ -148,6 +148,11 @@ void teye_capture(TEyeFrame *f,
         f->frame_flash   = inter->frame_flash;
         f->frame_deny    = inter->frame_flash_deny;
         f->frame_shake   = inter->frame_shake;
+
+        f->panel_open    = inter->panel;
+        f->panel_reveal  = inter->reveal;
+        f->obj_visible   = inter->visible;
+        f->obj_cover     = (int)inter->cover;
     }
 }
 
@@ -184,6 +189,15 @@ void teye_draw(const TEyeFrame *f)
         EYE("дистанция %.2f м\n", (double)f->obj_distance);
 
         if (f->obj_shop[0]) EYE("прилавок \"%s\"\n", f->obj_shop);
+
+        //  Укрытие — прямо в панели, а не в голове: «почему E не сработал»
+        //  и «почему рамки нет» отвечаются этими тремя числами.
+        {
+            const char *cv = (f->obj_cover == (int)TINTER_COVER_HIDDEN) ? "скрыто"
+                           : (f->obj_cover == (int)TINTER_COVER_PARTIAL) ? "перекрыто"
+                           : "видно";
+            EYE("видно %.2f  укрытие %s\n", (double)f->obj_visible, cv);
+        }
     }
     else
     {
@@ -206,6 +220,8 @@ void teye_draw(const TEyeFrame *f)
     EYE("\n");
 
     EYE("РАМКА  %s\n", f->frame_visible ? "видно" : "нет");
+    EYE("панель %.2f  печать %.2f\n",
+        (double)f->panel_open, (double)f->panel_reveal);
     EYE("пружина %.2f%s  инфо %.2f  действия %.2f\n",
         (double)f->frame_spring,
         f->frame_spring > 1.001f ? " (перелёт)" : "",
