@@ -281,8 +281,6 @@ void therb_set_texture(Texture2D tex, int segment)
 
             g_herb_material = LoadMaterialDefault();
             g_herb_material.shader = g_herb_shader;
-            g_herb_material.maps[MATERIAL_MAP_DIFFUSE].texture = tex;
-            g_herb_material.maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
         }
         else
         {
@@ -290,7 +288,27 @@ void therb_set_texture(Texture2D tex, int segment)
         }
     }
 
+    // Текстуру привязываем КАЖДЫЙ раз, а не только при первом создании
+    // шейдера. Раньше эта строка лежала внутри if (!g_herb_shader_ready),
+    // поэтому повторный therb_set_texture (перезагрузка атласа, тесты)
+    // оставлял в материале старую — возможно, уже выгруженную — текстуру.
+    if (g_herb_shader_ready && g_herb_material.maps)
+    {
+        g_herb_material.maps[MATERIAL_MAP_DIFFUSE].texture = tex;
+        g_herb_material.maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
+    }
+
     herb_mesh_build();
+}
+
+// Какой атлас сейчас в материале травы. Нужно автотесту: проверить, что
+// повторная установка текстуры действительно меняет то, чем трава рисуется.
+Texture2D therb_texture(void)
+{
+    if (g_herb_material.maps)
+        return g_herb_material.maps[MATERIAL_MAP_DIFFUSE].texture;
+
+    return (Texture2D){ 0 };
 }
 
 // Освободить всё, что трава грузила сама: сетку креста, шейдер и материал.

@@ -246,6 +246,21 @@ static void release_model(Model *m)
     free(m->materials);
     free(m->meshMaterial);
 
+    // Скелет glTF-модели. UnloadModel в raylib освобождает и его, но мы
+    // специально не зовём UnloadModel (он выгрузил бы общие текстуры из
+    // карт материала), поэтому кости и позы освобождаем сами.
+    //  У .glb с анимацией это десятки килобайт на каждый проп.
+    free(m->skeleton.bones);
+    free(m->skeleton.bindPose);
+    free(m->currentPose);
+    free(m->boneMatrices);
+
+    m->skeleton.bones = NULL;
+    m->skeleton.bindPose = NULL;
+    m->skeleton.boneCount = 0;
+    m->currentPose = NULL;
+    m->boneMatrices = NULL;
+
     m->meshes = NULL;
     m->materials = NULL;
     m->meshMaterial = NULL;

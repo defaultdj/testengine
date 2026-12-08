@@ -3683,6 +3683,25 @@ static void test_audio(void)
             }
         }
 
+        // Повторная установка атласа должна менять текстуру в материале.
+        // Раньше эта строка лежала внутри «если шейдер ещё не создан»,
+        // и перезагрузка атласа (или тест после другого теста) оставляла
+        // в материале старую, возможно уже выгруженную, текстуру.
+        {
+            Texture2D first = therb_texture();
+            CHECK(first.id == bank.atlas.id);
+
+            Texture2D other = { 0 };
+            other.id = bank.atlas.id + 7;
+            other.width = other.height = 128;
+
+            therb_set_texture(other, 1);
+            CHECK(therb_texture().id == other.id);
+
+            therb_set_texture(bank.atlas, 0);      // вернуть как было
+            CHECK(therb_texture().id == bank.atlas.id);
+        }
+
         tsprite_shutdown(&bank);
         CHECK(bank.count == 0);
         CHECK(bank.atlas.id == 0);

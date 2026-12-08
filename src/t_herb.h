@@ -15,6 +15,10 @@
 #include "t_common.h"
 #include "t_interact.h"
 
+// Текстура, с которой сейчас рисуется трава (для автотеста: после
+// повторного therb_set_texture материал должен смотреть на новый атлас).
+Texture2D therb_texture(void);
+
 // Освободить сетку, шейдер и материал травы (вызывается при выходе).
 void therb_shutdown(void);
 

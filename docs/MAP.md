@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **17293** строк кода (`src/*.c`), **3094** строк в заголовках, **4038** строк тестов.
+Объём: **17326** строк кода (`src/*.c`), **3098** строк в заголовках, **4057** строк тестов.
 
 ---
 
@@ -17,14 +17,14 @@
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
 | `main` | 2151 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
-| `t_asset` | 266 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
+| `t_asset` | 281 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 698 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
 | `t_cctv` | 220 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
 | `t_dialog` | 705 | диалоги с NPC | `t_hud`, `t_log` |
 | `t_eye` | 291 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
 | `t_health` | 431 | здоровье, раны и заражение | `t_hud`, `t_log` |
-| `t_herb` | 439 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
+| `t_herb` | 457 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
 | `t_hud` | 850 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
 | `t_interact` | 1638 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
 | `t_inventory` | 2054 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
@@ -171,18 +171,19 @@ void thealth_reputation(THealth *h, float delta);   // t_health.h:105
 ### `t_herb.h` — трава: крест из двух плоскостей, свой шейдер, свои тайлы
 
 ```c
-void therb_set_texture(Texture2D tex, int segment);   // t_herb.h:23
-void therb_set_variants(int count);   // t_herb.h:26
-void therb_set_names(const char **names, int count);   // t_herb.h:30
-int therb_variant_of_name(const char *name);   // t_herb.h:33
-void therb_set_lighting(float ambient);   // t_herb.h:36
-bool therb_mesh_ready(void);   // t_herb.h:40
-int therb_mesh_triangles(void);   // t_herb.h:41
-Matrix therb_matrix(Vector3 base, float w, float h, float sway_rad);   // t_herb.h:44
-void therb_set_item_sprites(Texture2D atlas, int herb_segment, int coin_segment);   // t_herb.h:47
-Texture2D therb_item_texture(void);   // t_herb.h:48
-int therb_item_segment(const char *item);   // t_herb.h:49
-void therb_draw(const TInteract *in, float time);   // t_herb.h:53
+void therb_shutdown(void);   // t_herb.h:23
+void therb_set_texture(Texture2D tex, int segment);   // t_herb.h:27
+void therb_set_variants(int count);   // t_herb.h:30
+void therb_set_names(const char **names, int count);   // t_herb.h:34
+int therb_variant_of_name(const char *name);   // t_herb.h:37
+void therb_set_lighting(float ambient);   // t_herb.h:40
+bool therb_mesh_ready(void);   // t_herb.h:44
+int therb_mesh_triangles(void);   // t_herb.h:45
+Matrix therb_matrix(Vector3 base, float w, float h, float sway_rad);   // t_herb.h:48
+void therb_set_item_sprites(Texture2D atlas, int herb_segment, int coin_segment);   // t_herb.h:51
+Texture2D therb_item_texture(void);   // t_herb.h:52
+int therb_item_segment(const char *item);   // t_herb.h:53
+void therb_draw(const TInteract *in, float time);   // t_herb.h:57
 ```
 
 ### `t_hud.h` — экранный интерфейс: отладка, подсказки, консоль
@@ -531,7 +532,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **896**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **899**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
@@ -558,11 +559,11 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 | `[крафт]` | `test_craft()` | 1833–1987 | 49 |
 | `[травы скопом: квест не ломается]` | `test_groups()` | 1991–2068 | 21 |
 | `[торговля]` | `test_trade()` | 2072–2171 | 39 |
-| `[звук]` | `test_audio()` | 2175–3908 | 367 |
-| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 3914–3978 | 9 |
-| `[движок: запуск и кадры]` | `test_engine_boot()` | 3980–3987 | 1 |
+| `[звук]` | `test_audio()` | 2175–3927 | 370 |
+| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 3933–3997 | 9 |
+| `[движок: запуск и кадры]` | `test_engine_boot()` | 3999–4006 | 1 |
 
-Самый большой раздел — `[звук]` (367 проверок).
+Самый большой раздел — `[звук]` (370 проверок).
 
 ## 4. Шейдеры (`src/t_shaders.c`)
 
