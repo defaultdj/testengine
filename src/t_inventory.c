@@ -1341,13 +1341,7 @@ static bool use_item(TInventory *inv, int slot, THealth *health)
         }
 
         if (will_cure)
-        {
-            for (int i = 0; i < health->wounds; i++)
-            {
-                if (health->dirt[i] <= 0.05f) continue;
-                health->dirt[i] *= 0.35f;
-            }
-        }
+            thealth_cure(health, 0.35f);
     }
 
     tinv_consume(inv, s->name, 1);

@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **17228** строк кода (`src/*.c`), **3084** строк в заголовках, **4033** строк тестов.
+Объём: **17256** строк кода (`src/*.c`), **3088** строк в заголовках, **4038** строк тестов.
 
 ---
 
@@ -23,11 +23,11 @@
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
 | `t_dialog` | 705 | диалоги с NPC | `t_hud`, `t_log` |
 | `t_eye` | 291 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
-| `t_health` | 397 | здоровье, раны и заражение | `t_hud`, `t_log` |
+| `t_health` | 431 | здоровье, раны и заражение | `t_hud`, `t_log` |
 | `t_herb` | 439 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
 | `t_hud` | 850 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
 | `t_interact` | 1607 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
-| `t_inventory` | 2060 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
+| `t_inventory` | 2054 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
 | `t_jason` | 437 | маленький JSON-парсер для сцен и сохранений | — |
 | `t_level` | 220 | карта уровня (сетка клеток) | `t_log` |
 | `t_log` | 171 | маленький логгер | — |
@@ -156,15 +156,16 @@ int teye_last_line_count(void);   // t_eye.h:107
 ```c
 void thealth_init(THealth *h, float hp_max);   // t_health.h:70
 void thealth_damage(THealth *h, float amount, int wounds_add);   // t_health.h:73
-void thealth_heal(THealth *h, float amount);   // t_health.h:76
-int thealth_bandage(THealth *h);   // t_health.h:80
-bool thealth_needs_bandage(const THealth *h);   // t_health.h:83
-bool thealth_has_wounds(const THealth *h);   // t_health.h:86
-void thealth_update(THealth *h, float dt);   // t_health.h:89
-float thealth_fraction(const THealth *h);   // t_health.h:92
-float thealth_dirt_total(const THealth *h);   // t_health.h:93
-void thealth_draw_bar(const THealth *h);   // t_health.h:98
-void thealth_reputation(THealth *h, float delta);   // t_health.h:101
+void thealth_cure(THealth *h, float keep_fraction);   // t_health.h:78
+void thealth_heal(THealth *h, float amount);   // t_health.h:80
+int thealth_bandage(THealth *h);   // t_health.h:84
+bool thealth_needs_bandage(const THealth *h);   // t_health.h:87
+bool thealth_has_wounds(const THealth *h);   // t_health.h:90
+void thealth_update(THealth *h, float dt);   // t_health.h:93
+float thealth_fraction(const THealth *h);   // t_health.h:96
+float thealth_dirt_total(const THealth *h);   // t_health.h:97
+void thealth_draw_bar(const THealth *h);   // t_health.h:102
+void thealth_reputation(THealth *h, float delta);   // t_health.h:105
 ```
 
 ### `t_herb.h` — трава: крест из двух плоскостей, свой шейдер, свои тайлы
@@ -529,7 +530,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **895**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **896**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
@@ -553,12 +554,12 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 | `[файл диалогов]` | `test_dialogs_file()` | 1580–1642 | 3 |
 | `[сумка]` | `test_inventory()` | 1645–1739 | 40 |
 | `[здоровье и раны]` | `test_health()` | 1743–1830 | 27 |
-| `[крафт]` | `test_craft()` | 1833–1982 | 48 |
-| `[травы скопом: квест не ломается]` | `test_groups()` | 1986–2063 | 21 |
-| `[торговля]` | `test_trade()` | 2067–2166 | 39 |
-| `[звук]` | `test_audio()` | 2170–3903 | 367 |
-| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 3909–3973 | 9 |
-| `[движок: запуск и кадры]` | `test_engine_boot()` | 3975–3982 | 1 |
+| `[крафт]` | `test_craft()` | 1833–1987 | 49 |
+| `[травы скопом: квест не ломается]` | `test_groups()` | 1991–2068 | 21 |
+| `[торговля]` | `test_trade()` | 2072–2171 | 39 |
+| `[звук]` | `test_audio()` | 2175–3908 | 367 |
+| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 3914–3978 | 9 |
+| `[движок: запуск и кадры]` | `test_engine_boot()` | 3980–3987 | 1 |
 
 Самый большой раздел — `[звук]` (367 проверок).
 

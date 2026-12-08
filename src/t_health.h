@@ -73,6 +73,10 @@ void thealth_init(THealth *h, float hp_max);
 void thealth_damage(THealth *h, float amount, int wounds_add);
 
 // Лечение зельем: сразу, независимо от ран.
+// Снять гной: каждая рана сохраняет keep_fraction своей грязи
+// (полынь и настойка оставляют 0.35). Взводит полоску здоровья.
+void thealth_cure(THealth *h, float keep_fraction);
+
 void thealth_heal(THealth *h, float amount);
 
 // Перевязать одну самую грязную рану. Бинт НЕ лечит здоровье.

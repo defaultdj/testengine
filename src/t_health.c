@@ -75,6 +75,40 @@ void thealth_heal(THealth *h, float amount)
     }
 }
 
+// Снять гной с открытых ран (полынь, настойка). Возвращает, сколько ран
+// очищено и насколько упал суммарный гной (0..1 на каждую рану).
+//
+//  Зачем отдельная функция: раньше это делалось прямо в t_inventory.c, и
+//  полоска здоровья не появлялась — bar_timer никто не взводил, потому что
+//  thealth_heal(0.0f) выходит сразу. Игрок лечил гной и не видел никакого
+//  подтверждения, кроме строчки текста в сумке.
+void thealth_cure(THealth *h, float keep_fraction)
+{
+    if (!h) return;
+
+    if (keep_fraction < 0.0f) keep_fraction = 0.0f;
+    if (keep_fraction > 1.0f) keep_fraction = 1.0f;
+
+    int cured = 0;
+
+    for (int i = 0; i < h->wounds; i++)
+    {
+        if (h->dirt[i] <= 0.05f) continue;
+        h->dirt[i] *= keep_fraction;
+        cured++;
+    }
+
+    if (cured > 0)
+    {
+        // Полоска должна показаться: иначе непонятно, подействовало ли.
+        h->bar_timer = 3.0f;
+        h->last_event = THEALTH_EV_HEAL;
+        h->last_event_time = 0.0f;
+
+        TLOG_INFO("гной снят с ран: %d, осталось %.2f", cured, (double)thealth_dirt_total(h));
+    }
+}
+
 // -----------------------------------------------------------------------------
 //  Бинтование
 // -----------------------------------------------------------------------------
