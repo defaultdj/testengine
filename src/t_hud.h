@@ -77,6 +77,27 @@ int       thud_item_segment(const char *item_name);
 //   title_alpha / action_alpha — каскад: сначала название, через 0.12 с
 //   действия. Передаются отдельно, потому что появляться они должны НЕ
 //   одновременно, а по очереди (см. tinter_draw_focus_frame).
+//
+//   ДВА НАБОРА ФУНКЦИЙ, и это не дублирование:
+//
+//     thud_object_caption_rect()  — ГДЕ будет подпись. Ничего не рисует.
+//     thud_draw_object_caption_at() — рисовать ровно там.
+//     thud_draw_object_caption()  — «посчитай и нарисуй», для тех, кому
+//                                   всё равно, где окажется текст.
+//
+//   Рамке нужно знать прямоугольник ЗАРАНЕЕ: каскад «контур → 120 мс →
+//   название» требует, чтобы контур уже знал, сколько места займёт подпись.
+//   Иначе на первом кадре рамка «дёргается» под появившийся текст.
+void  thud_object_caption_rect(Rectangle frame, const char *title,
+                               const char *action, const char *message,
+                               float title_alpha, float action_alpha,
+                               float msg_alpha, Rectangle *out);
+
+float thud_draw_object_caption_at(Rectangle box, const char *title,
+                                  const char *action, const char *message,
+                                  float msg_alpha, float title_alpha,
+                                  float action_alpha);
+
 float thud_draw_object_caption(Rectangle frame, const char *title,
                                const char *action, const char *message,
                                float msg_alpha, float title_alpha, float action_alpha);

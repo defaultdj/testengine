@@ -1792,20 +1792,12 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
         r.height *= g;
     }
 
-    // Уголки чуть отрастают вместе с появлением.
-    float arm = (10.0f + 6.0f*(ap > 1.0f ? 1.0f : ap));
-
-    // Альфа контура: при переезде рамка чуть прозрачнее — так переход
-    // читается мягче.
-    if (in->frame_from_valid && in->frame_morph < 1.0f)
-    {
-        float a = 0.55f + 0.45f*in->frame_morph;
-        frame_col.a = (unsigned char)(frame_col.a*a);
-    }
-
-    thud_draw_corner_frame(r, frame_col, 1.0f, arm);
-
     // ---- Что писать: название, действие, сообщение --------------------------
+    //
+    //  Строки считаются ДО отрисовки: подпись — отдельная плашка рядом с
+    //  объектом, и она не должна наезжать ни на лицо, ни на шляпу. Раньше
+    //  текст рисовался поверх рамки вплотную к голове, и вблизи человека
+    //  плашка лежала прямо на нём.
     char action[96];
     action[0] = '\0';
 
@@ -1840,12 +1832,65 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
         typed[n] = '\0';
     }
 
-    // Каскад: название проявляется первым, действия — следом.
-    float info_a = in->frame_info;
-    float act_a  = in->frame_actions;
+    Rectangle caption;
 
-    thud_draw_object_caption(r, title, action, typed, in->frame_msg_alpha,
-                             info_a, act_a);
+    thud_object_caption_rect(r, title, action, typed,
+                             in->frame_info, in->frame_actions, in->frame_msg_alpha,
+                             &caption);
+
+    // ---- Подпись не должна лежать на объекте -------------------------------
+    //
+    //  Правило из документации: интерфейс не перекрывает то, на что смотрим.
+    //  Сверху плашка встаёт над рамкой — там она уже не на объекте. А если
+    //  места сверху нет и она уехала ПОД рамку (объект у самого верха
+    //  экрана), то вблизи человека она ложится на его тело. Тогда уводим её
+    //  вбок: слева или справа от рамки, где свободно.
+    {
+        float overlap_x = (caption.x < r.x + r.width) && (caption.x + caption.width > r.x);
+        float overlap_y = (caption.y < r.y + r.height) && (caption.y + caption.height > r.y);
+
+        if (overlap_x && overlap_y)
+        {
+            float screen_w = (float)GetScreenWidth();
+
+            float right = r.x + r.width + 10.0f;
+            float left  = r.x - 10.0f - caption.width;
+
+            if (right + caption.width <= screen_w - 8.0f)
+                caption.x = right;
+            else if (left >= 8.0f)
+                caption.x = left;
+            else
+                caption.x = (screen_w > caption.width) ? (screen_w - caption.width)*0.5f : 8.0f;
+
+            // По вертикали — на уровне верхней части рамки: так подпись
+            // «привязана» к объекту и не уезжает от него.
+            caption.y = r.y + 6.0f;
+
+            float screen_h = (float)GetScreenHeight();
+            if (caption.y + caption.height > screen_h - 8.0f)
+                caption.y = screen_h - 8.0f - caption.height;
+            if (caption.y < 8.0f) caption.y = 8.0f;
+        }
+    }
+
+    // Уголки чуть отрастают вместе с появлением.
+    float arm = (10.0f + 6.0f*(ap > 1.0f ? 1.0f : ap));
+
+    // Альфа контура: при переезде рамка чуть прозрачнее — так переход
+    // читается мягче.
+    if (in->frame_from_valid && in->frame_morph < 1.0f)
+    {
+        float a = 0.55f + 0.45f*in->frame_morph;
+        frame_col.a = (unsigned char)(frame_col.a*a);
+    }
+
+    thud_draw_corner_frame(r, frame_col, 1.0f, arm);
+
+    // Подпись рисуется ровно там, где её уже посчитали. Каскад (название
+    // раньше действий) остаётся: альфы разные.
+    thud_draw_object_caption_at(caption, title, action, typed,
+                                in->frame_msg_alpha, in->frame_info, in->frame_actions);
 }
 
 // Летящие в сумку предметы и слайдеры «трава +1».

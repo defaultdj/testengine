@@ -582,9 +582,13 @@ void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
     DrawRectangle((int)(x + w - thick), (int)(y + h - arm), (int)thick, (int)arm, color);
 }
 
-float thud_draw_object_caption(Rectangle frame, const char *title,
-                               const char *action, const char *message,
-                               float msg_alpha, float title_alpha, float action_alpha)
+// Вспомогательное: размеры всех строк подписи.
+static void caption_metrics(const char *title, const char *action, const char *message,
+                            float title_alpha, float action_alpha, float msg_alpha,
+                            Rectangle frame,
+                            bool *has_title, bool *has_action, bool *has_msg,
+                            Vector2 *tm, Vector2 *am, Vector2 *mm,
+                            float *wmax, float *h)
 {
     Font font = thud_font();
 
@@ -592,36 +596,43 @@ float thud_draw_object_caption(Rectangle frame, const char *title,
     const float act_size   = 16.0f;
     const float msg_size   = 16.0f;
 
-    // Что реально видно в этом кадре: названия ещё нет — плашки тоже нет,
-    // иначе на экране на мгновение появляется пустой прямоугольник.
-    bool has_title  = title && title[0]  && title_alpha  > 0.02f;
-    bool has_action = action && action[0] && action_alpha > 0.02f;
-    bool has_msg    = message && message[0] && msg_alpha > 0.01f;
+    *has_title  = title && title[0]  && title_alpha  > 0.02f;
+    *has_action = action && action[0] && action_alpha > 0.02f;
+    *has_msg    = message && message[0] && msg_alpha > 0.01f;
 
-    // Ширина подписи — по самой длинной строке, но не уже рамки.
-    float wmax = frame.width;
+    *tm = (Vector2){ 0 };
+    *am = (Vector2){ 0 };
+    *mm = (Vector2){ 0 };
 
-    Vector2 tm = { 0 }, am = { 0 }, mm = { 0 };
+    *wmax = frame.width;
 
-    if (has_title)  { tm = MeasureTextEx(font, title, title_size, 1.0f);  if (tm.x > wmax) wmax = tm.x; }
-    if (has_action) { am = MeasureTextEx(font, action, act_size, 1.0f);   if (am.x > wmax) wmax = am.x; }
-    if (has_msg)    { mm = MeasureTextEx(font, message, msg_size, 1.0f);  if (mm.x > wmax) wmax = mm.x; }
+    if (*has_title)  { *tm = MeasureTextEx(font, title, title_size, 1.0f);  if (tm->x > *wmax) *wmax = tm->x; }
+    if (*has_action) { *am = MeasureTextEx(font, action, act_size, 1.0f);   if (am->x > *wmax) *wmax = am->x; }
+    if (*has_msg)    { *mm = MeasureTextEx(font, message, msg_size, 1.0f);  if (mm->x > *wmax) *wmax = mm->x; }
+
+    *h = 4.0f;
+
+    if (*has_title)  *h += title_size + 3.0f;
+    if (*has_action) *h += act_size + 2.0f;
+    if (*has_msg)    *h += msg_size + 4.0f;
+}
+
+void thud_object_caption_rect(Rectangle frame, const char *title,
+                              const char *action, const char *message,
+                              float title_alpha, float action_alpha,
+                              float msg_alpha, Rectangle *out)
+{
+    if (!out) return;
+
+    bool has_title, has_action, has_msg;
+    Vector2 tm, am, mm;
+    float wmax, h;
+
+    caption_metrics(title, action, message, title_alpha, action_alpha, msg_alpha,
+                    frame, &has_title, &has_action, &has_msg, &tm, &am, &mm, &wmax, &h);
 
     float pad = 6.0f;
-    float h = 4.0f;
 
-    if (has_title)  h += title_size + 3.0f;
-    if (has_action) h += act_size + 2.0f;
-    if (has_msg)    h += msg_size + 4.0f;
-
-    // ---- Куда ставить плашку -------------------------------------------------
-    //
-    //  По умолчанию НАД рамкой: раньше она висела под ней и у близкого
-    //  объекта уезжала за нижний край экрана — «[E] открыть» не было видно.
-    //
-    //  Но и сверху места может не быть (смотрим вверх на полку). Тогда
-    //  плашка переезжает ПОД рамку. Переключение стороны — по фактическому
-    //  месту, а не по «обычно так лучше».
     float screen_w = (float)GetScreenWidth();
     float screen_h = (float)GetScreenHeight();
 
@@ -631,14 +642,44 @@ float thud_draw_object_caption(Rectangle frame, const char *title,
     bool above = (frame.y - 6.0f - h) >= 4.0f;
     float y = above ? (frame.y - 6.0f - h) : (frame.y + frame.height + 6.0f);
 
-    // Совсем не влезает снизу — прижимаем к нижнему краю, но внутрь.
     if (y + h > screen_h - 4.0f) y = screen_h - 4.0f - h;
     if (y < 4.0f) y = 4.0f;
 
-    // У краёв экрана подпись НЕ обрезается, а сдвигается внутрь безопасной
-    // зоны. Раньше длинное название у стенки уходило за экран.
     if (x < 8.0f) x = 8.0f;
     if (x + bw > screen_w - 8.0f) x = screen_w - 8.0f - bw;
+
+    out->x = x;
+    out->y = y;
+    out->width  = bw;
+    out->height = h;
+}
+
+float thud_draw_object_caption_at(Rectangle box, const char *title,
+                                  const char *action, const char *message,
+                                  float msg_alpha, float title_alpha,
+                                  float action_alpha)
+{
+    Font font = thud_font();
+
+    const float title_size = 19.0f;
+    const float act_size   = 16.0f;
+    const float msg_size   = 16.0f;
+
+    bool has_title  = title && title[0]  && title_alpha  > 0.02f;
+    bool has_action = action && action[0] && action_alpha > 0.02f;
+    bool has_msg    = message && message[0] && msg_alpha > 0.01f;
+
+    float pad = 6.0f;
+
+    float x = box.x, y = box.y, bw = box.width;
+    float wmax = bw - pad*2.0f;
+    float h = box.height;
+
+    Vector2 tm = { 0 }, am = { 0 }, mm = { 0 };
+
+    if (has_title)  tm = MeasureTextEx(font, title, title_size, 1.0f);
+    if (has_action) am = MeasureTextEx(font, action, act_size, 1.0f);
+    if (has_msg)    mm = MeasureTextEx(font, message, msg_size, 1.0f);
 
     DrawRectangle((int)x, (int)y, (int)bw, (int)h, (Color){ 12, 11, 13, 170 });
     DrawRectangle((int)x, (int)y, (int)bw, 1, (Color){ 120, 110, 84, 200 });
@@ -653,7 +694,6 @@ float thud_draw_object_caption(Rectangle frame, const char *title,
                          title_size, (Color){ 240, 228, 196, a });
         ty += title_size + 3.0f;
 
-        // Тонкая линия-разделитель под названием, как в бумажных документах
         DrawRectangle((int)(x + pad), (int)ty - 1, (int)(bw - pad*2), 1,
                       (Color){ 120, 110, 84, (unsigned char)(120*title_alpha) });
         ty += 2.0f;
@@ -676,6 +716,18 @@ float thud_draw_object_caption(Rectangle frame, const char *title,
     }
 
     return h;
+}
+
+float thud_draw_object_caption(Rectangle frame, const char *title,
+                               const char *action, const char *message,
+                               float msg_alpha, float title_alpha, float action_alpha)
+{
+    Rectangle box;
+    thud_object_caption_rect(frame, title, action, message,
+                             title_alpha, action_alpha, msg_alpha, &box);
+
+    return thud_draw_object_caption_at(box, title, action, message,
+                                       msg_alpha, title_alpha, action_alpha);
 }
 
 void thud_draw_anchored_message(const char *text, Vector2 anchor, float alpha)
