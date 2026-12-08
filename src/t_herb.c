@@ -249,12 +249,6 @@ static void herb_mesh_build(void)
     if (!g_herb_mesh_ready) TLOG_WARN("сетка травы не загрузилась");
 }
 
-// Для автотеста: проверяем, что крест действительно крест, а не звёздочка,
-// и что он повёрнут на 45° к осям мира (сверху читается как «X»).
-int therb_planes(void) { return 2; }
-float therb_plane_angle(void) { return 90.0f; }
-float therb_plane_yaw(void) { return 0.0f; }
-
 void therb_set_texture(Texture2D tex, int segment)
 {
     g_herb_atlas = tex;

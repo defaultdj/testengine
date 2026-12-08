@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **17174** строк кода (`src/*.c`), **3091** строк в заголовках, **3946** строк тестов.
+Объём: **17168** строк кода (`src/*.c`), **3084** строк в заголовках, **3946** строк тестов.
 
 ---
 
@@ -24,7 +24,7 @@
 | `t_dialog` | 705 | диалоги с NPC | `t_hud`, `t_log` |
 | `t_eye` | 291 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
 | `t_health` | 397 | здоровье, раны и заражение | `t_hud`, `t_log` |
-| `t_herb` | 445 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
+| `t_herb` | 439 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
 | `t_hud` | 850 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
 | `t_interact` | 1607 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
 | `t_inventory` | 2060 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
@@ -177,14 +177,11 @@ int therb_variant_of_name(const char *name);   // t_herb.h:33
 void therb_set_lighting(float ambient);   // t_herb.h:36
 bool therb_mesh_ready(void);   // t_herb.h:40
 int therb_mesh_triangles(void);   // t_herb.h:41
-int therb_planes(void);   // t_herb.h:46
-float therb_plane_angle(void);   // t_herb.h:47
-float therb_plane_yaw(void);   // t_herb.h:48
-Matrix therb_matrix(Vector3 base, float w, float h, float sway_rad);   // t_herb.h:51
-void therb_set_item_sprites(Texture2D atlas, int herb_segment, int coin_segment);   // t_herb.h:54
-Texture2D therb_item_texture(void);   // t_herb.h:55
-int therb_item_segment(const char *item);   // t_herb.h:56
-void therb_draw(const TInteract *in, float time);   // t_herb.h:60
+Matrix therb_matrix(Vector3 base, float w, float h, float sway_rad);   // t_herb.h:44
+void therb_set_item_sprites(Texture2D atlas, int herb_segment, int coin_segment);   // t_herb.h:47
+Texture2D therb_item_texture(void);   // t_herb.h:48
+int therb_item_segment(const char *item);   // t_herb.h:49
+void therb_draw(const TInteract *in, float time);   // t_herb.h:53
 ```
 
 ### `t_hud.h` — экранный интерфейс: отладка, подсказки, консоль
@@ -532,7 +529,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **881**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **880**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
@@ -559,10 +556,10 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 | `[крафт]` | `test_craft()` | 1827–1976 | 48 |
 | `[травы скопом: квест не ломается]` | `test_groups()` | 1980–2057 | 21 |
 | `[торговля]` | `test_trade()` | 2061–2160 | 39 |
-| `[звук]` | `test_audio()` | 2164–3887 | 364 |
+| `[звук]` | `test_audio()` | 2164–3887 | 363 |
 | `[движок: запуск и кадры]` | `test_engine_boot()` | 3889–3896 | 1 |
 
-Самый большой раздел — `[звук]` (364 проверок).
+Самый большой раздел — `[звук]` (363 проверок).
 
 ## 4. Шейдеры (`src/t_shaders.c`)
 

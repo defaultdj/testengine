@@ -40,13 +40,6 @@ void therb_set_lighting(float ambient);
 bool therb_mesh_ready(void);
 int  therb_mesh_triangles(void);
 
-// Крест травы: сколько плоскостей и под каким углом. Должно быть 2 и 90°.
-// Три плоскости через 60° читались как «звёздочка» — с этого и началось
-// «трава стоит коряво».
-int   therb_planes(void);
-float therb_plane_angle(void);
-float therb_plane_yaw(void);
-
 // Матрица размещения куста (низ — в base, верх — над ним).
 Matrix therb_matrix(Vector3 base, float w, float h, float sway_rad);
 
