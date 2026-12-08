@@ -186,9 +186,10 @@ check: | dirs
 	    echo "АВТОПРОГОН: цель не найдена — мир разошёлся со сценарием:"; \
 	    grep -B2 "ЦЕЛЬ НЕ НАЙДЕНА" shots/demo_report.txt; exit 1; \
 	fi
-	@if grep -q "снимок:" shots/demo_report.txt && \
-	    ! grep -q "в тестах кадры не пишутся" shots/demo_report.txt; then \
-	    echo "АВТОПРОГОН: отчёт есть"; \
+	@if grep -q "в тестах кадры не пишутся" shots/demo_report.txt; then \
+	    echo "АВТОПРОГОН: отчёт есть, шагов: $$(grep -c '^== ' shots/demo_report.txt) (PNG в тестовой сборке не пишутся)"; \
+	elif grep -q "снимок:" shots/demo_report.txt; then \
+	    echo "АВТОПРОГОН: отчёт есть, шагов: $$(grep -c '^== ' shots/demo_report.txt)"; \
 	fi
 
 # То же, но с проверкой памяти (нужен gcc/clang с ASan)
