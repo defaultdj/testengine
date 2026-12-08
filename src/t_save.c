@@ -32,7 +32,8 @@ bool tsave_write(const char *path, const TSaveData *d)
             d->position.x, d->position.y, d->position.z);
     fprintf(f, "  \"yaw\": %.6f,\n", d->yaw);
     fprintf(f, "  \"pitch\": %.6f,\n", d->pitch);
-    fprintf(f, "  \"play_time_sec\": %d\n", d->play_time_sec);
+    fprintf(f, "  \"play_time_sec\": %d,\n", d->play_time_sec);
+    fprintf(f, "  \"dead\": %s\n", d->dead ? "true" : "false");
     fprintf(f, "}\n");
 
     fclose(f);
@@ -73,6 +74,9 @@ bool tsave_read(const char *path, TSaveData *d)
     d->yaw = (float)tj_get_num(root, "yaw", 0.0);
     d->pitch = (float)tj_get_num(root, "pitch", 0.0);
     d->play_time_sec = tj_get_int(root, "play_time_sec", 0);
+
+    // Флаг смерти. Отсутствие поля = живой: старые сохранения его не имеют.
+    d->dead = tj_get_bool(root, "dead", false);
 
     const TJValue *pos = tj_get(root, "position");
     d->position.x = (float)tj_get_num(pos, "x", 0.0);

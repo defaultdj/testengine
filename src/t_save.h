@@ -13,6 +13,12 @@ typedef struct TSaveData {
     float   pitch;
     char    level_name[64];
     int     play_time_sec;
+
+    // Сохранение сделано в момент смерти (или файл поправили руками).
+    // Такой сейв НЕ загружается как живой: иначе игрок «оживал» бы на месте
+    // смерти, и смерть переставала что-либо значить. Старые файлы поля не
+    // имеют — отсутствие считается «жив».
+    bool    dead;
 } TSaveData;
 
 bool tsave_write(const char *path, const TSaveData *data);

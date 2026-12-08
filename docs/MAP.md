@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **17418** строк кода (`src/*.c`), **3118** строк в заголовках, **4173** строк тестов.
+Объём: **17433** строк кода (`src/*.c`), **3124** строк в заголовках, **4202** строк тестов.
 
 ---
 
@@ -16,7 +16,7 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2160 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
+| `main` | 2171 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
 | `t_asset` | 294 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 698 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
 | `t_cctv` | 220 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
@@ -39,7 +39,7 @@
 | `t_qmap` | 693 | чтение карт TrenchBroom (формат Quake .map) | `t_log` |
 | `t_quest` | 163 | задания («принеси три пучка травы») | `t_log` |
 | `t_render` | 159 | свет, туман, шейдер мира | `t_log` |
-| `t_save` | 87 | сохранение позиции игрока (простой JSON) | `t_jason`, `t_log` |
+| `t_save` | 91 | сохранение позиции игрока (простой JSON) | `t_jason`, `t_log` |
 | `t_shaders` | 269 | GLSL-исходники, вшитые в бинарь | `t_common` |
 | `t_textures` | 680 | процедурные текстуры и загрузка своих | `t_math`, `t_log` |
 | `t_trade` | 406 | торговля: прилавок, покупка, продажа | `t_hud`, `t_log` |
@@ -449,8 +449,8 @@ void trend_release_material(Material *m);   // t_render.h:84
 ### `t_save.h` — сохранение позиции игрока (простой JSON)
 
 ```c
-bool tsave_write(const char *path, const TSaveData *data);   // t_save.h:18
-bool tsave_read(const char *path, TSaveData *data);   // t_save.h:19
+bool tsave_write(const char *path, const TSaveData *data);   // t_save.h:24
+bool tsave_read(const char *path, TSaveData *data);   // t_save.h:25
 ```
 
 ### `t_textures.h` — процедурные текстуры и загрузка своих
@@ -534,7 +534,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **921**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **929**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
@@ -562,8 +562,8 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 | `[травы скопом: квест не ломается]` | `test_groups()` | 2024–2101 | 21 |
 | `[торговля]` | `test_trade()` | 2105–2204 | 39 |
 | `[звук]` | `test_audio()` | 2208–4043 | 385 |
-| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 4049–4113 | 9 |
-| `[движок: запуск и кадры]` | `test_engine_boot()` | 4115–4122 | 1 |
+| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 4049–4142 | 17 |
+| `[движок: запуск и кадры]` | `test_engine_boot()` | 4144–4151 | 1 |
 
 Самый большой раздел — `[звук]` (385 проверок).
 
@@ -587,7 +587,7 @@ GLSL — только ASCII. Кириллица в шейдере превращ
 | текстуры | 33 | 153 КБ | `assets/textures/` |
 | спрайты-листы | 7 | 23 КБ | `assets/textures/` |
 | карты | 2 | 14 КБ | `assets/levels/` |
-| списки моделей | 1 | 1 КБ | `assets/` |
+| списки моделей | 1 | 2 КБ | `assets/` |
 | диалоги | 1 | 8 КБ | `assets/dialogs/` |
 | шрифты | 2 | 339 КБ | `assets/fonts/` |
 | звук | 35 | 1.2 МБ | `assets/audio/hl2like/` |

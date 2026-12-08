@@ -4099,6 +4099,35 @@ static void test_death_locks_world(void)
         TSaveData in = { 0 };
         CHECK(tsave_read(path, &in));
         CHECK(in.play_time_sec == 1234);
+        CHECK(!in.dead);                     // живой сейв остался живым
+
+        // Сейв, сделанный мёртвым, помечается и читается обратно как
+        // мёртвый — иначе игра загружала бы «живого» на месте смерти.
+        out.dead = true;
+        CHECK(tsave_write(path, &out));
+
+        TSaveData in2 = { 0 };
+        CHECK(tsave_read(path, &in2));
+        CHECK(in2.dead);
+
+        // И старый файл без поля «dead» считается живым, а не мёртвым.
+        {
+            FILE *old = fopen(path, "wb");
+            CHECK(old != NULL);
+            if (old)
+            {
+                fputs("{\n  \"level\": \"level1\",\n"
+                      "  \"position\": { \"x\": 4.0, \"y\": 0.0, \"z\": 5.0 },\n"
+                      "  \"yaw\": 0.0,\n  \"pitch\": 0.0,\n"
+                      "  \"play_time_sec\": 60\n}\n", old);
+                fclose(old);
+            }
+
+            TSaveData in3 = { 0 };
+            CHECK(tsave_read(path, &in3));
+            CHECK(!in3.dead);
+            CHECK(in3.play_time_sec == 60);
+        }
         CHECK_NEAR(in.position.x, 1.0f, 1e-4f);
         CHECK_NEAR(in.position.z, 3.0f, 1e-4f);
 

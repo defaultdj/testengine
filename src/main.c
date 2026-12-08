@@ -546,6 +546,15 @@ static bool engine_init(TEngine *e)
 
     if (tsave_read(e->save_path, &save) && !e->cfg.debug_camera_start)
     {
+        // Сейв, записанный мёртвым, не загружаем как живой: иначе игрок
+        // «оживал» бы на месте смерти, и смерть переставала что-либо
+        // значить. Сам файл не трогаем — пусть решает игрок.
+        if (save.dead)
+        {
+            TLOG_WARN("сохранение сделано в момент смерти — начинаю уровень заново");
+        }
+        else
+        {
         // Стартуем с сохранения, но не в стене
         bool free_at_save = e->from_qmap
             ? tworld_point_free(&e->world, save.position, e->player.radius)
@@ -571,6 +580,7 @@ static bool engine_init(TEngine *e)
 
             TLOG_INFO("продолжаю с сохранённой позиции (время %.0f с, день %d)",
                       (double)e->play_time, e->weekday);
+        }
         }
     }
 
@@ -1238,6 +1248,7 @@ static void handle_input(TEngine *e)
         d.yaw = e->player.yaw;
         d.pitch = e->player.pitch;
         d.play_time_sec = (int)e->play_time;
+        d.dead = false;
         snprintf(d.level_name, sizeof(d.level_name), "%s", e->level.name);
 
         if (tsave_write(e->save_path, &d))
