@@ -5,7 +5,7 @@
 #      make run          — собрать и запустить демо
 #      make              — только собрать (build/testengine)
 #      make clean        — удалить артефакты сборки
-#      make check        — автотесты без окна и GPU (2802 проверок)
+#      make check        — автотесты без окна и GPU (2892 проверок)
 #      make syntax       — синтаксис против НАСТОЯЩИХ заголовков raylib
 #      make editor-setup — подключить уровень к TrenchBroom
 #      make check-asan   — то же с проверкой памяти
@@ -197,6 +197,13 @@ check: | dirs
 	fi
 
 # То же, но с проверкой памяти (нужен gcc/clang с ASan)
+#
+#  rc цели = rc прогона, поэтому утечка или ошибка памяти краснит make (было
+#  так и раньше — ошибка в последней строке recipe и есть ошибка цели).
+#  Почему это стоит помнить: однажды тест «карта игры» держал мир и карту
+#  (tinter_set_world) и не освобождал их — 18 блоков из tqmap_parse и
+#  tworld_build_from_map, ~1.1 МБ. Тесты были «0 провалов», а цель — красная.
+#  Утечка была в тесте, а не в движке; освобождение — в tests/run_tests.c.
 check-asan: | dirs
 	@mkdir -p build/tests
 	$(CC) $(CSTD) $(WARN) -O1 -g -DTENGINE_NO_MAIN -fsanitize=address,undefined \

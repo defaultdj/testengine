@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **20074** строк кода (`src/*.c`), **3854** строк в заголовках, **6497** строк тестов.
+Объём: **20179** строк кода (`src/*.c`), **3877** строк в заголовках, **6722** строк тестов.
 
 ---
 
@@ -16,9 +16,9 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2496 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
+| `main` | 2490 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
 | `t_asset` | 294 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
-| `t_audio` | 705 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
+| `t_audio` | 783 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
 | `t_cctv` | 237 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
 | `t_death` | 22 | что происходит в МОМЕНТ смерти игрока | `t_log` |
@@ -42,7 +42,7 @@
 | `t_render` | 159 | свет, туман, шейдер мира | `t_log` |
 | `t_save` | 115 | сохранение позиции игрока (простой JSON) | `t_jason`, `t_log` |
 | `t_shaders` | 277 | GLSL-исходники, вшитые в бинарь | `t_common` |
-| `t_textures` | 680 | процедурные текстуры и загрузка своих | `t_math`, `t_log` |
+| `t_textures` | 713 | процедурные текстуры и загрузка своих | `t_math`, `t_log` |
 | `t_trade` | 488 | торговля: прилавок, покупка, продажа | `t_hud`, `t_log` |
 | `t_ui` | 388 | виджеты в духе Windows 95, но мрачные | `t_hud`, `t_log` |
 | `t_uistate` | 193 | где на экране стоят окна (запоминается между запусками) | `t_jason`, `t_log` |
@@ -68,19 +68,20 @@ void tasset_shutdown(TAssetSet *set);   // t_asset.h:79
 ### `t_audio.h` — звук: синтез в памяти, без чужих сэмплов
 
 ```c
-bool taudio_init(TAudio *a, const char *assets_dir);   // t_audio.h:64
-void taudio_shutdown(TAudio *a);   // t_audio.h:66
-void taudio_play(TAudio *a, TSoundId id, float pitch);   // t_audio.h:69
-void taudio_step(TAudio *a, float speed01);   // t_audio.h:72
-void taudio_start_hum(TAudio *a);   // t_audio.h:75
-int taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack);   // t_audio.h:81
-bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume);   // t_audio.h:84
-bool taudio_has_named(const TAudio *a, const char *name);   // t_audio.h:87
-bool taudio_play_named_loop(TAudio *a, const char *name, float volume);   // t_audio.h:91
-void taudio_stop_named_loop(TAudio *a);   // t_audio.h:92
-void taudio_update(TAudio *a);   // t_audio.h:93
-int taudio_pack_count(const TAudio *a);   // t_audio.h:96
-const char *taudio_pack_name(const TAudio *a);   // t_audio.h:97
+bool taudio_init(TAudio *a, const char *assets_dir);   // t_audio.h:69
+void taudio_shutdown(TAudio *a);   // t_audio.h:71
+void taudio_play(TAudio *a, TSoundId id, float pitch);   // t_audio.h:74
+void taudio_step(TAudio *a, float speed01);   // t_audio.h:77
+void taudio_start_hum(TAudio *a);   // t_audio.h:80
+int taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack);   // t_audio.h:86
+int taudio_collect_steps(const TAudio *a, const char **names, int max);   // t_audio.h:96
+bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume);   // t_audio.h:99
+bool taudio_has_named(const TAudio *a, const char *name);   // t_audio.h:102
+bool taudio_play_named_loop(TAudio *a, const char *name, float volume);   // t_audio.h:106
+void taudio_stop_named_loop(TAudio *a);   // t_audio.h:107
+void taudio_update(TAudio *a);   // t_audio.h:108
+int taudio_pack_count(const TAudio *a);   // t_audio.h:111
+const char *taudio_pack_name(const TAudio *a);   // t_audio.h:112
 ```
 
 ### `t_cctv.h` — «лицо как на камере»: экранный квадрат с пикселями
@@ -510,7 +511,8 @@ Texture2D tsprite_get(TSpriteBank *bank, const char *name, const char *asset_dir
 void tsprite_shutdown(TSpriteBank *bank);   // t_textures.h:110
 void ttex_init(TTextureBank *bank, const char *asset_dir, bool hi_def);   // t_textures.h:125
 void ttex_shutdown(TTextureBank *bank);   // t_textures.h:126
-Texture2D ttex_get_by_name(TTextureBank *bank, const char *material, const char *asset_dir, bool hi_def);   // t_textures.h:133
+const char *ttex_which_file(const char *asset_dir, const char *name);   // t_textures.h:134
+Texture2D ttex_get_by_name(TTextureBank *bank, const char *material, const char *asset_dir, bool hi_def);   // t_textures.h:141
 ```
 
 ### `t_trade.h` — торговля: прилавок, покупка, продажа
@@ -585,37 +587,39 @@ void tworld_shutdown(TWorld *world);   // t_world.h:139
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1295**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1325**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
 
 | метка в консоли | функция | строки | проверок |
 |---|---|---|---:|
-| `[математика]` | `test_math()` | 65–119 | 5 |
-| `[уровень]` | `test_level()` | 122–191 | 23 |
-| `[конфиг]` | `test_config()` | 194–292 | 32 |
-| `[JSON]` | `test_json()` | 295–364 | 21 |
-| `[игрок]` | `test_player()` | 367–430 | 13 |
-| `[сохранение]` | `test_save()` | 433–464 | 6 |
-| `[список моделей]` | `test_props()` | 467–505 | 13 |
-| `[геометрия мира]` | `test_world_geometry()` | 511–649 | 21 |
-| `[шейдеры]` | `test_shaders()` | 659–709 | 11 |
-| `[камера: пиксели лица]` | `test_cctv()` | 712–1178 | 76 |
-| `[карты TrenchBroom]` | `test_qmap()` | 1181–1444 | 31 |
-| `[взаимодействие]` | `test_interact()` | 1447–2307 | 181 |
-| `[задания]` | `test_quests()` | 2311–2372 | 23 |
-| `[диалоги]` | `test_dialogs()` | 2375–2586 | 57 |
-| `[файл диалогов]` | `test_dialogs_file()` | 2594–2660 | 4 |
-| `[сумка]` | `test_inventory()` | 2663–2757 | 40 |
-| `[здоровье и раны]` | `test_health()` | 2761–2857 | 30 |
-| `[крафт]` | `test_craft()` | 2860–3014 | 49 |
-| `[травы скопом: квест не ломается]` | `test_groups()` | 3018–3095 | 21 |
-| `[торговля]` | `test_trade()` | 3099–3198 | 39 |
-| `[звук]` | `test_audio()` | 3202–5324 | 421 |
-| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 5336–5538 | 47 |
-| `[рамка: панель и укрытие]` | `test_frame_panel()` | 5556–6435 | 130 |
-| `[движок: запуск и кадры]` | `test_engine_boot()` | 6437–6444 | 1 |
+| `[математика]` | `test_math()` | 71–125 | 5 |
+| `[уровень]` | `test_level()` | 128–197 | 23 |
+| `[конфиг]` | `test_config()` | 200–298 | 32 |
+| `[JSON]` | `test_json()` | 301–370 | 21 |
+| `[игрок]` | `test_player()` | 373–436 | 13 |
+| `[сохранение]` | `test_save()` | 439–470 | 6 |
+| `[список моделей]` | `test_props()` | 473–511 | 13 |
+| `[геометрия мира]` | `test_world_geometry()` | 517–655 | 21 |
+| `[шейдеры]` | `test_shaders()` | 665–715 | 11 |
+| `[камера: пиксели лица]` | `test_cctv()` | 718–1184 | 76 |
+| `[карты TrenchBroom]` | `test_qmap()` | 1187–1450 | 31 |
+| `[взаимодействие]` | `test_interact()` | 1453–2313 | 181 |
+| `[задания]` | `test_quests()` | 2317–2378 | 23 |
+| `[диалоги]` | `test_dialogs()` | 2381–2592 | 57 |
+| `[файл диалогов]` | `test_dialogs_file()` | 2600–2666 | 4 |
+| `[сумка]` | `test_inventory()` | 2669–2763 | 40 |
+| `[здоровье и раны]` | `test_health()` | 2767–2863 | 30 |
+| `[крафт]` | `test_craft()` | 2866–3020 | 49 |
+| `[травы скопом: квест не ломается]` | `test_groups()` | 3024–3101 | 21 |
+| `[торговля]` | `test_trade()` | 3105–3204 | 39 |
+| `[звук]` | `test_audio()` | 3208–5330 | 421 |
+| `[свои текстуры: custom/ важнее]` | `test_textures_custom()` | 5338–5433 | 15 |
+| `[шаги: набор вариантов]` | `test_audio_step_set()` | 5440–5536 | 15 |
+| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 5548–5750 | 47 |
+| `[рамка: панель и укрытие]` | `test_frame_panel()` | 5768–6658 | 130 |
+| `[движок: запуск и кадры]` | `test_engine_boot()` | 6660–6667 | 1 |
 
 Самый большой раздел — `[звук]` (421 проверок).
 
@@ -642,7 +646,7 @@ GLSL — только ASCII. Кириллица в шейдере превращ
 | списки моделей | 1 | 2 КБ | `assets/` |
 | диалоги | 1 | 8 КБ | `assets/dialogs/` |
 | шрифты | 2 | 339 КБ | `assets/fonts/` |
-| звук | 35 | 1.2 МБ | `assets/audio/hl2like/` |
+| звук | 36 | 1.2 МБ | `assets/audio/hl2like/` |
 
 Уровень — `assets/levels/level1.map` (TrenchBroom), запасной —
 `level1.txt`. Список моделей в сцене — `assets/level1.props`.
