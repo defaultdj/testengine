@@ -1259,12 +1259,14 @@ static void say(TInventory *inv, const char *text)
     tinv_toast(inv, text);
 }
 
-static void use_item(TInventory *inv, int slot, THealth *health)
+// true — предмет действительно подействовал (и был потрачен);
+// false — ничего не произошло, предмет остался в сумке.
+static bool use_item(TInventory *inv, int slot, THealth *health)
 {
-    if (slot < 0 || slot >= TINV_SLOTS) return;
+    if (slot < 0 || slot >= TINV_SLOTS) return false;
 
     TInvSlot *s = &inv->slots[slot];
-    if (s->count <= 0) { say(inv, "пусто"); return; }
+    if (s->count <= 0) { say(inv, "пусто"); return false; }
 
     const TItemDef *def = tinv_def(s->name);
 
@@ -1274,56 +1276,77 @@ static void use_item(TInventory *inv, int slot, THealth *health)
         if (!health)
         {
             say(inv, "бинт нужно приложить к ране");
-            return;
+            return false;
         }
 
         if (!thealth_needs_bandage(health))
         {
             say(inv, thealth_has_wounds(health) ? "все раны уже перевязаны"
                                                 : "ран нет — бинт не нужен");
-            return;
+            return false;
         }
 
         thealth_bandage(health);
         tinv_consume(inv, "бинт", 1);
         tinv_compact(inv);
         say(inv, "рана перевязана — гной остановлен");
-        return;
+        return true;
     }
 
     if (!def || !def->usable)
     {
         say(inv, "это использовать нельзя");
-        return;
+        return false;
     }
 
     // --- Настойки, травы, еда -------------------------------------------------
+    //
+    //  Почему «всё или ничего»: раньше проверка «пока не нужно» смотрела ТОЛЬКО
+    //  на здоровье, и полынь с настойкой тратились впустую — здоровье полное,
+    //  но раны есть, а предмет всё равно съедался (и наоборот: ран нет, а
+    //  настойка расходовалась ради нуля). Теперь считаем, будет ли эффект
+    //  вообще, и если нет — не тратим.
     if (health)
     {
+        // Сколько гноя уберём: cure = 1 снимает 65% грязи с каждой раны.
+        int curable = 0;
+        if (def->cure > 0)
+        {
+            for (int i = 0; i < health->wounds; i++)
+                if (health->dirt[i] > 0.05f) curable++;
+        }
+
+        bool will_heal  = (def->heal > 0.0f) && (health->hp < health->hp_max);
+        bool will_cure  = (curable > 0);
+
+        if (def->heal >= 0.0f && !will_cure && !will_heal)
+        {
+            say(inv, health->hp >= health->hp_max ? "пока не нужно" : "не подействует");
+            return false;
+        }
+
+        // Вредное (белладонна, мухомор) есть можно всегда: это выбор игрока,
+        // и проверка «пока не нужно» к нему не относится.
         if (def->heal < 0.0f)
         {
-            thealth_damage(health, -def->heal, 0);
+            // Ядовитые травы оставляют рану: порез на языке, ожог горла.
+            // Без этого раны в игре было НЕОТКУДА взять — thealth_damage
+            // вызывался только здесь и всегда с wounds_add = 0, поэтому
+            // бинт и «гной» были мёртвым кодом.
+            thealth_damage(health, -def->heal, 1);
         }
         else if (def->heal > 0.0f)
         {
-            if (health->hp >= health->hp_max && def->cure == 0)
-            {
-                say(inv, "пока не нужно");
-                return;
-            }
             thealth_heal(health, def->heal);
         }
 
-        if (def->cure)
+        if (will_cure)
         {
-            int cured = 0;
             for (int i = 0; i < health->wounds; i++)
             {
                 if (health->dirt[i] <= 0.05f) continue;
                 health->dirt[i] *= 0.35f;
-                cured++;
             }
-            if (cured) thealth_heal(health, 0.0f);
         }
     }
 
@@ -1331,6 +1354,16 @@ static void use_item(TInventory *inv, int slot, THealth *health)
     tinv_compact(inv);
 
     say(inv, def->use_text[0] ? def->use_text : "использовано");
+    return true;
+}
+
+// Использовать предмет из слота (то же, что E по выбранной клетке).
+// Возвращает false, если предмета нет или он сейчас бесполезен: в этом
+// случае он НЕ тратится.
+bool tinv_use(TInventory *inv, int slot, THealth *health)
+{
+    if (!inv) return false;
+    return use_item(inv, slot, health);
 }
 
 // Меню по правой кнопке: сколько в нём пунктов.

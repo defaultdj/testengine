@@ -222,6 +222,11 @@ void tinv_close(TInventory *inv);
 // Ввод в открытой сумке. Нужно здоровье, чтобы бинт/настойка работали.
 // Возвращает false, если сумка закрылась.
 struct THealth;
+
+// Использовать предмет из слота. false — предмета нет или он сейчас
+// бесполезен (здоровье полное и ран нет): тогда он остаётся в сумке.
+bool tinv_use(TInventory *inv, int slot, struct THealth *health);
+
 bool tinv_input(TInventory *inv, struct THealth *health);
 
 void tinv_draw(TInventory *inv);

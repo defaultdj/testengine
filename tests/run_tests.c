@@ -1828,6 +1828,64 @@ static void test_craft(void)
     CHECK(bad && bad->heal < 0.0f);
     fprintf(stderr, "  полынь лечит гной, белладонна: %.0f hp\n", bad->heal);
 
+    // --- Раны берутся из ядовитой травы, а не из воздуха ---------------------
+    //  Раньше thealth_damage(...) вызывался только здесь и всегда с
+    //  wounds_add = 0, поэтому ран в игре не появлялось НИКОГДА: бинт,
+    //  гной и весь модуль здоровья были мёртвым кодом.
+    {
+        TInventory *inv2 = &shared_bag_storage;
+        THealth h;
+        tinv_init(inv2);
+        thealth_init(&h, 100.0f);
+
+        tinv_add(inv2, "мухомор", 1);
+        CHECK(tinv_use(inv2, 0, &h));
+        CHECK(thealth_has_wounds(&h));
+        CHECK(thealth_dirt_total(&h) > 0.0f);
+        CHECK(tinv_count(inv2, "мухомор") == 0);   // съеден
+
+        // Бинт теперь есть что перевязать
+        CHECK(thealth_needs_bandage(&h));
+        tinv_add(inv2, "бинт", 1);
+        CHECK(tinv_use(inv2, 0, &h));
+        CHECK(!thealth_needs_bandage(&h));
+        CHECK(tinv_count(inv2, "бинт") == 0);
+    }
+
+    // --- Полная сумка здоровья не тратит траву впустую -----------------------
+    //  Было: проверялось только «здоровье полное», поэтому полынь, которой
+    //  нечем помочь, всё равно съедалась.
+    {
+        TInventory *inv2 = &shared_bag_storage;
+        THealth h;
+        tinv_init(inv2);
+        thealth_init(&h, 100.0f);       // полное здоровье, ран нет
+
+        tinv_add(inv2, "полынь", 1);
+        CHECK(!tinv_use(inv2, 0, &h));  // «пока не нужно»
+        CHECK(tinv_count(inv2, "полынь") == 1);   // и осталась в сумке
+    }
+
+    // --- Настойка при полном здоровье, но гноящейся ране — работает ----------
+    {
+        TInventory *inv2 = &shared_bag_storage;
+        THealth h;
+        tinv_init(inv2);
+        thealth_init(&h, 100.0f);
+
+        thealth_damage(&h, 0.0f, 1);            // одна открытая рана
+        h.dirt[0] = 0.8f;                       // уже гноится
+        h.hp = h.hp_max;                        // а здоровье при этом полное
+
+        CHECK(thealth_needs_bandage(&h));
+        float before = thealth_dirt_total(&h);
+
+        tinv_add(inv2, "настойка", 1);
+        CHECK(tinv_use(inv2, 0, &h));
+        CHECK(thealth_dirt_total(&h) < before); // гной снят
+        CHECK(tinv_count(inv2, "настойка") == 0);
+    }
+
     // --- Деньги отдельно от слотов -----------------------------------------
     tinv_init(inv);
     CHECK(inv->money == 0);
