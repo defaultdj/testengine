@@ -37,6 +37,10 @@ typedef enum {
 #define TAUDIO_MAX 64
 #define TAUDIO_NAME_MAX 24
 
+// Сколько вариантов шага берём из пака. Столько же файлов можно положить
+// руками в assets/audio/custom/steps/ — больше всё равно не услышать.
+#define TAUDIO_STEP_VARIANTS 8
+
 // Пак звуков: то, что лежит в assets/audio/<папка>/, разложенное по
 // категориям как в Source (physics/, ambient/, buttons/, npc/, ui/).
 // Имя для вызова — "<категория>/<файл>", например "physics/wood_hit".
@@ -54,6 +58,7 @@ typedef struct TAudio {
     // Пак из assets/audio: сюда попадает всё, что нашлось на диске
     TSample pack[TAUDIO_MAX];
     int     pack_count;
+    int     last_step;              // какой вариант шага сыграл в прошлый раз
     int     pack_loop;              // индекс звука-петли (-1 = петли нет)
     float   pack_loop_volume;       // её громкость 0..1
     char    pack_name[64];          // как называется пак (папка)
@@ -79,6 +84,16 @@ void taudio_start_hum(TAudio *a);
 //  подпапки — они становятся частью имени: physics/wood_hit.
 //  Возвращает число загруженных файлов (0 — папки нет, это не ошибка).
 int  taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack);
+
+// Собрать в names имена всех вариантов шага из пака (не больше max).
+// Возвращает число найденных, но не больше max. Свои файлы идут первыми.
+//
+// Почему отдельная функция, а не поиск по префиксу в taudio_step: варианты
+// шага лежат под разными именами — в hl2like это ui/step_stone_1, а человек
+// приносит concrete1.wav. Общее у них одно: они лежат в steps/ или начинаются
+// с «step_». Правило сравнения должно жить в одном месте, иначе тест будет
+// проверять не то, что играет.
+int  taudio_collect_steps(const TAudio *a, const char **names, int max);
 
 // Проиграть по имени из пака. Если нет — тихо ничего не делает.
 bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume);

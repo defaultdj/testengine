@@ -41,6 +41,12 @@
 #include <stdio.h>
 #include <string.h>
 
+// Настоящее создание каталога: заглушка raylib (MakeDirectory) — пустышка,
+// а тесту своих текстур нужны реальные файлы на диске. mkdir есть в POSIX
+// и в MSVC (_mkdir), тесты всё равно собираются только на своей платформе.
+#include <sys/stat.h>
+#include <sys/types.h>
+
 static int g_pass = 0;
 static int g_fail = 0;
 
@@ -5323,6 +5329,212 @@ static void test_audio(void)
     free(a);
 }
 
+// --- Свои текстуры: custom/ перекрывает встроенную ---------------------------
+//  Игрок хочет класть СВОИ текстуры рядом, не трогая наши заглушки. Правило:
+//  assets/textures/custom/<имя>.png важнее assets/textures/<имя>.png, и
+//  папка custom/ не попадает в git. Проверяем на настоящих файлах: заглушка
+//  раньше искала только один путь, и «положил, а не подхватилось» было
+//  неотличимо от опечатки в имени.
+static void test_textures_custom(void)
+{
+    fprintf(stderr, "\n[свои текстуры: custom/ важнее]\n");
+
+    // Имя каталога НЕ содержит слова custom: иначе проверка «файл из custom/»
+    // находила бы подстроку в собственном пути теста и всегда «проходила».
+    const char *dir  = "build/tests/textest";
+    const char *cust = "build/tests/textest/textures/custom";
+
+    // Каталоги создаём по-настоящему: MakeDirectory() в заглушке raylib
+    // ничего не делает, а тут нужны живые файлы. Ошибку создания игнорируем:
+    // каталог мог остаться от прошлого прогона, и это не беда.
+    mkdir("build/tests", 0777);
+    mkdir(dir, 0777);
+    mkdir("build/tests/textest/textures", 0777);
+    mkdir(cust, 0777);
+
+    // Прошлый прогон мог упасть до уборки, и тогда свой файл остался бы
+    // лежать — тест начал бы проверять не то. Начинаем с чистого листа.
+    remove("build/tests/textest/textures/custom/stone_wall.png");
+    remove("build/tests/textest/textures/custom/brick_red.png");
+
+    // Настоящий PNG 2x2: заглушка raylib читает ширину/высоту из заголовка,
+    // значит размеры в тесте будут ровно те, что мы записали.
+    static const unsigned char png_2x2[] = {
+        0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+        0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+        0x08, 0x06, 0x00, 0x00, 0x00
+    };
+
+    const char *base_path = "build/tests/textest/textures/stone_wall.png";
+    const char *cust_path = "build/tests/textest/textures/custom/stone_wall.png";
+
+    FILE *f = fopen(base_path, "wb");
+    CHECK(f != NULL);
+    if (f) { fwrite(png_2x2, 1, sizeof(png_2x2), f); fclose(f); }
+
+    // 1. Своего файла нет — берётся встроенный.
+    {
+        TTextureBank bank;
+        ttex_init(&bank, dir, false);
+        CHECK(bank.from_file[TEX_INDEX_STONE_WALL]);
+
+        // Свой каталог пуст — файл всё равно найден (в корне textures/).
+        CHECK(!FileExists(cust_path));
+        CHECK(strstr(ttex_which_file(dir, "stone_wall"), "custom/") == NULL);
+
+        ttex_shutdown(&bank);
+    }
+
+    // 2. Появился свой — он и играет, хотя старый файл на месте.
+    {
+        f = fopen(cust_path, "wb");
+        CHECK(f != NULL);
+        if (f) { fwrite(png_2x2, 1, sizeof(png_2x2), f); fclose(f); }
+
+        CHECK(FileExists(base_path));       // заглушка не тронута
+        CHECK(ttex_which_file(dir, "stone_wall") != NULL);
+        CHECK(strstr(ttex_which_file(dir, "stone_wall"), "custom/") != NULL);
+
+        TTextureBank bank;
+        ttex_init(&bank, dir, false);
+        CHECK(bank.from_file[TEX_INDEX_STONE_WALL]);
+
+        ttex_shutdown(&bank);
+    }
+
+    // 3. Материал из карты ищется тем же правилом: свой brick_red.png
+    //    перекрывает всё, что подставилось бы «по смыслу слова».
+    {
+        const char *cb = "build/tests/textest/textures/custom/brick_red.png";
+        f = fopen(cb, "wb");
+        CHECK(f != NULL);
+        if (f) { fwrite(png_2x2, 1, sizeof(png_2x2), f); fclose(f); }
+
+        CHECK(strstr(ttex_which_file(dir, "brick_red"), "custom/") != NULL);
+
+        TTextureBank bank;
+        ttex_init(&bank, dir, false);
+
+        // Материала из карты в пачке ещё не было: он попадёт в extra как
+        // ФАЙЛ, а не как подставленная «по смыслу» стена.
+        CHECK(bank.extra_count == 0);
+        Texture2D t = ttex_get_by_name(&bank, "brick_red", dir, false);
+        CHECK(t.id > 0);
+        CHECK(bank.extra_count == 1);
+        CHECK(!strcmp(bank.extra_name[0], "brick_red"));
+
+        ttex_shutdown(&bank);
+    }
+
+    remove(base_path);
+    remove(cust_path);
+    remove("build/tests/textest/textures/custom/brick_red.png");
+}
+
+// --- Шаги: набор вариантов из пака -------------------------------------------
+//  Игрок положил свои записи шага (concrete1..4.wav) в custom/ — и хотел
+//  услышать их ВМЕСТО шага по камню, с разбросом по кругу. Старое место
+//  выбора (main.c) знало ровно три имени ui/step_stone_N: четвёртый файл
+//  и любые свои имена не играли вовсе. Здесь проверяется правило набора.
+static void test_audio_step_set(void)
+{
+    fprintf(stderr, "\n[шаги: набор вариантов]\n");
+
+    // Пака нет — taudio_step обязан не падать и играть встроенный звук.
+    {
+        TAudio none;
+        CHECK(taudio_init(&none, "assets"));
+        none.pack_count = 0;                 // как будто паки не загрузились
+
+        const char *names[TAUDIO_STEP_VARIANTS];
+        CHECK(taudio_collect_steps(&none, names, TAUDIO_STEP_VARIANTS) == 0);
+
+        int before = none.played;
+        taudio_step(&none, 0.5f);
+        CHECK(none.played == before + 1);     // встроенный, а не тишина
+
+        taudio_shutdown(&none);
+    }
+
+    // Настоящий пак: варианты берутся из hl2like, и в них нет ничего лишнего.
+    {
+        TAudio *a = malloc(sizeof(TAudio));
+        CHECK(a != NULL);
+        CHECK(taudio_init(a, "assets"));
+
+        const char *names[TAUDIO_STEP_VARIANTS];
+        int n = taudio_collect_steps(a, names, TAUDIO_STEP_VARIANTS);
+
+        fprintf(stderr, "  вариантов шага в паке: %d\n", n);
+        CHECK(n >= 3);                        // ui/step_stone_1..3
+
+        // Каждый найденный вариант — настоящий звук пака (иначе он молчит),
+        // и это именно шаг, а не что-то похожее по имени.
+        for (int i = 0; i < n; i++)
+        {
+            CHECK(taudio_has_named(a, names[i]));
+            CHECK(strstr(names[i], "step") != NULL);
+        }
+
+        // Свои файлы в steps/ играют: имя может быть ЛЮБЫМ — человек не
+        // обязан переименовывать concrete1.wav в step_stone_4.
+        // Подкладываем в пак вручную: на диске папки custom/ нет (личные
+        // звуки в репозиторий не попадают).
+        {
+            int keep = a->pack_count;
+
+            snprintf(a->pack[keep].name, sizeof(a->pack[keep].name), "steps/concrete1");
+            a->pack[keep].sound = a->pack[0].sound;
+            a->pack_count = keep + 1;
+
+            const char *mine[TAUDIO_STEP_VARIANTS];
+            int m = taudio_collect_steps(a, mine, TAUDIO_STEP_VARIANTS);
+
+            CHECK(m == n + 1);                // свой вариант добавился
+            CHECK(!strcmp(mine[0], "steps/concrete1"));   // и он ПЕРВЫЙ
+
+            // Один и тот же файл в двух паках не должен считаться дважды:
+            // иначе один вариант звучал бы вдвое чаще остальных.
+            snprintf(a->pack[keep + 1].name, sizeof(a->pack[keep + 1].name), "steps/concrete1");
+            a->pack[keep + 1].sound = a->pack[0].sound;
+            a->pack_count = keep + 2;
+
+            CHECK(taudio_collect_steps(a, mine, TAUDIO_STEP_VARIANTS) == m);
+
+            a->pack_count = keep;
+        }
+
+        // Шаги идут разными: подряд один и тот же вариант — это «метроном»,
+        // на который игрок и жаловался. Проверяем на серии, а не на паре.
+        {
+            bool all_same = true;
+            int first = -1, prev = -1;
+
+            for (int i = 0; i < 20; i++)
+            {
+                int before = a->played;
+                taudio_step(a, 0.4f);
+                CHECK(a->played == before + 1);
+
+                int pick = a->last_step;
+                CHECK(pick >= 0 && pick < n);
+
+                if (first < 0) first = pick;
+                else if (pick != first) all_same = false;
+
+                if (prev >= 0) CHECK(pick != prev);   // два подряд — нельзя
+                prev = pick;
+            }
+
+            CHECK(!all_same);
+        }
+
+        taudio_shutdown(a);
+        free(a);
+    }
+}
+
 // --- Смерть: мёртвый не управляет миром --------------------------------------
 //  Это регрессия на конкретную дыру: проверка !e->dead стояла только в
 //  движении, поэтому мёртвый игрок открывал сумку поверх экрана «ТЫ УМЕР»,
@@ -5862,6 +6074,17 @@ static void test_frame_panel(void)
 
         tinter_set_world(NULL);
         tinter_set_level(NULL);
+
+        // Мир и карту держали статикой (tinter_set_world(&w) выше) — до этой
+        // строки они живы. Освобождаем ДО обнуления указателя в tinter,
+        // иначе там останется адрес уже освобождённой памяти, и следующая
+        // же проверка «мир не задан» читала бы мусор.
+        //
+        // Без этих двух строк LeakSanitizer сообщал 18 блоков (~1.1 МБ) из
+        // tqmap_parse и tworld_build_from_map: make check-asan был красным,
+        // а «0 провалов» в тестах — зелёным. Утечка была в ТЕСТЕ.
+        tworld_shutdown(&w);
+        tqmap_free(&qm);
     }
 
     // ---- Строки панели: состояние, а не обещание ---------------------------
@@ -6481,6 +6704,8 @@ int main(void)
     test_groups();
     test_trade();
     test_audio();
+    test_audio_step_set();
+    test_textures_custom();
     test_death_locks_world();
     test_frame_panel();
     test_engine_boot();

@@ -463,6 +463,62 @@ int taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack)
 }
 
 int taudio_pack_count(const TAudio *a) { return a ? a->pack_count : 0; }
+
+// Файл — вариант шага? Два законных способа положить свои шаги:
+//   * имя начинается с «step_» — так названы шаги в hl2like (ui/step_stone_1);
+//   * файл лежит в папке steps/ — тогда имя может быть любым (concrete1.wav).
+// Второе нужно потому, что человек приносит свои записи с готовыми именами,
+// и переименовывать четыре файла ради игры он не станет.
+static bool is_step_variant(const char *name)
+{
+    if (!name || !name[0]) return false;
+
+    const char *base = name;
+    for (const char *p = name; *p; p++)
+        if (*p == '/') base = p + 1;
+
+    if (!strncmp(base, "step_", 5)) return true;
+
+    if (!strncmp(name, "steps/", 6)) return true;
+    if (strstr(name, "/steps/")) return true;
+
+    return false;
+}
+
+int taudio_collect_steps(const TAudio *a, const char **names, int max)
+{
+    if (!a) return 0;
+
+    int found = 0;
+
+    // Идём С КОНЦА — тем же правилом, что pack_find: если звук с одним и тем
+    // же именем лежит и в hl2like/, и в custom/, играть должен custom.
+    // Поэтому варианты в списке идут в порядке «свой важнее встроенного».
+    for (int i = a->pack_count - 1; i >= 0; i--)
+    {
+        const char *name = a->pack[i].name;
+        if (!is_step_variant(name)) continue;
+
+        // Один и тот же файл может лежать и в hl2like/, и в custom/ — имя у
+        // них общее. Без этой проверки такой вариант попадал бы в список
+        // дважды и звучал вдвое чаще остальных. Играет всё равно последний
+        // (его и найдёт pack_find), поэтому повтор просто пропускаем.
+        if (names)
+        {
+            bool dup = false;
+            for (int j = 0; j < found && j < max; j++)
+                if (!strcmp(names[j], name)) { dup = true; break; }
+
+            if (dup) continue;
+        }
+
+        if (names && found < max) names[found] = name;
+        found++;
+    }
+
+    return (names && found > max) ? max : found;
+}
+
 const char *taudio_pack_name(const TAudio *a) { return a ? a->pack_name : ""; }
 
 // Ищем с конца: паки грузятся по очереди, и последний важнее — так
@@ -566,6 +622,7 @@ bool taudio_init(TAudio *a, const char *assets_dir)
     memset(a, 0, sizeof(*a));
     a->volume = 0.7f;
     a->pack_loop = -1;
+    a->last_step = -1;   // «ещё ничего не играли», а не «сыграл нулевой»
 
     InitAudioDevice();
 
@@ -689,6 +746,27 @@ void taudio_step(TAudio *a, float speed01)
     // чтобы шаги не звучали как метроном (это была частая жалоба в 2004-м).
     float base = 0.92f + speed01*0.22f;
     float jitter = 0.96f + ((float)(g_seed % 1000)/1000.0f)*0.08f;
+
+    // Набор шагов из пака: step_stone_1..N (в hl2like) или свои файлы в
+    // custom/steps/. Раньше в main.c вариант выбирался вручную «из трёх», и
+    // свои concrete1..4.wav он не видел вовсе: играл то, что есть, а четыре
+    // файла рядом лежали мёртвым грузом. Теперь набор спрашивается у пака.
+    const char *names[TAUDIO_STEP_VARIANTS];
+    int n = taudio_collect_steps(a, names, TAUDIO_STEP_VARIANTS);
+
+    if (n > 0)
+    {
+        // Выбор — из своего ГСЧ, а не rand(): тот зависит от вызовов в других
+        // местах кадра, и «случайный» шаг начинал повторяться. Плюс запрет
+        // двух одинаковых подряд — иначе на слух всё равно «один звук».
+        int pick = (int)((g_seed >> 16) % (unsigned)n);
+        g_seed = g_seed*1664525u + 1013904223u;
+
+        if (n > 1 && pick == a->last_step) pick = (pick + 1) % n;
+        a->last_step = pick;
+
+        if (taudio_play_named(a, names[pick], base*jitter, 1.0f)) return;
+    }
 
     taudio_play(a, TSND_STEP, base*jitter);
 }

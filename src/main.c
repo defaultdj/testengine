@@ -1753,16 +1753,10 @@ static void engine_frame(TEngine *e)
 
         if (e->player.step_due)
         {
-            // Шаги: в паке три варианта камня — берём случайный, чтобы
-            // не было «метронома». Если пака нет — встроенный звук.
-            static int step_variant = 0;
-            step_variant = (step_variant + 1 + (int)(rand() % 2)) % 3;
-
-            char step_name[64];
-            snprintf(step_name, sizeof(step_name), "ui/step_stone_%d", step_variant + 1);
-
-            if (!taudio_play_named(&e->audio, step_name, 0.96f + 0.08f*(float)(rand()%10)/10.0f, 0.55f))
-                taudio_step(&e->audio, e->player.bob_amount);
+            // Шаги: выбор варианта — в taudio_step. Здесь раньше жил свой
+            // счётчик «из трёх файлов», и он не видел ни четвёртый вариант,
+            // ни свои файлы в custom/, — то есть перекрыть шаг было нельзя.
+            taudio_step(&e->audio, e->player.bob_amount);
         }
 
         // Капля где-то в темноте — изредка, чтобы тишина была «живой»
