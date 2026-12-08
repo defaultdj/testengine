@@ -44,6 +44,11 @@ typedef enum {
 // hl2like шагов нет, набор собирается только из steps/.
 #define TAUDIO_STEP_VARIANTS 8
 
+// Папка, куда кладётся СКАЧАННЫЙ чужой набор (sound/ из HL2 или любой
+// другой): assets/audio/gl2/. Имя «gl2» — короткое и в стиле проекта;
+// смысл не в игре, а в том, что это «не наш» пак и он важнее нашего.
+#define TAUDIO_FOREIGN_PACK "gl2"
+
 // Пак звуков: то, что лежит в assets/audio/<папка>/, разложенное по
 // категориям как в Source (physics/, ambient/, buttons/, npc/, ui/).
 // Имя для вызова — "<категория>/<файл>", например "physics/wood_hit".
@@ -61,6 +66,7 @@ typedef struct TAudio {
     // Пак из assets/audio: сюда попадает всё, что нашлось на диске
     TSample pack[TAUDIO_MAX];
     int     pack_count;
+    char    assets_dir[256];        // корень ассетов: нужен для файлов по карте ролей
     int     last_step;              // какой вариант шага сыграл в прошлый раз
     int     pack_loop;              // индекс звука-петли (-1 = петли нет)
     float   pack_loop_volume;       // её громкость 0..1
@@ -78,6 +84,14 @@ void taudio_play(TAudio *a, TSoundId id, float pitch);
 
 // Шаг: сам решает, какой из вариантов и с каким тоном.
 void taudio_step(TAudio *a, float speed01);
+
+// Шаг из СКАЧАННОГО набора: player/footsteps/concrete1..4 и подобные.
+// Возвращает номер сыгранного варианта или -1 (набора нет).
+// Свои файлы в custom/steps/ важнее — их проверяет taudio_step раньше.
+//
+// Почему отдельно от taudio_step: шаг — набор, а не одна роль, и порядок
+// источников (свои → скачанные → синтез) должен быть видим и проверяем.
+int taudio_step_foreign(TAudio *a, float speed01);
 
 // Далёкий гул — одна петля, включается один раз.
 void taudio_start_hum(TAudio *a);
@@ -97,6 +111,27 @@ int  taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack);
 // steps/: «имя на step_» когда-то цепляло наши ui/step_stone_*, и набор
 // получался смешанным — а игрок попросил слышать только свои файлы.
 int  taudio_collect_steps(const TAudio *a, const char **names, int max);
+
+// Проиграть звук РОЛИ из карты (t_sndmap.h): «snd_coin», «snd_chest»…
+//
+// Перебирает кандидатов роли по порядку и играет первого, кого нашёл:
+// в паке (любой загруженный пак), а если его там нет — по прямому пути
+// assets/audio/<папка>/<кандидат>, где <папка> — ты задаёшь именем папки
+// набора (assets/audio/gl2/ = скачанный sound/ из HL2).
+//
+// Возвращает true, если что-то сыграло. false — вызывающий решает сам:
+// сыграть встроенный запасной (tsnd_fallback) или промолчать.
+bool taudio_play_role(TAudio *a, const char *role, float pitch, float volume,
+                      const char *folder);
+
+// Есть ли файл для роли (для тестов и аудита: «правило молчит» — это тишина
+// без единой ошибки в логе, и заметить её можно только проверкой).
+bool taudio_has_role(const TAudio *a, const char *role, const char *folder);
+
+// Освободить звуки, сыгранные напрямую с диска (кэш t_audio.c).
+// Зовётся из taudio_shutdown и тестами: иначе после прогона останется
+// открытый звук, и ASan скажет про утечку уже в движке, а не в тесте.
+void taudio_forget_disk_sounds(void);
 
 // Проиграть по имени из пака. Если нет — тихо ничего не делает.
 bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume);

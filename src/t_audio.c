@@ -15,6 +15,7 @@
 //    * медленный гул из двух почти совпадающих синусов (подземелье).
 // =============================================================================
 #include "t_audio.h"
+#include "t_sndmap.h"
 #include "t_log.h"
 
 #include <stdio.h>
@@ -433,6 +434,10 @@ int taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack)
 {
     if (!a || !assets_dir || !pack || !pack[0]) return 0;
 
+    // Запоминаем корень: по нему taudio_play_role соберёт путь к файлу,
+    // которого нет в списке пака (файлы, найденные по карте ролей).
+    snprintf(a->assets_dir, sizeof(a->assets_dir), "%s", assets_dir);
+
     char dir[700];
     snprintf(dir, sizeof(dir), "%s/audio/%s", assets_dir, pack);
 
@@ -457,6 +462,8 @@ int taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack)
 
     if (!strcmp(pack, "custom"))
         TLOG_INFO("свои звуки: %d файлов (перекрывают пак «hl2like»)", n);
+    else if (!strcmp(pack, TAUDIO_FOREIGN_PACK))
+        TLOG_INFO("звуки набора «%s»: %d файлов", pack, n);
     else
         TLOG_INFO("пак звуков «%s»: %d файлов", pack, n);
     return n;
@@ -554,6 +561,187 @@ bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume)
 
     a->played++;
     return true;
+}
+
+// -----------------------------------------------------------------------------
+//  Звук по роли (карта ролей — t_sndmap.c)
+// -----------------------------------------------------------------------------
+//  Правило говорит «snd_coin: ambient/levels/labs/coinslot1, ui/coin». Здесь
+//  решается, ЧТО из этого реально есть на диске, и играется первое найденное.
+
+// Расширения, которые движок читает — в том порядке, в каком пробуем.
+static const char *const k_snd_exts[] = { ".wav", ".ogg", ".flac", ".mp3" };
+
+// Имя файла для роли в паке folder: нашлось ли и что именно.
+// Возвращает true и пишет в out имя, по которому потом зовётся pack_find.
+static bool role_in_pack(const TAudio *a, const char *folder, const char *key,
+                         char *out, int cap)
+{
+    char name[TAUDIO_NAME_MAX*2];
+
+    // Два вида имени: с папкой набора («gl2/ui/coin») и без неё («ui/coin»).
+    // Второй — наш hl2like: там имена уже разложены по категориям, и папки
+    // набора в них нет. Без этой пары правило не находило бы свой же пак.
+    if (folder && folder[0])
+    {
+        snprintf(name, sizeof(name), "%s/%s", folder, key);
+        if (pack_find(a, name) >= 0)
+        {
+            snprintf(out, (size_t)cap, "%s", name);
+            return true;
+        }
+    }
+
+    if (pack_find(a, key) < 0) return false;
+
+    snprintf(out, (size_t)cap, "%s", key);
+    return true;
+}
+
+// Прямой путь к файлу мимо списка пака: assets/audio/<folder>/<key>.<ext>.
+// Нужен для чужих наборов, где имя может быть длиннее TAUDIO_NAME_MAX*2 или
+// файл лежит глубже, чем листинг пака успел обойти.
+static bool role_on_disk(const TAudio *a, const char *folder, const char *key,
+                         char *out, int cap)
+{
+    if (!a->assets_dir[0] || !folder || !folder[0]) return false;
+
+    for (int e = 0; e < (int)T_ARRAY_COUNT(k_snd_exts); e++)
+    {
+        snprintf(out, (size_t)cap, "%s/audio/%s/%s%s",
+                 a->assets_dir, folder, key, k_snd_exts[e]);
+
+        if (FileExists(out)) return true;
+    }
+
+    // Папка могла быть вложена на уровень: assets/audio/gl2/sound/...
+    // Это обычная ошибка распаковки архива, и искать её дешевле, чем
+    // объяснять человеку, куда класть.
+    for (int e = 0; e < (int)T_ARRAY_COUNT(k_snd_exts); e++)
+    {
+        snprintf(out, (size_t)cap, "%s/audio/%s/sound/%s%s",
+                 a->assets_dir, folder, key, k_snd_exts[e]);
+
+        if (FileExists(out)) return true;
+    }
+
+    return false;
+}
+
+bool taudio_has_role(const TAudio *a, const char *role, const char *folder)
+{
+    if (!a || !role) return false;
+
+    int idx = tsnd_index(role);
+    if (idx < 0) return false;
+
+    const TSndRule *r = tsnd_rule(idx);
+    if (!r) return false;
+
+    char name[TAUDIO_NAME_MAX*2];
+    char path[700];
+
+    for (int k = 0; k < r->key_count; k++)
+    {
+        if (role_in_pack(a, folder, r->key[k], name, sizeof(name))) return true;
+        if (role_on_disk(a, folder, r->key[k], path, sizeof(path))) return true;
+    }
+
+    return false;
+}
+
+// Кэш звуков, сыгранных напрямую с диска.
+//
+// Зачем: шаг играется несколько раз в секунду, и LoadSound на каждый шаг —
+// это чтение файла с диска посреди кадра (видимый рывок). Держим столько же,
+// сколько пак (TAUDIO_MAX), но отдельно: эти файлы и в паке не лежали.
+#define TAUDIO_DISK_MAX 24
+
+typedef struct TDiskSound {
+    char  path[700];
+    Sound sound;
+} TDiskSound;
+
+static TDiskSound g_disk[TAUDIO_DISK_MAX];
+static int        g_disk_count = 0;
+
+// Взять звук по пути: из кэша или с диска. NULL-путь/нет файла — невалидный.
+static Sound disk_sound_get(const char *path)
+{
+    for (int i = 0; i < g_disk_count; i++)
+        if (!strcmp(g_disk[i].path, path)) return g_disk[i].sound;
+
+    Sound s = LoadSound(path);
+    if (!IsSoundValid(s)) return s;
+
+    if (g_disk_count < TAUDIO_DISK_MAX)
+    {
+        snprintf(g_disk[g_disk_count].path, sizeof(g_disk[g_disk_count].path), "%s", path);
+        g_disk[g_disk_count].sound = s;
+        g_disk_count++;
+    }
+    else
+    {
+        // Кэш полон: играем и освобождаем. Худший случай — снова читать
+        // с диска, но 24 файла покрывают шаги, монеты и щелчки с запасом.
+        UnloadSound(s);
+        s = LoadSound(path);
+    }
+
+    return s;
+}
+
+void taudio_forget_disk_sounds(void)
+{
+    for (int i = 0; i < g_disk_count; i++)
+        if (IsSoundValid(g_disk[i].sound)) UnloadSound(g_disk[i].sound);
+
+    memset(g_disk, 0, sizeof(g_disk));
+    g_disk_count = 0;
+}
+
+bool taudio_play_role(TAudio *a, const char *role, float pitch, float volume,
+                      const char *folder)
+{
+    if (!a || !a->ready || !role) return false;
+
+    int idx = tsnd_index(role);
+    if (idx < 0) return false;
+
+    const TSndRule *r = tsnd_rule(idx);
+    if (!r) return false;
+
+    char name[TAUDIO_NAME_MAX*2];
+    char path[700];
+
+    for (int k = 0; k < r->key_count; k++)
+    {
+        // 1) файл уже в паке (наш hl2like или то, что загрузили как пак)
+        if (role_in_pack(a, folder, r->key[k], name, sizeof(name)))
+        {
+            if (taudio_play_named(a, name, pitch, volume)) return true;
+            continue;
+        }
+
+        // 2) файл есть на диске, но в пак не попал — играем напрямую
+        if (role_on_disk(a, folder, r->key[k], path, sizeof(path)))
+        {
+            Sound s = disk_sound_get(path);
+            if (!IsSoundValid(s)) continue;
+
+            if (pitch <= 0.0f) pitch = 1.0f;
+            if (volume <= 0.0f) volume = 1.0f;
+
+            SetSoundVolume(s, a->volume*volume);
+            SetSoundPitch(s, clampf(pitch, 0.5f, 2.0f));
+            PlaySound(s);
+
+            a->played++;
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // Петля: раньше мы просто звали PlaySound раз в начале игры, и гул
@@ -700,6 +888,20 @@ bool taudio_init(TAudio *a, const char *assets_dir)
     // положил assets/audio/custom/ui/coin.wav — услышишь его, а не наш.
     taudio_load_pack(a, assets_dir, "custom");
 
+    // Скачанный чужой набор (папка sound/ из HL2) — третьим, он самый
+    // важный: игрок скачал его специально. Перекрывать его можно, положив
+    // файл в custom/ с ТЕМ ЖЕ путём внутри набора (custom/player/heartbeat1).
+    //
+    // Папки нет — 0 файлов и одна строка в логе. Игра при этом работает:
+    // карта ролей откатывается на наш hl2like, а затем на синтез.
+    taudio_load_pack(a, assets_dir, TAUDIO_FOREIGN_PACK);
+
+    // Карта ролей: встроенная таблица + свои правила из
+    // assets/audio/custom/roles.txt. Читается ПОСЛЕ паков — правила не
+    // зависят от того, что уже загрузилось, но лог идёт по порядку.
+    tsnd_reset();
+    tsnd_load(assets_dir);
+
     return a->ready;
 }
 
@@ -708,6 +910,7 @@ void taudio_shutdown(TAudio *a)
     if (!a) return;
 
     taudio_stop_named_loop(a);
+    taudio_forget_disk_sounds();
 
     for (int i = 0; i < TSND_COUNT; i++)
         if (IsSoundValid(a->sounds[i])) UnloadSound(a->sounds[i]);
@@ -736,6 +939,97 @@ void taudio_play(TAudio *a, TSoundId id, float pitch)
     a->played++;
 }
 
+// Проиграть шаг из папки скачанного набора (player/footsteps/…).
+//
+// Почему отдельно, а не через роль: у шага не один файл, а набор вариантов,
+// и играть надо СЛУЧАЙНЫЙ из них, с запретом повтора. Роль же отдаёт первый
+// найденный — для шага это был бы «метроном» из одного файла.
+//
+// Возвращает номер сыгранного варианта (0..N-1) или -1, если файлов набора
+// нет — тогда вызывающий идёт дальше, к своим файлам в custom/steps/.
+//
+// Наружу — ради проверяемости: taudio_step ничего не сообщает о том, что
+// сыграл, и «набор нашёлся» и «варианты чередуются» иначе не увидеть. Это
+// тот же приём, что tinter_frame_target_index у рамки.
+int taudio_step_foreign(TAudio *a, float speed01)
+{
+    // Кандидаты: папка набора. Ищем в нашем Assets-каталоге по прямому пути,
+    // потому что пак мог не загрузиться (нет папки, переполнен).
+    static const char *const dirs[] = {
+        "player/footsteps",   // HL2: concrete1..4, wood1..4, gravel1..4…
+        "physics/footsteps",
+    };
+
+    static const char *const exts[] = { ".wav", ".ogg" };
+    static const char *const tones[] = { "concrete", "wood", "gravel", "tile", "dirt" };
+
+    char path[700];
+
+    // Пути целиком, а не имена: файла в паке нет, играем по полному пути,
+    // и он же служит ключом кэша (два набора могут дать одинаковые имена).
+    char        names[TAUDIO_STEP_VARIANTS][700];
+    const char *found[TAUDIO_STEP_VARIANTS];
+    int         n = 0;
+
+    // Материал пола у нас сейчас один — камень/бетон. Когда появится
+    // определение поверхности под ногами, здесь будет выбор по нему.
+    for (int d = 0; d < (int)T_ARRAY_COUNT(dirs) && n < TAUDIO_STEP_VARIANTS; d++)
+    {
+        for (int t = 0; t < 1; t++)   // только concrete: пол в игре каменный
+        {
+            for (int v = 1; v <= 4 && n < TAUDIO_STEP_VARIANTS; v++)
+            {
+                for (int e = 0; e < (int)T_ARRAY_COUNT(exts); e++)
+                {
+                    char rel[TAUDIO_NAME_MAX*2];
+                    snprintf(rel, sizeof(rel), "%s/%s%d%s", dirs[d], tones[t], v, exts[e]);
+
+                    snprintf(path, sizeof(path), "%s/audio/%s/%s",
+                             a->assets_dir, TAUDIO_FOREIGN_PACK, rel);
+
+                    if (!FileExists(path))
+                    {
+                        // Распаковали с лишним уровнем: gl2/sound/...
+                        snprintf(path, sizeof(path), "%s/audio/%s/sound/%s",
+                                 a->assets_dir, TAUDIO_FOREIGN_PACK, rel);
+                    }
+
+                    if (!FileExists(path)) continue;
+
+                    // Имя для кэша — сам путь: он уже полный и уникальный.
+                    snprintf(names[n], sizeof(names[n]), "%.*s",
+                             (int)sizeof(names[n]) - 1, path);
+                    found[n] = names[n];
+                    n++;
+                    break;      // расширение нашли — следующий вариант
+                }
+            }
+        }
+    }
+
+    if (n == 0) return -1;
+
+    // Выбор тот же, что у своих шагов: свой ГСЧ, без повтора подряд.
+    int pick = (int)((g_seed >> 16) % (unsigned)n);
+    g_seed = g_seed*1664525u + 1013904223u;
+
+    if (n > 1 && pick == a->last_step) pick = (pick + 1) % n;
+    a->last_step = pick;
+
+    Sound s = disk_sound_get(found[pick]);
+    if (!IsSoundValid(s)) return -1;
+
+    float base = 0.92f + speed01*0.22f;
+    float jitter = 0.96f + ((float)(g_seed % 1000)/1000.0f)*0.08f;
+
+    SetSoundVolume(s, a->volume);
+    SetSoundPitch(s, clampf(base*jitter, 0.5f, 2.0f));
+    PlaySound(s);
+
+    a->played++;
+    return pick;
+}
+
 void taudio_step(TAudio *a, float speed01)
 {
     if (!a || !a->ready) return;
@@ -745,8 +1039,14 @@ void taudio_step(TAudio *a, float speed01)
     float base = 0.92f + speed01*0.22f;
     float jitter = 0.96f + ((float)(g_seed % 1000)/1000.0f)*0.08f;
 
-    // Набор шагов — ТОЛЬКО свои файлы из custom/steps/. В паке hl2like
-    // шагов больше нет (их удалили по просьбе игрока): смесь «мои + наши»
+    // Шаг из скачанного набора: у HL2 шаги лежат отдельной папкой
+    // (player/footsteps/), и человек ждёт, что они заиграют сразу — без
+    // переименования в steps/. Правило набора остаётся прежним, просто
+    // папок, откуда берутся варианты, теперь две; свои важнее.
+    if (taudio_step_foreign(a, speed01) >= 0) return;
+
+    // Набор шагов — свои файлы из custom/steps/. В паке hl2like шагов
+    // больше нет (их удалили по просьбе игрока): смесь «мои + наши»
     // звучала как чужие шаги между его записями.
     //
     // Нет своих файлов — играет встроенный синтез ниже. Это не заглушка

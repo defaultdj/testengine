@@ -430,10 +430,40 @@ def main():
     # 7b. Звуки: что код просит по имени, должно лежать в паке.
     #     Опечатка в имени звука — это просто тишина, без единой ошибки в логе,
     #     поэтому проверяем списком.
+    #  Код больше не зовёт звуки по имени: он зовёт РОЛИ («snd_coin»), а
+    #  какое имя за ролью — решает карта в src/t_sndmap.c. Поэтому проверяем
+    #  две вещи: все роли из кода есть в таблице и ни одно правило не
+    #  осталось без единого файла — иначе это тишина без ошибки в логе.
     asked = set()
     for src_file in glob.glob(os.path.join(ROOT, "src", "*.c")):
         text = open(src_file, encoding="utf-8").read()
         asked |= set(re.findall(r'taudio_play_named(?:_loop)?\([^,]+,\s*"([^"]+)"', text))
+        asked |= set(re.findall(r'play_role\([^,]+,\s*"([^"]+)"', text))
+
+    #  Таблица ролей: «snd_x», затем её ключи в фигурных скобках.
+    rules = {}
+    sndmap = read("src/t_sndmap.c") if os.path.exists(os.path.join(ROOT, "src", "t_sndmap.c")) else ""
+    for m in re.finditer(r'\{\s*"(snd_[a-z_0-9]+)"\s*,\s*\{(.*?)\}\s*,\s*TSND_', sndmap, re.S):
+        rules[m.group(1)] = re.findall(r'"([^"]+)"', m.group(2))
+
+    known = set(rules)
+    for role in sorted(asked & known):
+        keys = rules[role]
+        #  Хоть один ключ роли должен существовать хоть где-то: в нашем паке,
+        #  в custom/ или в скачанном наборе gl2/.
+        found = False
+        for key in keys:
+            for base in ("hl2like", "custom", "gl2"):
+                for ext in ("wav", "ogg", "flac", "mp3"):
+                    if os.path.exists(os.path.join(ROOT, "assets", "audio", base, key + "." + ext)):
+                        found = True
+                        break
+                if found: break
+            if found: break
+        if not found:
+            notes.append("роль «%s» есть в коде, но ни одного её файла нет "
+                         "(играет встроенный запасной): %s"
+                         % (role, ", ".join(keys[:3])))
 
     have_sounds = set()
     for f in audio:
@@ -441,11 +471,15 @@ def main():
         parts = rel.split(os.sep)
         have_sounds.add("/".join(parts[1:]).rsplit(".", 1)[0])
 
-    missing = sorted(asked - have_sounds)
-    for name in missing:
-        problems.append("код просит звук «%s», а в assets/audio его нет — будет тишина" % name)
+    #  Роль, которой нет в таблице, — это опечатка в main.c: она молчит
+    #  всегда, потому что искать нечего.
+    for role in sorted(asked - known):
+        if role.startswith("snd_") and "/" not in role:
+            problems.append("код зовёт роль «%s», а в src/t_sndmap.c её нет — "
+                            "звук не сыграет никогда" % role)
 
-    ok.append("звуков просит код: %d, из них не найдено %d" % (len(asked), len(missing)))
+    ok.append("ролей звука просит код: %d, правил в таблице: %d"
+              % (len(asked), len(rules)))
 
     # 8. Шрифт интерфейса: должен уметь кириллицу (проверяется по имени файла)
     fonts = glob.glob(os.path.join(ROOT, "assets", "fonts", "*.ttf"))

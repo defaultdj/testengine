@@ -34,6 +34,7 @@
 #include "t_health.h"
 #include "t_trade.h"
 #include "t_audio.h"
+#include "t_sndmap.h"
 
 #include <unistd.h>
 #include <time.h>      // time() — зерно прилавка на партию
@@ -112,6 +113,24 @@ typedef struct TEngine {
     float       npc_block_radius;
     float       npc_touch_radius;
 } TEngine;
+
+// Сыграть роль из карты звуков (t_sndmap.h), а если файлов нет — встроенный.
+//
+// Зачем обёртка: у каждой роли есть запасной синтезированный звук, и без
+// неё в каждом месте пришлось бы писать «if (!taudio_play_role(...))
+// taudio_play(a, tsnd_fallback(...))» — четырнадцать раз, с риском забыть.
+//
+// Возвращает true, если сыграл хоть что-то (роль или запасной).
+static bool play_role(TAudio *a, const char *role, float pitch, float volume)
+{
+    if (taudio_play_role(a, role, pitch, volume, TAUDIO_FOREIGN_PACK)) return true;
+
+    int fb = tsnd_fallback(tsnd_index(role));
+    if (fb < 0) return false;
+
+    taudio_play(a, (TSoundId)fb, pitch);
+    return true;
+}
 
 // Ищем папку с данными: рядом с бинарником (в build/), и на уровень выше
 // (в корне репозитория). Это спасает от "запустил из другой папки".
@@ -319,7 +338,7 @@ static void engine_kill_player(TEngine *e)
     tdeath_close_windows(&e->interact.bag, &e->dialog, &e->trade, &e->interact);
 
     taudio_stop_named_loop(&e->audio);
-    taudio_play(&e->audio, TSND_HURT, 0.7f);
+    play_role(&e->audio, "snd_hurt", 0.7f, 1.0f);
     TLOG_INFO("игрок умер: здоровье %.1f", e->health.hp);
 
     // Помечаем сохранение мёртвым — иначе смерть обходилась бы
@@ -1017,35 +1036,29 @@ static void play_bag_sounds(TEngine *e)
         case TINV_SND_OPEN:
             // Скрип крышки: тяжёлый стук + мягкий щелчок. Как открывают
             // старую сумку на ремне, а не «дзынь» из современной игры.
-            if (!taudio_play_named(&e->audio, "physics/wood_hit", pitch*0.85f, 0.34f))
-                taudio_play(&e->audio, TSND_PICKUP, pitch);
-            taudio_play_named(&e->audio, "buttons/click", pitch*1.25f, 0.22f);
+            play_role(&e->audio, "snd_bag_open", pitch*0.85f, 0.34f);
+            play_role(&e->audio, "snd_ui_click", pitch*1.25f, 0.22f);
             break;
 
         case TINV_SND_CLOSE:
-            if (!taudio_play_named(&e->audio, "physics/thud_soft", pitch*0.9f, 0.30f))
-                taudio_play(&e->audio, TSND_PICKUP, pitch);
+            play_role(&e->audio, "snd_bag_close", pitch*0.9f, 0.30f);
             break;
 
         case TINV_SND_PICK:
-            if (!taudio_play_named(&e->audio, "ui/pickup", pitch, 0.45f))
-                taudio_play(&e->audio, TSND_PICKUP, pitch);
+            play_role(&e->audio, "snd_pickup", pitch, 0.45f);
             break;
 
         case TINV_SND_DROP:
             // Падение вещи на пол: глухой стук. Высота зависит от количества.
-            if (!taudio_play_named(&e->audio, "physics/body_fall", pitch, 0.40f))
-                taudio_play(&e->audio, TSND_PICKUP, pitch*0.8f);
+            play_role(&e->audio, "snd_drop", pitch, 0.40f);
             break;
 
         case TINV_SND_TICK:
-            if (!taudio_play_named(&e->audio, "buttons/click", pitch, 0.14f))
-                taudio_play(&e->audio, TSND_PICKUP, pitch);
+            play_role(&e->audio, "snd_ui_click", pitch, 0.14f);
             break;
 
         case TINV_SND_CLICK:
-            if (!taudio_play_named(&e->audio, "buttons/click", pitch, 0.30f))
-                taudio_play(&e->audio, TSND_PICKUP, pitch);
+            play_role(&e->audio, "snd_ui_click", pitch, 0.30f);
             break;
 
         default: break;
@@ -1329,14 +1342,12 @@ static void handle_input(TEngine *e)
 
                 if (ho->kind == THING_PLANT)
                 {
-                    if (!taudio_play_named(&e->audio, "physics/metal_scrape", 1.6f*rise, 0.14f))
-                        taudio_play(&e->audio, TSND_PICKUP, 1.4f*rise);
+                    play_role(&e->audio, "snd_pluck_pull", 1.6f*rise, 0.14f);
                 }
                 else
                 {
                     //  Ящик/шкаф: глухой скрип дерева, а не «трава».
-                    if (!taudio_play_named(&e->audio, "physics/wood_hit", 0.72f*rise, 0.13f))
-                        taudio_play(&e->audio, TSND_PICKUP, 0.8f*rise);
+                    play_role(&e->audio, "snd_hold_wood", 0.72f*rise, 0.13f);
                 }
             }
         }
@@ -1389,8 +1400,7 @@ static void handle_input(TEngine *e)
                 //  срыва на отказе звучал бы как успех.
                 if (kind == THING_PLANT && e->interact.pluck_count > plucked_before)
                 {
-                    if (!taudio_play_named(&e->audio, "physics/wood_break", 1.15f, 0.55f))
-                        taudio_play(&e->audio, TSND_PICKUP, 0.9f);
+                    play_role(&e->audio, "snd_pluck", 1.15f, 0.55f);
                 }
             }
             else if (msg[0])
@@ -1438,36 +1448,30 @@ static void handle_input(TEngine *e)
 
                 if (kind == THING_CHEST)
                 {
-                    if (!taudio_play_named(&e->audio, "ui/door_creak", 1.0f, 0.8f))
-                        taudio_play(&e->audio, TSND_CREAK, 0.95f);
+                    play_role(&e->audio, "snd_chest", 1.0f, 0.8f);
                 }
                 else if (kind == THING_PLANT)
                 {
-                    if (!taudio_play_named(&e->audio, "ui/pickup", 1.15f, 0.7f))
-                        taudio_play(&e->audio, TSND_PICKUP, 1.1f);
+                    play_role(&e->audio, "snd_pickup", 1.15f, 0.7f);
                 }
                 else if (kind == THING_NOTE)
                 {
-                    if (!taudio_play_named(&e->audio, "buttons/click", 1.0f, 0.7f))
-                        taudio_play(&e->audio, TSND_PICKUP, 0.85f);
+                    play_role(&e->audio, "snd_ui_click", 1.0f, 0.7f);
                 }
                 else
                 {
-                    if (!taudio_play_named(&e->audio, "physics/thud_soft", 1.0f, 0.5f))
-                        taudio_play(&e->audio, TSND_PICKUP, 1.0f);
+                    play_role(&e->audio, "snd_bag_close", 1.0f, 0.5f);
                 }
 
                 // Если прибавилось монет — звеним отдельно
                 if (e->interact.bag.money > had_money)
                 {
-                    if (!taudio_play_named(&e->audio, "ui/coin", 1.0f, 0.85f))
-                        taudio_play(&e->audio, TSND_COIN, 1.0f);
+                    play_role(&e->audio, "snd_coin", 1.0f, 0.85f);
                 }
             }
             else
             {
-                if (!taudio_play_named(&e->audio, "buttons/beep_err", 1.0f, 0.5f))
-                    taudio_play(&e->audio, TSND_DENY, 1.0f);
+                play_role(&e->audio, "snd_deny", 1.0f, 0.5f);
             }
         }
     }
@@ -1732,10 +1736,8 @@ static void engine_frame(TEngine *e)
             e->interact.frame_sound_lock = 1;
 
             // Щелчок + очень тихий второй слой: вместе похоже на затвор.
-            if (!taudio_play_named(&e->audio, "buttons/click", 1.45f, 0.32f))
-                taudio_play(&e->audio, TSND_PICKUP, 1.6f);
-
-            taudio_play_named(&e->audio, "physics/thud_soft", 2.0f, 0.12f);
+            play_role(&e->audio, "snd_ui_click", 1.45f, 0.32f);
+            play_role(&e->audio, "snd_bag_close", 2.0f, 0.12f);
         }
 
         if (!e->freelook)
@@ -1765,8 +1767,7 @@ static void engine_frame(TEngine *e)
             drip_timer -= dt;
             if (drip_timer <= 0.0f)
             {
-                if (!taudio_play_named(&e->audio, "physics/glass_break", 0.35f, 0.07f))
-                    taudio_play(&e->audio, TSND_DRIP, 0.9f + (float)(rand() % 30)/100.0f);
+                play_role(&e->audio, "snd_drip", 0.35f, 0.07f);
                 drip_timer = 14.0f + (float)(rand() % 18);
             }
         }
@@ -1782,8 +1783,7 @@ static void engine_frame(TEngine *e)
                 if (beat_timer <= 0.0f)
                 {
                     float pitch = 1.15f - 0.45f * frac;   // 0.95 .. 1.1
-                    if (!taudio_play_named(&e->audio, "ambient/heartbeat", pitch, 0.30f + 0.25f*(1.0f-frac)))
-                        taudio_play(&e->audio, TSND_BREATH, pitch);
+                    play_role(&e->audio, "snd_heartbeat", pitch, 0.30f + 0.25f*(1.0f-frac));
                     beat_timer = 0.45f + 2.0f * frac;      // 0.45 .. 1.35 с
                 }
             }
@@ -1801,8 +1801,8 @@ static void engine_frame(TEngine *e)
             {
                 // Два разных стона, оба тихие и низкие: должно быть неясно,
                 // слышал ты это или показалось.
-                const char *names[2] = { "ambient/groan_low", "ambient/groan_deep" };
-                taudio_play_named(&e->audio, names[rand() % 2], 0.72f, 0.16f);
+                play_role(&e->audio, (rand() % 2) ? "snd_groan_a" : "snd_groan_b",
+                          0.72f, 0.16f);
                 groan_timer = 90.0f + (float)(rand() % 90);
             }
         }
@@ -1883,8 +1883,7 @@ static void engine_frame(TEngine *e)
 
                     if (near && e->grew_quiet <= 0)
                     {
-                        if (!taudio_play_named(&e->audio, "ui/craft", 0.55f, 0.16f))
-                            taudio_play(&e->audio, TSND_PICKUP, 0.6f);
+                        play_role(&e->audio, "snd_grow", 0.55f, 0.16f);
 
                         e->grew_quiet = 1;      // не чаще раза в день
                     }

@@ -32,6 +32,7 @@
 #include "t_health.h"
 #include "t_trade.h"
 #include "t_audio.h"
+#include "t_sndmap.h"
 #include "t_hud.h"
 #include "t_uistate.h"
 #include "t_ui.h"
@@ -5329,6 +5330,251 @@ static void test_audio(void)
     free(a);
 }
 
+// --- Карта звуков: роль в игре → файл в чужом наборе -------------------------
+//  Игрок скачал готовый набор звуков (папку sound/ из HL2) и не хочет
+//  ничего переименовывать. Значит имена должны совпадать САМИ, а «что за
+//  что отвечает» — жить в таблице ролей. Здесь проверяется, что таблица
+//  настоящая: каждое правило находит свой файл, лишние файлы не цепляются,
+//  а своё правило перекрывает встроенное целиком.
+static void test_sndmap(void)
+{
+    fprintf(stderr, "\n[карта звуков: роль → файл]\n");
+
+    // ---- 1. Встроенная таблица не пустая и без опечаток в ролях ----------
+    {
+        tsnd_reset();
+        int n = tsnd_count();
+        fprintf(stderr, "  ролей во встроенной таблице: %d\n", n);
+        CHECK(n >= 14);
+
+        // Роль, которую зовёт main.c, обязана существовать. Список взят из
+        // кода: если роль переименуют в одном месте, тест скажет.
+        const char *used[] = {
+            "snd_step", "snd_bag_open", "snd_bag_close", "snd_pickup",
+            "snd_coin", "snd_deny", "snd_ui_click", "snd_chest", "snd_drop",
+            "snd_pluck_pull", "snd_pluck", "snd_hold_wood", "snd_grow",
+            "snd_heartbeat", "snd_groan_a", "snd_groan_b", "snd_drip", "snd_hurt",
+        };
+
+        for (int i = 0; i < T_ARRAY_COUNT(used); i++)
+        {
+            int idx = tsnd_index(used[i]);
+            if (idx < 0) fprintf(stderr, "  НЕТ РОЛИ: %s\n", used[i]);
+
+            CHECK(idx >= 0);
+            CHECK(tsnd_rule(idx) && tsnd_rule(idx)->key_count > 0);
+        }
+
+        // Одна и та же роль не должна встречаться дважды: вторая молча
+        // перекрыла бы первую, и правка «в конец таблицы» ничего бы не дала.
+        for (int i = 0; i < n; i++)
+            for (int j = i + 1; j < n; j++)
+                CHECK(strcmp(tsnd_rule(i)->role, tsnd_rule(j)->role) != 0);
+    }
+
+    // ---- 2. Путь файла → роль -------------------------------------------
+    {
+        tsnd_reset();
+
+        // Так файлы зовутся в наборе HL2 (папка sound/ — она же по смыслу
+        // «корень», поэтому в правилах без неё).
+        CHECK(tsnd_role_of_path("player/footsteps/concrete1.wav") == tsnd_index("snd_step"));
+        CHECK(tsnd_role_of_path("sound/player/footsteps/concrete4.wav") == tsnd_index("snd_step"));
+        CHECK(tsnd_role_of_path("ambient/levels/labs/coinslot1.wav") == tsnd_index("snd_coin"));
+        CHECK(tsnd_role_of_path("player/heartbeat1.wav") == tsnd_index("snd_heartbeat"));
+        CHECK(tsnd_role_of_path("common/wpn_denyselect.wav") == tsnd_index("snd_deny"));
+
+        // Варианты с цифрой на конце — та же роль, а не «другой файл».
+        CHECK(tsnd_role_of_path("physics/wood/wood_box_impact_soft2.wav")
+              == tsnd_index("snd_bag_open"));
+
+        // Наш собственный пак тоже попадает в роли: правило знает оба имени.
+        CHECK(tsnd_role_of_path("ui/coin.ogg") == tsnd_index("snd_coin"));
+
+        // А вот «concrete10» — уже другой файл: совпадение обязано кончаться
+        // на границе пути, иначе правило забирает чужие звуки.
+        CHECK(tsnd_role_of_path("player/footsteps/concrete10.wav") < 0);
+
+        // Чужой для карты файл — не ошибка: в наборе тысячи лишних звуков.
+        CHECK(tsnd_role_of_path("vo/citadel/eli_alyxsweetheart.wav") < 0);
+        CHECK(tsnd_role_of_path("") < 0);
+        CHECK(tsnd_role_of_path(NULL) < 0);
+    }
+
+    // ---- 3. Своё правило из roles.txt перекрывает встроенное -------------
+    {
+        tsnd_reset();
+        int coin = tsnd_index("snd_coin");
+
+        CHECK(tsnd_add("snd_coin = my/coins1.wav, my/coins2.ogg"));
+        CHECK(tsnd_index("snd_coin") == coin);       // роль та же, номер тот же
+
+        const TSndRule *r = tsnd_rule(coin);
+        CHECK(r->key_count == 2);
+        CHECK(!strcmp(r->key[0], "my/coins1"));      // расширение срезано
+        CHECK(!strcmp(r->key[1], "my/coins2"));
+
+        // Старое правило (ambient/levels/labs/coinslot1) больше не звучит:
+        // «свои монеты» должно значить «только мои».
+        CHECK(tsnd_role_of_path("ambient/levels/labs/coinslot1.wav") != coin);
+        CHECK(tsnd_role_of_path("my/coins1.wav") == coin);
+
+        // Строки, из которых правило не собрать, не ломают карту.
+        CHECK(!tsnd_add(""));
+        CHECK(!tsnd_add("   "));
+        CHECK(!tsnd_add("# комментарий"));
+        CHECK(!tsnd_add("без знака равенства"));
+        CHECK(!tsnd_add("snd_x ="));
+        CHECK(!tsnd_add("snd_y = , ,"));
+
+        // Новая роль из файла тоже принимается: игроку не нужно ждать нас.
+        CHECK(tsnd_add("snd_my_own = my/thing"));
+        int mine = tsnd_index("snd_my_own");
+        CHECK(mine >= 0);
+        CHECK(tsnd_role_of_path("my/thing.wav") == mine);
+    }
+
+    // ---- 4. Настоящий файл roles.txt (если игрок его положил) ------------
+    {
+        tsnd_reset();
+        int before = tsnd_count();
+        int read = tsnd_load("assets");
+
+        // Файла нет — 0 прочитанных, карта целая. Это нормальный случай:
+        // в репозитории своих правил не лежит, они личные.
+        fprintf(stderr, "  своих правил в roles.txt: %d\n", read);
+        CHECK(read >= 0);
+        CHECK(tsnd_count() >= before);
+    }
+
+    // ---- 5. Роль играет файл, а если файлов нет — запасной --------------
+    {
+        tsnd_reset();
+
+        TAudio *a = malloc(sizeof(TAudio));
+        CHECK(a != NULL);
+        CHECK(taudio_init(a, "assets"));
+
+        // В нашем паке файл для роли есть — играет он.
+        CHECK(taudio_has_role(a, "snd_coin", TAUDIO_FOREIGN_PACK));
+        CHECK(taudio_play_role(a, "snd_coin", 1.0f, 1.0f, TAUDIO_FOREIGN_PACK));
+
+        // Роль без файлов вообще: честно false, без падения. Вызывающий
+        // сыграет запасной — так работает play_role в main.c.
+        CHECK(!taudio_play_role(a, "snd_нет-такой", 1.0f, 1.0f, TAUDIO_FOREIGN_PACK));
+
+        // ---- скачанный набор целиком: файлы на диске, пака нет ----------
+        //  Это главный сценарий игрока: положил папку, ничего не настраивал.
+        //  Проверяем на настоящих файлах — пака нет (pack_count = 0), и роль
+        //  обязана найти файл прямо на диске.
+        {
+            mkdir("build/tests/sndtest", 0777);
+            mkdir("build/tests/sndtest/audio", 0777);
+            mkdir("build/tests/sndtest/audio/gl2", 0777);
+            mkdir("build/tests/sndtest/audio/gl2/player", 0777);
+
+            const char *hp = "build/tests/sndtest/audio/gl2/player/heartbeat1.wav";
+            FILE *fh = fopen(hp, "wb");
+            CHECK(fh != NULL);
+            if (fh) { fputs("RIFF....WAVE", fh); fclose(fh); }
+
+            TAudio disk;
+            memset(&disk, 0, sizeof(disk));
+            disk.ready = true;
+            disk.volume = 0.7f;
+            snprintf(disk.assets_dir, sizeof(disk.assets_dir), "%s", "build/tests/sndtest");
+
+            CHECK(disk.pack_count == 0);                       // пака нет
+            CHECK(taudio_has_role(&disk, "snd_heartbeat", TAUDIO_FOREIGN_PACK));
+            CHECK(taudio_play_role(&disk, "snd_heartbeat", 1.0f, 0.4f, TAUDIO_FOREIGN_PACK));
+
+            // Роли, файла для которой нет, — честно false.
+            CHECK(!taudio_has_role(&disk, "snd_coin", TAUDIO_FOREIGN_PACK));
+
+            // Распаковали с лишним уровнем (gl2/sound/player/...) — движок
+            // должен найти и это: иначе «положил папку» снова требует
+            // объяснений, куда именно её класть.
+            remove(hp);
+            mkdir("build/tests/sndtest/audio/gl2/sound", 0777);
+            mkdir("build/tests/sndtest/audio/gl2/sound/player", 0777);
+
+            const char *hp2 = "build/tests/sndtest/audio/gl2/sound/player/heartbeat1.wav";
+            fh = fopen(hp2, "wb");
+            CHECK(fh != NULL);
+            if (fh) { fputs("RIFF....WAVE", fh); fclose(fh); }
+
+            CHECK(taudio_has_role(&disk, "snd_heartbeat", TAUDIO_FOREIGN_PACK));
+
+            remove(hp2);
+        }
+
+        // ---- шаги из папки набора: player/footsteps/concrete1..4 ----------
+        //  Игрок не должен переименовывать их в steps/: в HL2 шаг и так
+        //  лежит папкой, и ждёт он, что «положил набор — и заиграло».
+        {
+            mkdir("build/tests/sndtest/audio/gl2/player/footsteps", 0777);
+
+            const char *variants[] = { "concrete1", "concrete2", "concrete3", "concrete4" };
+            for (int i = 0; i < 4; i++)
+            {
+                char sp[200];
+                snprintf(sp, sizeof(sp),
+                         "build/tests/sndtest/audio/gl2/player/footsteps/%s.wav", variants[i]);
+
+                FILE *sv = fopen(sp, "wb");
+                CHECK(sv != NULL);
+                if (sv) { fputs("RIFF....WAVE", sv); fclose(sv); }
+            }
+
+            TAudio disk;
+            memset(&disk, 0, sizeof(disk));
+            disk.ready = true;
+            disk.volume = 0.7f;
+            snprintf(disk.assets_dir, sizeof(disk.assets_dir), "%s", "build/tests/sndtest");
+
+            // Набора своих шагов нет — значит работает чужой, и он играет.
+            int before = disk.played;
+            int first = taudio_step_foreign(&disk, 0.5f);
+
+            fprintf(stderr, "  шаг из набора: %s\n", first >= 0 ? "играет" : "НЕТ");
+            CHECK(first >= 0 && first < 4);
+            CHECK(disk.played == before + 1);
+
+            // Все четыре варианта участвуют: иначе это один файл, а не набор.
+            int seen[4] = { 0, 0, 0, 0 };
+            for (int i = 0; i < 60; i++)
+            {
+                int v = taudio_step_foreign(&disk, 0.5f);
+                if (v >= 0 && v < 4) seen[v]++;
+            }
+
+            for (int i = 0; i < 4; i++)
+            {
+                if (seen[i] == 0) fprintf(stderr, "  вариант %d ни разу\n", i + 1);
+                CHECK(seen[i] > 0);
+            }
+
+            // И пары одинаковых подряд нет — это тот самый «метроном».
+            int prev = -1;
+            for (int i = 0; i < 30; i++)
+            {
+                int v = taudio_step_foreign(&disk, 0.5f);
+                if (prev >= 0) CHECK(v != prev);
+                prev = v;
+            }
+        }
+
+        // Запасной звук у каждой роли задан и в пределах набора.
+        for (int i = 0; i < tsnd_count(); i++)
+            CHECK(tsnd_fallback(i) >= 0 && tsnd_fallback(i) < TSND_COUNT);
+
+        taudio_shutdown(a);
+        free(a);
+    }
+
+    tsnd_reset();
+}
+
 // --- Свои текстуры: custom/ перекрывает встроенную ---------------------------
 //  Игрок хочет класть СВОИ текстуры рядом, не трогая наши заглушки. Правило:
 //  assets/textures/custom/<имя>.png важнее assets/textures/<имя>.png, и
@@ -6735,6 +6981,7 @@ int main(void)
     test_trade();
     test_audio();
     test_audio_step_set();
+    test_sndmap();
     test_textures_custom();
     test_death_locks_world();
     test_frame_panel();
