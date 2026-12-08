@@ -17,13 +17,27 @@
 //  структур, и они разъедутся при первом же изменении уровня.
 static const TLevel *G_level = NULL;
 
+//  Браши карты из TrenchBroom. Если заданы — сетка клеток НЕ используется:
+//  в этом формате её никто не заполняет, и tlevel_cell отвечает WALL на
+//  любую точку (см. комментарий у tinter_set_world в заголовке).
+static const TWorld *G_world = NULL;
+
 void tinter_set_level(const TLevel *lvl)
 {
     G_level = lvl;
 }
 
+void tinter_set_world(const TWorld *world)
+{
+    G_world = world;
+}
+
 bool tinter_los_blocked(Vector3 eye, Vector3 target, const TLevel *lvl)
 {
+    //  Карта из TrenchBroom: стены — браши, сетки нет. Это ветка, которой
+    //  не хватало (см. историю в заголовке).
+    if (G_world) return tworld_segment_blocked(G_world, eye, target);
+
     if (!lvl) return false;
 
     Vector3 d = { target.x - eye.x, target.y - eye.y, target.z - eye.z };

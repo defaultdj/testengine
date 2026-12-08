@@ -5769,6 +5769,101 @@ static void test_frame_panel(void)
         tinter_set_level(NULL);
     }
 
+    // ---- ГЛАВНАЯ РЕГРЕССИЯ: карта из TrenchBroom и пустая сетка -----------
+    //
+    //  Тут был мой настоящий провал, который нашёл игрок, а не тест:
+    //  «рамка срабатывает только вплотную». Причина НЕ в пороге:
+    //
+    //    в игре уровень грузится из level1.map, и СЕТКА КЛЕТОК при этом
+    //    не заполняется вовсе. TLevel в TEngine — обычное поле структуры,
+    //    то есть нули: width = 0, а клетка 0 в TCellType — это TCELL_WALL.
+    //    Значит tlevel_cell на ЛЮБУЮ точку отвечает WALL, и мой луч считал
+    //    стеной всё вокруг. Рамка выживала только там, где все пробы
+    //    попадали внутрь самого габарита и проверка длины её выключала —
+    //    то есть в упор.
+    //
+    //  Проверено на реальной карте игры: видимость 0.00 на 30 см.
+    //  Этот тест падает, если убрать ветку брашей (tinter_set_world).
+    {
+        TQMap qm;
+        char qerr[256];
+        CHECK(tqmap_load(&qm, "assets/levels/level1.map", qerr, sizeof(qerr)));
+
+        TWorld w;
+        TTextureBank tb;
+        TRenderState rs;
+
+        memset(&w, 0, sizeof(w));
+        memset(&tb, 0, sizeof(tb));
+        memset(&rs, 0, sizeof(rs));
+
+        Vector3 sp = { 0 };
+        float sy = 0.0f;
+
+        CHECK(tworld_build_from_map(&w, &qm, &tb, &rs, "assets", false, &sp, &sy));
+        CHECK(w.solid_count > 0);
+        fprintf(stderr, "  карта игры: брашей %d, пол %.1f x %.1f м\n",
+                w.solid_count, (double)(w.bounds.max.x - w.bounds.min.x),
+                (double)(w.bounds.max.z - w.bounds.min.z));
+
+        // --- пустая сетка, как в игре
+        TLevel empty;
+        memset(&empty, 0, sizeof(empty));
+        CHECK(empty.width == 0);
+        CHECK(tlevel_cell(&empty, 5, 5) == TCELL_WALL);   // вот та самая мина
+
+        tinter_set_level(&empty);
+        tinter_set_world(&w);
+
+        // --- отрезок: свободное место видно, стена отсекает
+        {
+            // Ищем проходимую точку внутри уровня.
+            Vector3 eye = { 0, 1.62f, 0 };
+            bool found = false;
+
+            for (float x = 1.0f; x < w.bounds.max.x && !found; x += 1.5f)
+                for (float z = 1.0f; z < w.bounds.max.z && !found; z += 1.5f)
+                {
+                    Vector3 p = { x, 0.1f, z };
+                    if (tworld_point_free(&w, p, 0.28f)) { eye.x = x; eye.z = z; found = true; }
+                }
+
+            CHECK(found);
+
+            Vector3 size = { 0.8f, 0.6f, 0.8f };
+
+            //  Сундук в 1.2 м в комнате: видно.
+            //
+            //  Сначала убеждаемся, что точка СВОБОДНА (это пол, а не браш):
+            //  иначе «видимость 1.00» означала бы, что луч прошёл сквозь
+            //  стену, а не что цель перед нами.
+            Vector3 near_base = { eye.x, 0.0f, eye.z + 1.2f };
+            CHECK(tworld_point_free(&w, (Vector3){ near_base.x, 0.1f, near_base.z }, 0.05f));
+
+            float vis = tinter_visible_fraction(eye, near_base, size, &empty);
+            fprintf(stderr, "  видимость в 1.2 м на карте игры: %.2f\n", (double)vis);
+            CHECK(vis > 0.99f);
+
+            //  И это НЕ «всё видно»: луч в НАСТОЯЩУЮ стену обязан упираться.
+            //  Берём центр первого браша — он по определению стена.
+            //  (Первая версия этой проверки стреляла «наружу уровня» и падала:
+            //  там пустота, а не стена — за границей карты брашей нет.)
+            Vector3 wall_center = {
+                (w.solids[0].box.min.x + w.solids[0].box.max.x)*0.5f,
+                (w.solids[0].box.min.y + w.solids[0].box.max.y)*0.5f,
+                (w.solids[0].box.min.z + w.solids[0].box.max.z)*0.5f,
+            };
+
+            CHECK(tworld_segment_blocked(&w, eye, wall_center));
+
+            //  И сам центр браша — внутри тела, а не «свободно».
+            CHECK(!tworld_point_free(&w, wall_center, 0.0f));
+        }
+
+        tinter_set_world(NULL);
+        tinter_set_level(NULL);
+    }
+
     // ---- Строки панели: состояние, а не обещание ---------------------------
     {
         tinter_set_level(NULL);

@@ -804,6 +804,66 @@ bool tworld_point_free(const TWorld *world, Vector3 pos, float radius)
     return true;
 }
 
+bool tworld_body_contains(const TSolid *solid, Vector3 p, float margin)
+{
+    if (!solid) return false;
+
+    //  Быстрый отсев по габаритам: большинство тел проверять не надо.
+    if (p.x < solid->box.min.x - margin || p.x > solid->box.max.x + margin) return false;
+    if (p.z < solid->box.min.z - margin || p.z > solid->box.max.z + margin) return false;
+    if (p.y < solid->box.min.y - margin || p.y > solid->box.max.y + margin) return false;
+
+    for (int i = 0; i < solid->plane_count; i++)
+    {
+        //  Пол и потолок блока в «внутри» не участвуют: пол — это пол, по
+        //  нему ходят, а не «в стене». То же правило, что в
+        //  tworld_point_free, иначе игрок застревал бы в полу.
+        if (fabsf(solid->normal[i].y) > 0.7f) continue;
+
+        //  Соглашение о плоскостях в движке: normal·p <= dist — это внутри.
+        if (Vector3DotProduct(solid->normal[i], p) - solid->dist[i] > margin)
+            return false;
+    }
+
+    return true;
+}
+
+bool tworld_segment_blocked(const TWorld *world, Vector3 from, Vector3 to)
+{
+    if (!world || !world->solids || world->solid_count <= 0) return false;
+
+    Vector3 d = { to.x - from.x, to.y - from.y, to.z - from.z };
+    float len = sqrtf(d.x*d.x + d.y*d.y + d.z*d.z);
+
+    if (len < 0.05f) return false;
+
+    int steps = (int)(len/TWORLD_LOS_STEP) + 1;
+    if (steps > 256) steps = 256;
+
+    //  Запас 0: луч идёт ВПЛОТНУЮ к стене законно (предмет стоит у стены).
+    //  Ненулевой запас объявлял бы стеной саму стену рядом с предметом.
+    for (int i = 1; i < steps; i++)
+    {
+        float t = (float)i/(float)steps;
+        Vector3 p = { from.x + d.x*t, from.y + d.y*t, from.z + d.z*t };
+
+        for (int s = 0; s < world->solid_count; s++)
+        {
+            const TSolid *solid = &world->solids[s];
+
+            //  Габарит — до вызова: внутри функции он проверяется ещё раз,
+            //  но здесь это отсекает почти все тела за одно сравнение.
+            if (p.x < solid->box.min.x || p.x > solid->box.max.x) continue;
+            if (p.z < solid->box.min.z || p.z > solid->box.max.z) continue;
+            if (p.y < solid->box.min.y || p.y > solid->box.max.y) continue;
+
+            if (tworld_body_contains(solid, p, 0.0f)) return true;
+        }
+    }
+
+    return false;
+}
+
 void tworld_shutdown(TWorld *world)
 {
     for (int i = 0; i < world->mesh_count; i++)
