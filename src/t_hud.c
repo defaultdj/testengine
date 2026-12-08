@@ -316,18 +316,10 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
     // --- Подсказка по управлению ---------------------------------------------
     if (hud->show_help)
     {
-        const int lines = 12;
-        const int h = 24*lines + 28;
-        const int w = 560;
-        int x = (sw - w)/2;
-        int y = sh - h - 40;
-
-        DrawRectangle(x, y, w, h, HUD_BG);
-        DrawRectangleLines(x, y, w, h, (Color){ 90, 84, 70, 160 });
-
-        // ВАЖНО: ровно 10 строк — столько же, сколько в lines выше,
-        // иначе массив выходит за границы.
-        const char *help[12] = {
+        // ВАЖНО: lines в точности равно числу строк в массиве ниже.
+        // Раньше стояло 12 при десяти строках, и рисовались три пустые —
+        // заметно только глазами, поэтому теперь считаем из массива.
+        const char *help[] = {
             "WASD  — идти",
             "Shift — бежать",
             "мышь  — осмотреться",
@@ -336,11 +328,23 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
             "Tab   — сумка (то же, что I)",
             "F1    — эта справка",
             "F2    — свободная камера (полёт)",
-            "F5    — сохранить позицию",
             "F4    — статистика",
+            "F5    — сохранить позицию",
+            "F10   — что я сейчас вижу (отладка глазами)",
+            "F12   — снимок экрана в shots/",
+            "+ / - — ускорить время (x1 / x2 / x4)",
             "F11   — полный экран",
             "Esc   — выход",
         };
+
+        const int lines = (int)(sizeof(help)/sizeof(help[0]));
+        const int h = 24*lines + 28;
+        const int w = 600;
+        int x = (sw - w)/2;
+        int y = sh - h - 40;
+
+        DrawRectangle(x, y, w, h, HUD_BG);
+        DrawRectangleLines(x, y, w, h, (Color){ 90, 84, 70, 160 });
 
         for (int i = 0; i < lines; i++)
         {

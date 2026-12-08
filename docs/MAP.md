@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **16466** строк кода (`src/*.c`), **2905** строк в заголовках, **3691** строк тестов.
+Объём: **17025** строк кода (`src/*.c`), **3071** строк в заголовках, **3691** строк тестов.
 
 ---
 
@@ -16,15 +16,16 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 1787 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
+| `main` | 2051 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
 | `t_asset` | 266 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 698 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
 | `t_cctv` | 220 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
 | `t_dialog` | 705 | диалоги с NPC | `t_hud`, `t_log` |
+| `t_eye` | 291 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F9) | `t_hud` |
 | `t_health` | 397 | здоровье, раны и заражение | `t_hud`, `t_log` |
 | `t_herb` | 415 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
-| `t_hud` | 844 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
+| `t_hud` | 848 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
 | `t_interact` | 1600 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
 | `t_inventory` | 2019 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
 | `t_jason` | 437 | маленький JSON-парсер для сцен и сохранений | — |
@@ -106,6 +107,25 @@ int tconfig_write_template(char *buf, int cap);   // t_config.h:62
 void tconfig_sanitize(TConfig *cfg);   // t_config.h:65
 ```
 
+### `t_demo.h` — мостик из автопрогона в движок (только для сборки make demo)
+
+```c
+TDemo *tdemo_create(void);   // t_demo.h:24
+void tdemo_destroy(TDemo *d);   // t_demo.h:25
+void tdemo_place(TDemo *d, Vector3 feet, float yaw, float pitch);   // t_demo.h:28
+const TInterObject *tdemo_find(TDemo *d, const char *what);   // t_demo.h:32
+bool tdemo_aim_at(TDemo *d, const char *what, float dist);   // t_demo.h:36
+void tdemo_frame(TDemo *d);   // t_demo.h:39
+void tdemo_press_e(TDemo *d);   // t_demo.h:42
+const TInterObject *tdemo_focused(TDemo *d);   // t_demo.h:45
+bool tdemo_cctv_visible(TDemo *d);   // t_demo.h:46
+bool tdemo_frame_visible(TDemo *d);   // t_demo.h:47
+float tdemo_frame_spring(TDemo *d);   // t_demo.h:48
+int tdemo_npc_loaded(TDemo *d);   // t_demo.h:49
+int tdemo_object_count(TDemo *d);   // t_demo.h:50
+void tdemo_screenshot(TDemo *d, const char *path);   // t_demo.h:53
+```
+
 ### `t_dialog.h` — диалоги с NPC
 
 ```c
@@ -119,6 +139,15 @@ void tdialog_close(TDialogState *st);   // t_dialog.h:153
 int tdialog_visible_choices(const TDialogState *st, const TQuests *quests);   // t_dialog.h:156
 const char *tdialog_npc_display(const TDialogBank *bank, const char *id);   // t_dialog.h:159
 void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked);   // t_dialog.h:164
+```
+
+### `t_eye.h` — что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F9)
+
+```c
+void teye_init(void);   // t_eye.h:91
+void teye_capture(TEyeFrame *f, const TInteract *inter, const TCctv *cctv, const TNpcSet *npcs, Camera3D cam, int light_count);   // t_eye.h:95
+void teye_draw(const TEyeFrame *f);   // t_eye.h:104
+int teye_last_line_count(void);   // t_eye.h:107
 ```
 
 ### `t_health.h` — здоровье, раны и заражение

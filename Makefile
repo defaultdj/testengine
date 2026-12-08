@@ -11,6 +11,7 @@
 #      make check-asan   — то же с проверкой памяти
 #      make setup        — скачать исходники raylib, если системной нет
 #      make map          — пересобрать карту кода docs/MAP.md
+#      make demo         — автопрогон: сценарий + снимки кадров в shots/
 #
 #  Вся сборка — ОДНА команда и ОДИН исполняемый файл.
 # =============================================================================
@@ -95,7 +96,7 @@ DEP := $(OBJ:.o=.d)
 
 TARGET := build/testengine
 
-.PHONY: all run clean check check-asan setup dirs syntax map map-check
+.PHONY: all run clean check check-asan setup dirs syntax map map-check demo demo-linkcheck
 
 all: $(TARGET)
 
@@ -155,8 +156,14 @@ syntax:
 	    $(CC) $(CSTD) $(WARN) -O0 -fsyntax-only -Isrc -Ithird_party/raylib/include $$f \
 	        || fail=1; \
 	done; \
+	echo "==> режим автопрогона (make demo): та же проверка"; \
+	for f in $(ENGINE_SRC) tests/demo.c; do \
+	    $(CC) $(CSTD) $(WARN) -O0 -fsyntax-only -DTENGINE_DEMO -DTENGINE_NO_MAIN \
+	        -Isrc -Ithird_party/raylib/include $$f \
+	        || fail=1; \
+	done; \
 	if [ $$fail -ne 0 ]; then echo "СИНТАКСИС: есть ошибки (см. выше)"; exit 1; fi; \
-	echo "СИНТАКСИС: чисто (настоящие заголовки raylib)"
+	echo "СИНТАКСИС: чисто (настоящие заголовки raylib, обычная сборка и автопрогон)"
 
 check: | dirs
 	@mkdir -p build/tests
@@ -166,6 +173,14 @@ check: | dirs
 	    -o build/tests/run_tests -lm
 	@mkdir -p assets/levels
 	./build/tests/run_tests
+	@$(MAKE) --no-print-directory demo-linkcheck
+	@echo "==> автопрогон сценария (без окна: проверяется, что он работает)"
+	@./build/shots/demo_linkcheck > /dev/null 2>&1 \
+	    || { echo "АВТОПРОГОН УПАЛ (смотри shots/demo_report.txt)"; exit 1; }
+	@if grep -q "ЦЕЛЬ НЕ НАЙДЕНА" shots/demo_report.txt; then \
+	    echo "АВТОПРОГОН: цель не найдена — мир разошёлся со сценарием:"; \
+	    grep -B2 "ЦЕЛЬ НЕ НАЙДЕНА" shots/demo_report.txt; exit 1; \
+	fi
 
 # То же, но с проверкой памяти (нужен gcc/clang с ASan)
 check-asan: | dirs
@@ -175,6 +190,46 @@ check-asan: | dirs
 	    $(TEST_SRC) $(ENGINE_SRC) tests/stubs/raylib_stub.c \
 	    -o build/tests/run_tests_asan -lm
 	./build/tests/run_tests_asan
+
+# --- Автопрогон визуальных проверок -----------------------------------------
+#  Проходит по сценарию (tests/demo.c), снимает кадры в shots/ и пишет
+#  рядом shots/demo_report.txt: что проверяли и что об этом говорит движок.
+#  Кадры смотрит человек — автоматического сравнения картинок пока нет.
+#
+#  Требует окна и видеокарты: в песочнице без X11 не запустится (это
+#  нормально, весь остальной код проверяется через make check).
+#
+#  Почему отдельная сборка, а не флаг у основного бинарника:
+#    * tests/demo.c содержит main() и не должен попадать в make check;
+#    * мостик tdemo_* в main.c включается только здесь (-DTENGINE_DEMO),
+#      поэтому в игре его нет вовсе.
+DEMO_TARGET := build/demo
+
+#  Собирается одной командой из всех исходников, как check: так гарантированно
+#  нет «старых .o», собранных без -DTENGINE_DEMO.
+#    TENGINE_DEMO     — включает мостик tdemo_* в main.c и прогон в demo.c
+#    TENGINE_NO_MAIN  — у main.c не свой main(), а у demo.c он есть
+#  Сначала проверка СБОРКИ прогона: линкуем его с заглушкой raylib (как
+#  тесты). Это ловит «мостик вызван криво» на любой машине — даже там, где
+#  нет X11 и raylib вообще не собирается. Только потом — настоящая сборка.
+demo-linkcheck: | dirs
+	@mkdir -p build/shots
+	@echo "==> проверка сборки автопрогона (заглушка raylib)"
+	$(CC) $(CSTD) -O1 -DTENGINE_DEMO -DTENGINE_NO_MAIN \
+	    -Isrc -Itests/stubs -Ithird_party/raylib/include \
+	    $(ENGINE_SRC) tests/demo.c tests/stubs/raylib_stub.c \
+	    -o build/shots/demo_linkcheck -lm
+
+demo: demo-linkcheck $(RAYLIB_OBJ) | dirs
+	@mkdir -p build/tools shots
+	@echo "==> сборка автопрогона"
+	$(CC) $(CSTD) $(WARN) -O2 -DTENGINE_DEMO -DTENGINE_NO_MAIN \
+	    -Isrc -Ithird_party/raylib/include \
+	    $(ENGINE_SRC) tests/demo.c $(RAYLIB_OBJ) \
+	    -o $(DEMO_TARGET) $(LDFLAGS) $(RAYLIB_LIB) -lm
+	@echo "==> прогон"
+	./$(DEMO_TARGET)
+	@echo "==> кадры: shots/  отчёт: shots/demo_report.txt"
 
 # --- Карта кода -------------------------------------------------------------
 #  docs/MAP.md собирается ИЗ ИСХОДНИКОВ: модули, публичный API с номерами

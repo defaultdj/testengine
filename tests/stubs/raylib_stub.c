@@ -982,6 +982,7 @@ bool FileExists(const char *fileName)
 }
 
 bool DirectoryExists(const char *dirPath) { (void)dirPath; return true; }
+int  MakeDirectory(const char *dirPath) { (void)dirPath; return 0; }
 
 // Листинг каталога — НАСТОЯЩИЙ, через dirent. Это важно: так тест пака
 // звуков проверяет реальную папку assets/audio/hl2like, а не выдумку.

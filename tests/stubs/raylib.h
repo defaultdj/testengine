@@ -178,7 +178,14 @@ typedef enum { CAMERA_PERSPECTIVE = 0, CAMERA_ORTHOGRAPHIC } CameraProjection;
 #define KEY_F3 292
 #define KEY_F4 293
 #define KEY_F5 294
+#define KEY_F9 298
+#define KEY_F10 299
 #define KEY_F11 300
+#define KEY_F12 301
+#define KEY_MINUS 45
+#define KEY_EQUAL 61
+#define KEY_KP_SUBTRACT 333
+#define KEY_KP_ADD 334
 #define KEY_SPACE 32
 #define KEY_ZERO 48
 #define KEY_ONE 49
@@ -482,6 +489,7 @@ float GetMouseWheelMove(void);
 // --- Файлы и утилиты ---
 bool FileExists(const char *fileName);
 bool DirectoryExists(const char *dirPath);
+int  MakeDirectory(const char *dirPath);
 FilePathList LoadDirectoryFiles(const char *dirPath);
 void UnloadDirectoryFiles(FilePathList files);
 int  GetDirectoryFileCount(const char *dirPath);

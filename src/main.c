@@ -24,6 +24,8 @@
 #include "t_qmap.h"
 #include "t_interact.h"
 #include "t_herb.h"
+#include "t_eye.h"
+#include "t_demo.h"
 #include "t_cctv.h"
 #include "t_npc.h"
 #include "t_dialog.h"
@@ -59,6 +61,20 @@ typedef struct TEngine {
 
     bool        paused;
     bool        freelook;
+
+    // Отладка глазами (то, что нужно художнику и тестировщику):
+    //   eye_open  — панель «что сейчас видно» (F9 по умолчанию был занят
+    //               загрузкой сейва, поэтому она на F10);
+    //   time_scale — множитель игрового времени (1, 2, 4): ждать «растение
+    //               выросло за 40 секунд» руками — потерянный день;
+    //   shots_dir — куда сохранять снимки экрана, если папки нет — создаём.
+    bool        eye_open;
+    float       time_scale;
+    char        shots_dir[1024];
+
+    // Автопрогон (make demo): камера стоит там, куда её поставили, а не
+    // там, куда её сдвинула мышь. В игре всегда false.
+    bool        camera_hold;
 
     // Здоровье, раны и гной. Боя пока нет, поэтому урон берётся только
     // из предметов (мухомор, белладонна) — механику уже можно проверить.
@@ -495,6 +511,14 @@ static bool engine_init(TEngine *e)
 
     // Сохранение
     snprintf(e->save_path, sizeof(e->save_path), "%s/saves/quicksave.json", e->root_dir);
+
+    // Куда складывать снимки экрана: <корень>/shots. Путь абсолютный —
+    // TakeScreenshot пишет от текущего каталога, а игра может быть запущена
+    // откуда угодно (см. find_root).
+    snprintf(e->shots_dir, sizeof(e->shots_dir), "%s/shots", e->root_dir);
+    e->eye_open    = false;
+    e->time_scale  = 1.0f;
+    e->camera_hold = false;
     TSaveData save;
     // Память о положении окон интерфейса. Лежит рядом с сохранением игры,
     // но это отдельная мелочь: если файла нет — окна встанут по центру.
@@ -903,6 +927,30 @@ static int npc_count(const TEngine *e)
     return n;
 }
 
+// Снимок экрана в shots/. Нужен художнику и тестировщику: «вот так это
+// выглядит» без пересказа словами и без скриншотера поверх игры.
+//
+// Имя — по времени игры, чтобы два снимка подряд не затирали друг друга.
+// TakeScreenshot вызовется в конце кадра (raylib пишет буфер после
+// EndDrawing), поэтому кадр попадёт ровно тот, который мы видим сейчас.
+static void debug_screenshot(TEngine *e)
+{
+    // Папки может не быть: DirectoryExists/MakeDirectory есть в raylib,
+    // но в тестовой заглушке мы их не зовём — снимок там всё равно
+    // некому смотреть.
+    if (!DirectoryExists(e->shots_dir))
+        MakeDirectory(e->shots_dir);
+
+    char path[1300];
+    snprintf(path, sizeof(path), "%s/shot_%03d_%05d.png",
+             e->shots_dir, e->weekday, (int)(e->play_time*100.0f));
+
+    TakeScreenshot(path);
+
+    thud_message(&e->hud, "снимок: %s", path);
+    thud_log(&e->hud, "снимок экрана: %s", path);
+}
+
 static void handle_input(TEngine *e)
 {
     if (IsKeyPressed(KEY_ESCAPE))
@@ -1113,6 +1161,35 @@ static void handle_input(TEngine *e)
         else thud_message(&e->hud, "не удалось сохранить");
     }
     if (IsKeyPressed(KEY_F11)) ToggleFullscreen();
+
+    // ---- Отладка глазами ---------------------------------------------------
+    //  F10 — панель «что видно»: прицел, пятно на лице, рамка, модель
+    //  человека. F12 — снимок экрана в shots/. Оба работают всегда, даже
+    //  когда открыта сумка: смотреть-то надо и на неё.
+    if (IsKeyPressed(KEY_F10))
+    {
+        e->eye_open = !e->eye_open;
+
+        if (!e->eye_open) teye_init();
+    }
+
+    if (IsKeyPressed(KEY_F12))
+        debug_screenshot(e);
+
+    // ---- Время: 1x, 2x, 4x ------------------------------------------------
+    //  Нужно для проверки медленных вещей: трава отрастает 40 с, гной идёт
+    //  минутами. Ускорение умножает dt, поэтому «через 40 секунд» наступает
+    //  через 10. Цикл ускоряется только игровое время, а не отрисовка.
+    if (IsKeyPressed(KEY_KP_ADD) || IsKeyPressed(KEY_EQUAL))
+    {
+        e->time_scale = (e->time_scale < 1.5f) ? 2.0f : ((e->time_scale < 3.0f) ? 4.0f : 1.0f);
+        thud_message(&e->hud, "время x%.0f", e->time_scale);
+    }
+    if (IsKeyPressed(KEY_KP_SUBTRACT) || IsKeyPressed(KEY_MINUS))
+    {
+        e->time_scale = 1.0f;
+        thud_message(&e->hud, "время x1");
+    }
 }
 
 static void update_freecam(TEngine *e, float dt)
@@ -1185,6 +1262,14 @@ static void engine_frame(TEngine *e)
     float dt = GetFrameTime();
     if (dt > 0.1f) dt = 0.1f;    // защита от "скачка" при перетаскивании окна
 
+    // Игровое время можно ускорить (F10-панель живёт отдельно, а время —
+    // клавишами +/-): трава отрастает за 40 с, гной идёт минутами, и ждать
+    // это с блокнотом в руках — верный способ не проверить вообще ничего.
+    if (!e->paused && !e->dialog.open && !e->interact.bag.open && !e->trade.open)
+    {
+        if (e->time_scale > 1.01f) dt *= e->time_scale;
+    }
+
     update_cursor_mode(e);
     handle_input(e);
     thud_update(&e->hud, dt);
@@ -1256,7 +1341,8 @@ static void engine_frame(TEngine *e)
         }
         else
         {
-            if (e->ignore_mouse_frames > 0) e->ignore_mouse_frames--;
+            if (e->camera_hold) { /* камеру держим: это автопрогон */ }
+            else if (e->ignore_mouse_frames > 0) e->ignore_mouse_frames--;
             else
             {
                 Vector2 md = GetMouseDelta();
@@ -1725,6 +1811,28 @@ static void engine_frame(TEngine *e)
 
     thud_draw(&e->hud, e->cfg.show_stats ? stats : NULL, e->paused);
 
+    // ---- Панель «что видно» (F10) ------------------------------------------
+    //  Снимок делается здесь же: к этому моменту прицел, пятно и рамка уже
+    //  посчитаны для этого кадра, а рисовать панель можно сразу.
+    if (e->eye_open)
+    {
+        static TEyeFrame eye;
+
+        teye_capture(&eye, &e->interact, &e->cctv, &e->npcs, cam, light_count);
+        teye_draw(&eye);
+    }
+
+    // Масштаб времени — маленькая плашка, чтобы не забыть, что он включён
+    // и «почему всё так быстро».
+    if (e->time_scale > 1.01f)
+    {
+        char scale_txt[32];
+        snprintf(scale_txt, sizeof(scale_txt), "время x%.0f", e->time_scale);
+
+        thud_draw_text(scale_txt, (Vector2){ 12.0f, (float)GetScreenHeight() - 26.0f },
+                       16.0f, (Color){ 226, 200, 140, 220 });
+    }
+
     EndDrawing();
 }
 
@@ -1784,3 +1892,159 @@ int main(void)
     return tengine_main();
 }
 #endif
+
+// =============================================================================
+//  Мостик для автопрогона (make demo) — см. src/t_demo.h
+// =============================================================================
+//  Собирается ТОЛЬКО в demo-сборке: в игре и в тестах этих функций нет.
+//  Здесь же, в main.c, потому что только он знает TEngine и порядок кадра.
+#if defined(TENGINE_DEMO)
+
+struct TDemo {
+    TEngine e;
+};
+
+TDemo *tdemo_create(void)
+{
+    TDemo *d = (TDemo *)calloc(1, sizeof(TDemo));
+    if (!d) return NULL;
+
+    char log_path[600];
+    if (DirectoryExists("assets/levels")) snprintf(log_path, sizeof(log_path), "logs/demo.log");
+    else snprintf(log_path, sizeof(log_path), "../logs/demo.log");
+
+    tlog_open_file(log_path);
+    tlog_set_level(TLOG_INFO);
+
+    if (!engine_init(&d->e))
+    {
+        TLOG_ERROR("demo: движок не смог запуститься");
+        tlog_close();
+        free(d);
+        return NULL;
+    }
+
+    return d;
+}
+
+void tdemo_destroy(TDemo *d)
+{
+    if (!d) return;
+
+    engine_shutdown(&d->e);
+    tlog_close();
+    free(d);
+}
+
+void tdemo_place(TDemo *d, Vector3 feet, float yaw, float pitch)
+{
+    if (!d) return;
+
+    d->e.player.position = feet;
+    d->e.player.yaw   = yaw;
+    d->e.player.pitch = pitch;
+
+    // Мышь не участвует: камера уже стоит там, где надо. Флаг, а не
+    // «съесть миллион кадров», иначе счётчик переполнится на длинном
+    // прогоне.
+    d->e.camera_hold = true;
+    d->e.ignore_mouse_frames = 0;
+}
+
+void tdemo_frame(TDemo *d)
+{
+    if (d) engine_frame(&d->e);
+}
+
+void tdemo_press_e(TDemo *d)
+{
+    if (!d) return;
+
+    char msg[256] = { 0 };
+    bool ok = false, deny = false;
+
+    tinter_press(&d->e.interact);
+    tinter_use_ex(&d->e.interact, msg, sizeof(msg), &ok, &deny);
+
+    if (msg[0]) thud_message(&d->e.hud, "%s", msg);
+}
+
+const TInterObject *tdemo_find(TDemo *d, const char *what)
+{
+    if (!d || !what || !what[0]) return NULL;
+
+    for (int i = 0; i < d->e.interact.object_count; i++)
+    {
+        const TInterObject *o = &d->e.interact.objects[i];
+
+        if (tstr_ieq(o->title, what) || tstr_ieq(o->name, what)) return o;
+        if (tstr_ieq(tinter_kind_name(o->kind), what)) return o;
+    }
+
+    return NULL;
+}
+
+bool tdemo_aim_at(TDemo *d, const char *what, float dist)
+{
+    if (!d) return false;
+
+    const TInterObject *o = tdemo_find(d, what);
+    if (!o) return false;
+
+    // Встаём на Z-: так камера смотрит на объект в сторону +Z (yaw = 180°),
+    // и в кадр попадают стены за объектом, а не пустая половина зала.
+    Vector3 feet = o->position;
+    feet.z -= dist;
+    feet.y = 0.0f;
+
+    float yaw = 180.0f*DEG2RAD;
+
+    // Наклон: смотрим в центр габарита, иначе низкие объекты (грядка,
+    // сундук) остаются под нижним краем экрана.
+    float eye = 1.62f;
+    float target_y = o->position.y + o->size.y*0.5f;
+    float pitch = atan2f(target_y - eye, dist);
+
+    tdemo_place(d, feet, yaw, pitch);
+    return true;
+}
+
+const TInterObject *tdemo_focused(TDemo *d)
+{
+    return d ? tinter_focused(&d->e.interact) : NULL;
+}
+
+bool tdemo_cctv_visible(TDemo *d)
+{
+    if (!d) return false;
+    const TCctv *c = &d->e.cctv;
+    return c->ready && c->appear >= 0.01f && c->box.width >= 1.0f;
+}
+
+bool tdemo_frame_visible(TDemo *d)
+{
+    return d && d->e.interact.frame_index >= 0 && d->e.interact.frame_spring > 0.01f;
+}
+
+float tdemo_frame_spring(TDemo *d)
+{
+    return d ? d->e.interact.frame_spring : 0.0f;
+}
+
+int tdemo_npc_loaded(TDemo *d)
+{
+    return d ? tnpc_loaded_count(&d->e.npcs) : 0;
+}
+
+int tdemo_object_count(TDemo *d)
+{
+    return d ? d->e.interact.object_count : 0;
+}
+
+void tdemo_screenshot(TDemo *d, const char *path)
+{
+    T_UNUSED(d);
+    if (path && path[0]) TakeScreenshot(path);
+}
+
+#endif // TENGINE_DEMO
