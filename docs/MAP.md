@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **17185** строк кода (`src/*.c`), **3084** строк в заголовках, **3962** строк тестов.
+Объём: **17228** строк кода (`src/*.c`), **3084** строк в заголовках, **4033** строк тестов.
 
 ---
 
@@ -16,7 +16,7 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2102 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
+| `main` | 2145 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
 | `t_asset` | 266 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 698 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
 | `t_cctv` | 220 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
@@ -529,7 +529,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **886**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **895**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
@@ -557,7 +557,8 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 | `[травы скопом: квест не ломается]` | `test_groups()` | 1986–2063 | 21 |
 | `[торговля]` | `test_trade()` | 2067–2166 | 39 |
 | `[звук]` | `test_audio()` | 2170–3903 | 367 |
-| `[движок: запуск и кадры]` | `test_engine_boot()` | 3905–3912 | 1 |
+| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 3909–3973 | 9 |
+| `[движок: запуск и кадры]` | `test_engine_boot()` | 3975–3982 | 1 |
 
 Самый большой раздел — `[звук]` (367 проверок).
 

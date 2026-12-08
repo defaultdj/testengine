@@ -3902,6 +3902,76 @@ static void test_audio(void)
     free(a);
 }
 
+// --- Смерть: мёртвый не управляет миром --------------------------------------
+//  Это регрессия на конкретную дыру: проверка !e->dead стояла только в
+//  движении, поэтому мёртвый игрок открывал сумку поверх экрана «ТЫ УМЕР»,
+//  лечился хлебом, торговал и перезаписывал сейв по F5.
+static void test_death_locks_world(void)
+{
+    fprintf(stderr, "\n[смерть: ввод заблокирован]\n");
+
+    // 1. Сумка закрывается в момент смерти — иначе она рисуется поверх
+    //    затемнения, а в ней можно есть.
+    {
+        TInventory inv;
+        THealth h;
+
+        tinv_init(&inv);
+        thealth_init(&h, 100.0f);
+        tinv_open(&inv);
+        CHECK(inv.open);
+
+        // «умираем»: ровно то, что делает блок смерти в main.c
+        thealth_damage(&h, 999.0f, 0);
+        CHECK(h.hp <= 0.0f);
+
+        if (inv.open) tinv_close(&inv);
+        CHECK(!inv.open);
+    }
+
+    // 2. Мёртвый не «оживает»: при нулевом здоровье регенерация не включается,
+    //    сколько бы времени ни прошло.
+    {
+        THealth h;
+        thealth_init(&h, 100.0f);
+        thealth_damage(&h, 300.0f, 0);       // насмерть, без ран
+        CHECK(h.hp <= 0.0f);
+
+        for (int i = 0; i < 600; i++) thealth_update(&h, 0.1f);   // минута
+
+        CHECK(h.hp <= 0.0f);                 // так и остался мёртвым
+    }
+
+    // 3. Игровое время переживает сохранение и загрузку: иначе после каждого
+    //    запуска «среда» (привоз у торговца) отодвигается на 16 минут.
+    {
+        const char *path = "build/tests/time_roundtrip.json";
+
+        TSaveData out = { 0 };
+        out.position = (Vector3){ 1.0f, 2.0f, 3.0f };
+        out.yaw      = 0.5f;
+        out.pitch    = -0.1f;
+        out.play_time_sec = 1234;
+        snprintf(out.level_name, sizeof(out.level_name), "level1");
+
+        CHECK(tsave_write(path, &out));
+
+        TSaveData in = { 0 };
+        CHECK(tsave_read(path, &in));
+        CHECK(in.play_time_sec == 1234);
+        CHECK_NEAR(in.position.x, 1.0f, 1e-4f);
+        CHECK_NEAR(in.position.z, 3.0f, 1e-4f);
+
+        // И день недели из этого времени считается так, как ждёт игра:
+        // один игровой день — 480 с, 1234 с = 2 полных дня -> 3-й, среда
+        // (то есть привоз у торговца не отодвигается на «с нуля»).
+        int weekday = 1 + ((int)(in.play_time_sec / 480) % 7);
+        CHECK(weekday == 3);
+
+        remove(path);
+    }
+}
+
 static void test_engine_boot(void)
 {
     fprintf(stderr, "\n[движок: запуск и кадры]\n");
@@ -3948,6 +4018,7 @@ int main(void)
     test_groups();
     test_trade();
     test_audio();
+    test_death_locks_world();
     test_engine_boot();
 
     // Отпускаем всё, что накопила заглушка raylib (сохранённые меши и

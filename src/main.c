@@ -546,7 +546,22 @@ static bool engine_init(TEngine *e)
         {
             tplayer_teleport(&e->player, save.position, save.yaw);
             e->player.pitch = save.pitch;
-            TLOG_INFO("продолжаю с сохранённой позиции");
+
+            // Время тоже возвращаем: оно лежит в сейве и от него зависит
+            // день недели, то есть привоз у торговца. Раньше play_time_sec
+            // писался в файл, но при загрузке никуда не попадал — и после
+            // каждого запуска «среда» отодвигалась на 16 минут вперёд.
+            if (save.play_time_sec > 0)
+            {
+                e->play_time = (float)save.play_time_sec;
+
+                const float day_len = 480.0f;
+                e->weekday      = 1 + ((int)(e->play_time / day_len) % 7);
+                e->weekday_seen = e->weekday;
+            }
+
+            TLOG_INFO("продолжаю с сохранённой позиции (время %.0f с, день %d)",
+                      (double)e->play_time, e->weekday);
         }
     }
 
@@ -998,6 +1013,37 @@ static void handle_input(TEngine *e)
     }
     if (IsKeyPressed(KEY_F3)) e->paused = false;
     if (IsKeyPressed(KEY_F4)) e->hud.show_stats = !e->hud.show_stats;
+    // ---- Отладка глазами ---------------------------------------------------
+    //  F10 — панель «что видно», F12 — снимок экрана в shots/.
+    //
+    //  Оба обязаны работать ВСЕГДА, в том числе при открытой сумке, у
+    //  прилавка и в разговоре: смотреть надо и на интерфейс. ГРАБЛИ:
+    //  раньше они стояли в конце handle_input, после безусловных return
+    //  модальных окон, и при открытой сумке не срабатывали никогда.
+    if (IsKeyPressed(KEY_F10))
+    {
+        e->eye_open = !e->eye_open;
+
+        if (!e->eye_open) teye_init();
+    }
+
+    if (IsKeyPressed(KEY_F12))
+        debug_screenshot(e);
+
+    // ---- Мёртвому — только смотреть ----------------------------------------
+    //  После смерти не работает ничего, что меняет мир: ни сумка, ни
+    //  разговор, ни прицел, ни сохранение. Раньше проверка !e->dead стояла
+    //  только в движении, и мёртвый игрок открывал сумку поверх экрана
+    //  «ТЫ УМЕР», лечился хлебом, торговал и перезаписывал сейв.
+    if (e->dead)
+    {
+        // Прицел заморожен на том, на что смотрели в момент смерти —
+        // убираем подсказку и сам объект, иначе E/Q работали бы по нему.
+        e->interact.focused = -1;
+        e->interact.prompt[0] = '\0';
+        return;
+    }
+
     // ---- Торговля -------------------------------------------------------------
     if (e->trade.open)
     {
@@ -1194,20 +1240,6 @@ static void handle_input(TEngine *e)
     }
     if (IsKeyPressed(KEY_F11)) ToggleFullscreen();
 
-    // ---- Отладка глазами ---------------------------------------------------
-    //  F10 — панель «что видно»: прицел, пятно на лице, рамка, модель
-    //  человека. F12 — снимок экрана в shots/. Оба работают всегда, даже
-    //  когда открыта сумка: смотреть-то надо и на неё.
-    if (IsKeyPressed(KEY_F10))
-    {
-        e->eye_open = !e->eye_open;
-
-        if (!e->eye_open) teye_init();
-    }
-
-    if (IsKeyPressed(KEY_F12))
-        debug_screenshot(e);
-
     // ---- Время: 1x, 2x, 4x ------------------------------------------------
     //  Нужно для проверки медленных вещей: трава отрастает 25 с, гной идёт
     //  минутами. Ускорение умножает dt, поэтому «через 25 секунд» наступает
@@ -1317,7 +1349,9 @@ static void engine_frame(TEngine *e)
     if (!e->paused) tquests_refresh(&e->quests, &e->interact);
 
     // Раны: гной растёт, здоровье утекает или восстанавливается.
-    if (!e->paused) thealth_update(&e->health, dt);
+    //  У мёртвого не обновляем: иначе раны «заживают» на трупе и счётчики
+    //  в отладке продолжают жить своей жизнью.
+    if (!e->paused && !e->dead) thealth_update(&e->health, dt);
 
     // ---- Смерть ----------------------------------------------------------
     //  Смерть окончательная: ни возрождения у убежища, ни отката к сейву
@@ -1327,6 +1361,15 @@ static void engine_frame(TEngine *e)
     if (!e->dead && e->health.hp <= 0.0f)
     {
         e->dead = true;
+
+        // Закрываем всё, что было открыто: сумка рисовалась ПОВЕРХ экрана
+        // смерти, а прилавок и разговор оставляли живые обработчики ввода.
+        if (e->interact.bag.open) tinv_close(&e->interact.bag);
+        if (e->dialog.open) tdialog_close(&e->dialog);
+        if (e->trade.open) ttrade_close(&e->trade);
+
+        e->interact.focused = -1;
+        e->interact.prompt[0] = '\0';
 
         taudio_stop_named_loop(&e->audio);
         taudio_play(&e->audio, TSND_HURT, 0.7f);
