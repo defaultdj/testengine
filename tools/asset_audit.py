@@ -12,6 +12,14 @@
 #  не меняет.
 #
 #  Запуск:  make assets
+#
+#  Два уровня вывода, и это важно:
+#    ПРОБЛЕМЫ — то, что в игре будет видно как ошибка (нет иконки, предмет
+#               в карте назван не так, разговор ведёт в несуществующий шаг).
+#               Из-за них скрипт возвращает rc=1.
+#    ЗАМЕТКИ  — состояние данных, а не поломка (мелкий спрайт, лишний
+#               шестой файл травы). rc остаётся 0: иначе проверку встроить
+#               в сборку нельзя, она всегда была бы красной.
 # =============================================================================
 import os
 import re
@@ -160,6 +168,26 @@ def png_size(path):
     return (int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big"))
 
 
+# Самая дешёвая проверка на испорченный файл: PNG начинается с подписи,
+# GLB — с "glTF". Так «файл переименовали из .jpg» видно без библиотек.
+def file_magic_ok(path):
+    ext = os.path.splitext(path)[1].lower()
+    with open(path, "rb") as f:
+        head = f.read(12)
+
+    if ext == ".png":
+        return head[:8] == b"\x89PNG\r\n\x1a\n"
+    if ext == ".glb":
+        return head[:4] == b"glTF"
+    if ext == ".wav":
+        return head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+    if ext == ".ogg":
+        return head[:4] == b"OggS"
+    if ext == ".mp3":
+        return head[:3] == b"ID3" or head[:2] in (b"\xff\xfb", b"\xff\xf3")
+    return True
+
+
 def main():
     problems = []
     ok = []
@@ -183,6 +211,9 @@ def main():
         path = os.path.join(item_dir, "item_%s.png" % slug)
         if os.path.exists(path):
             icons += 1
+            if not file_magic_ok(path):
+                problems.append("item_%s.png не похож на PNG (переименованный файл?)"
+                                % slug)
             size = png_size(path)
             if size and (size[0] < 16 or size[1] < 16):
                 problems.append("иконка слишком мелкая (%dx%d): item_%s.png" % (size[0], size[1], slug))
@@ -265,6 +296,10 @@ def main():
         path = os.path.join(ROOT, "assets", "models", "npc_%s.glb" % role)
         if not os.path.exists(path):
             problems.append("нет модели роли «%s»: assets/models/npc_%s.glb" % (role, role))
+        elif not file_magic_ok(path):
+            problems.append("npc_%s.glb не начинается с glTF — это не модель"
+                            % role)
+
     ok.append("моделей людей: %d из %d"
               % (sum(os.path.exists(os.path.join(ROOT, "assets", "models", "npc_%s.glb" % r))
                      for r in roles), len(roles)))
@@ -281,7 +316,28 @@ def main():
     if others:
         problems.append("звуковые файлы в неизвестном формате (движок их не сыграет): "
                         + ", ".join(os.path.relpath(f, ROOT) for f in others[:5]))
+    # Заголовок файла: переименованный .jpg с именем ".wav" raylib не прочитает,
+    # а лог скажет только «звук не загрузился» — без имени причины.
+    for f in audio:
+        if not file_magic_ok(f):
+            problems.append("звук не в своём формате (переименован?): assets/audio/%s"
+                            % os.path.relpath(f, os.path.join(ROOT, "assets", "audio")))
+
     ok.append("звуковых файлов: %d" % len(audio))
+
+    # 4a. Текстуры мира: шесть имён заданы в t_textures.c. Нет файла — стена
+    #  рисуется процедурной, и «своя текстура не подхватилась» выглядит как
+    #  «я положил картинку, а её нет». Поэтому проверяем именно список.
+    world_tex = re.findall(r'const char \*names\[TEX_INDEX_COUNT\] = \{(.*?)\};',
+                           read("src/t_textures.c"), re.S)
+    if world_tex:
+        wanted = re.findall(r'"([^"]+)"', world_tex[0])
+        absent = [n for n in wanted
+                  if not os.path.exists(os.path.join(item_dir, n + ".png"))]
+        for n in absent:
+            notes.append("нет своей текстуры %s.png — этот материал рисуется "
+                         "кодом (когда появится файл, он подхватится сам)" % n)
+        ok.append("текстур мира: %d из %d" % (len(wanted) - len(absent), len(wanted)))
 
     # 5. Карта: предметы и люди из сущностей TrenchBroom
     #    Самая обидная ошибка — опечатка в «item»: предмет просто не появится,
