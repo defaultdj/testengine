@@ -97,7 +97,7 @@ DEP := $(OBJ:.o=.d)
 
 TARGET := build/testengine
 
-.PHONY: all run clean check check-asan setup dirs syntax map map-check demo demo-linkcheck assets
+.PHONY: all run clean check check-asan setup dirs syntax map map-check demo demo-linkcheck assets pack verify-task
 
 all: $(TARGET)
 
@@ -249,6 +249,41 @@ demo: demo-linkcheck $(RAYLIB_OBJ) | dirs
 #  подхватился ли он и как он выглядит в числах.
 assets:
 	@python3 tools/asset_audit.py
+
+# --- Задание для внешней проверки -------------------------------------------
+#  Собирает готовое письмо для другой ИИ из шаблона docs/verify-task.template.md:
+#  подставляет ссылку на архив и его sha256. Нужно потому, что эти два
+#  значения меняются при каждой заливке архива, а письмо должно быть
+#  скопировано как есть — без правки руками.
+#
+#  Пример:
+#    make verify-task LINK="https://drive.google.com/file/d/XXX/view" SHA256=$(sha256sum ...)
+verify-task:
+	@if [ -z "$(LINK)" ] || [ -z "$(SHA256)" ]; then \
+	    echo "нужно: make verify-task LINK=<ссылка на архив> SHA256=<сумма>"; \
+	    echo "прим.: LINK=\"https://drive.google.com/file/d/XXXX/view\" SHA256=$$(sha256sum build/testengine.zip | cut -d' ' -f1)"; \
+	    exit 1; \
+	fi
+	@mkdir -p build
+	@sed -e 's|{{LINK}}|$(LINK)|' \
+	     -e 's|{{DOWNLOAD}}|$(DOWNLOAD)|' \
+	     -e 's|{{SHA256}}|$(SHA256)|' \
+	     docs/verify-task.template.md > build/verify-task.md
+	@echo "готово: build/verify-task.md (копировать целиком в другую ИИ)"
+	@echo "ссылка:   $(LINK)"
+	@echo "скачать:  $(DOWNLOAD)"
+	@echo "sha256:   $(SHA256)"
+
+# --- Упаковка для внешней проверки ------------------------------------------
+#  Архив без build/, logs/, shots/ и .git: чужие исходники raylib внутри,
+#  интернет для сборки проверяющему не нужен.
+pack:
+	@mkdir -p build
+	@rm -f build/testengine.zip
+	@zip -qr build/testengine.zip . \
+	     -x 'build/*' 'logs/*' 'shots/*' '*.o' '*__pycache__*' '.git/*'
+	@echo "готово: build/testengine.zip ($$(du -h build/testengine.zip | cut -f1))"
+	@sha256sum build/testengine.zip
 
 # --- Карта кода -------------------------------------------------------------
 #  docs/MAP.md собирается ИЗ ИСХОДНИКОВ: модули, публичный API с номерами
