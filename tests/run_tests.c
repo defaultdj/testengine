@@ -5434,6 +5434,185 @@ static void test_sndmap(void)
         CHECK(tsnd_role_of_path("my/thing.wav") == mine);
     }
 
+    // ---- 3a. Срыв травы не звучит «мясом» (правка по замечанию игрока) --
+    //  Было physics/body/body_medium_break3 — в HL2 это разрыв плоти, и
+    //  игрок услышал «как будто мясо ударил». Растение — это шелест травы,
+    //  и в наборе он есть: player/footsteps/grass1..4.
+    {
+        tsnd_reset();
+        int pluck = tsnd_index("snd_pluck");
+        CHECK(pluck >= 0);
+
+        const TSndRule *r = tsnd_rule(pluck);
+        CHECK(r->rotating);                        // набор, а не одна запись
+
+        bool has_grass = false, has_flesh = false;
+        for (int k = 0; k < r->key_count; k++)
+        {
+            if (strstr(r->key[k], "footsteps/grass")) has_grass = true;
+            if (strstr(r->key[k], "flesh") || strstr(r->key[k], "body_medium_break"))
+                has_flesh = true;
+        }
+
+        fprintf(stderr, "  срыв травы: трава=%d, плоть=%d\n", has_grass, has_flesh);
+        CHECK(has_grass);
+        CHECK(!has_flesh);                         // «мясо» больше не играет
+
+        // Первым кандидатом идёт именно трава: если набор из четырёх файлов
+        // есть, «дерево» в конце — только запасной.
+        CHECK(strstr(r->key[0], "footsteps/grass") != NULL);
+
+        // Натяжение куста — тоже шелест, а не скрежет металла первым.
+        int pull = tsnd_index("snd_pluck_pull");
+        CHECK(pull >= 0);
+        CHECK(tsnd_rule(pull)->rotating);
+        CHECK(strstr(tsnd_rule(pull)->key[0], "footsteps/grass") != NULL);
+
+        // Звёздочка в своём файле тоже делает роль набором, и имя роли при
+        // этом не меняется — иначе main.c не нашёл бы её вовсе.
+        int coin = tsnd_index("snd_coin");
+        CHECK(tsnd_add("snd_coin* = my/coins1, my/coins2"));
+        CHECK(tsnd_index("snd_coin") == coin);
+        CHECK(tsnd_rule(coin)->rotating);
+        CHECK(tsnd_index("snd_coin*") < 0);        // звёздочку не тащим в имя
+    }
+
+    // ---- 3b. Набор играет разными файлами, обычная роль — первым --------
+    {
+        tsnd_reset();
+
+        CHECK(taudio_role_rotates("snd_pluck"));
+        CHECK(taudio_role_rotates("snd_pluck_pull"));
+        CHECK(!taudio_role_rotates("snd_coin"));       // не набор
+        CHECK(!taudio_role_rotates("snd_нет-такой"));
+
+        // Проверяем на настоящих файлах: четыре «травяных» шага на диске.
+        mkdir("build/tests/sndrot", 0777);
+        mkdir("build/tests/sndrot/audio", 0777);
+        mkdir("build/tests/sndrot/audio/gl2", 0777);
+        mkdir("build/tests/sndrot/audio/gl2/player", 0777);
+        mkdir("build/tests/sndrot/audio/gl2/player/footsteps", 0777);
+
+        for (int i = 1; i <= 4; i++)
+        {
+            char gp[200];
+            snprintf(gp, sizeof(gp),
+                     "build/tests/sndrot/audio/gl2/player/footsteps/grass%d.wav", i);
+
+            FILE *gf = fopen(gp, "wb");
+            CHECK(gf != NULL);
+            if (gf) { fputs("RIFF....WAVE", gf); fclose(gf); }
+        }
+
+        TAudio disk;
+        memset(&disk, 0, sizeof(disk));
+        disk.ready = true;
+        disk.volume = 0.7f;
+        snprintf(disk.assets_dir, sizeof(disk.assets_dir), "%s", "build/tests/sndrot");
+
+        // Все четыре варианта должны хотя бы раз сыграть: если всегда
+        // первый, «набор» — это фикция. Смотрим, КАКОЙ ключ сыграл, а не
+        // только «сколько раз позвали»: иначе тест был бы пустым.
+        int before = disk.played;
+        int distinct = 0;
+
+        // Копии строк, а не указатели: taudio_last_role_key отдаёт адрес
+        // СТАТИЧЕСКОГО буфера, и массив указателей «схлопнулся» бы в один
+        // элемент — тест стал бы пустым (поймано на первом прогоне).
+        char seen[8][TSDM_KEY_LEN];
+        memset(seen, 0, sizeof(seen));
+
+        for (int i = 0; i < 40; i++)
+        {
+            CHECK(taudio_play_role(&disk, "snd_pluck", 1.0f, 0.5f, TAUDIO_FOREIGN_PACK));
+
+            const char *key = taudio_last_role_key();
+            CHECK(key[0] != '\0');
+
+            bool known = false;
+            for (int j = 0; j < distinct; j++)
+                if (!strcmp(seen[j], key)) { known = true; break; }
+
+            if (!known && distinct < 8)
+                snprintf(seen[distinct++], sizeof(seen[0]), "%s", key);
+        }
+
+        fprintf(stderr, "  вариантов срыва сыграло: %d из 4\n", distinct);
+        CHECK(disk.played == before + 40);
+        CHECK(distinct >= 3);
+
+        for (int i = 1; i <= 4; i++)
+        {
+            char gp[200];
+            snprintf(gp, sizeof(gp),
+                     "build/tests/sndrot/audio/gl2/player/footsteps/grass%d.wav", i);
+            remove(gp);
+        }
+    }
+
+    // ---- 3c. Набор важнее нашего пака --------------------------------
+    //  У роли-набора в списке есть и наши файлы (physics/wood_break лежит в
+    //  hl2like). Если порядок неважен, из пака играет ОН — а травяные файлы
+    //  из скачанного набора остаются не слышны. Именно так и было: игрок
+    //  скачал HL2, а слышал наше дерево.
+    {
+        tsnd_reset();
+
+        // Настоящий пак из репозитория: в нём есть physics/wood_break.
+        TAudio *a = malloc(sizeof(TAudio));
+        CHECK(a != NULL);
+        CHECK(taudio_init(a, "assets"));
+
+        // Подкладываем набор: 4 травяных шага на диске, пака для них нет —
+        // ровно как у игрока, который просто скачал папку.
+        mkdir("build/tests/sndprio", 0777);
+        mkdir("build/tests/sndprio/audio", 0777);
+        mkdir("build/tests/sndprio/audio/gl2", 0777);
+        mkdir("build/tests/sndprio/audio/gl2/player", 0777);
+        mkdir("build/tests/sndprio/audio/gl2/player/footsteps", 0777);
+
+        for (int i = 1; i <= 4; i++)
+        {
+            char gp[220];
+            snprintf(gp, sizeof(gp),
+                     "build/tests/sndprio/audio/gl2/player/footsteps/grass%d.wav", i);
+
+            FILE *gf = fopen(gp, "wb");
+            CHECK(gf != NULL);
+            if (gf) { fputs("RIFF....WAVE", gf); fclose(gf); }
+        }
+
+        snprintf(a->assets_dir, sizeof(a->assets_dir), "%s", "build/tests/sndprio");
+
+        // 20 срывов: НИ ОДИН не должен взять наш запасной.
+        int ours = 0, theirs = 0;
+
+        for (int i = 0; i < 20; i++)
+        {
+            CHECK(taudio_play_role(a, "snd_pluck", 1.0f, 0.5f, TAUDIO_FOREIGN_PACK));
+
+            const char *key = taudio_last_role_key();
+
+            if (strstr(key, "wood_break")) ours++;
+            if (strstr(key, "footsteps/grass")) theirs++;
+        }
+
+        fprintf(stderr, "  срыв травы: из набора %d, наш запасной %d\n", theirs, ours);
+        CHECK(theirs == 20);
+        CHECK(ours == 0);
+
+        for (int i = 1; i <= 4; i++)
+        {
+            char gp[220];
+            snprintf(gp, sizeof(gp),
+                     "build/tests/sndprio/audio/gl2/player/footsteps/grass%d.wav", i);
+            remove(gp);
+        }
+
+        taudio_shutdown(a);
+        free(a);
+    }
+
     // ---- 4. Настоящий файл roles.txt (если игрок его положил) ------------
     {
         tsnd_reset();

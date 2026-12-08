@@ -52,6 +52,13 @@ snd_pickup  = items/battery_pickup
 значит «только мои». Роль можно и придумать новую, но её должен кто-то
 звать из игры (таблица ролей — в `src/t_sndmap.c`).
 
+Звёздочка после роли делает её **набором** — играет случайный файл из
+списка, а не первый:
+
+```
+snd_pluck* = my/grass1.wav, my/grass2.wav, my/grass3.wav
+```
+
 ---
 
 ## Как называются роли
@@ -67,8 +74,8 @@ snd_pickup  = items/battery_pickup
 | `snd_ui_click` | щелчок, тик, записка | `ui/buttonclick` |
 | `snd_chest` | открыл сундук | `doors/door_squeek1` |
 | `snd_drop` | выбросил вещь | `body_medium_impact_soft1` |
-| `snd_pluck_pull` | тянешь траву | `cardboard_box_scrape_rough_loop1` |
-| `snd_pluck` | трава сорвана | `body_medium_break3` |
+| `snd_pluck_pull` | тянешь траву | `player/footsteps/grass1..4` (шелест) |
+| `snd_pluck` | трава сорвана | `player/footsteps/grass1..4`, играет набором |
 | `snd_hold_wood` | заряд E на ящике | `wood_box_impact_hard2` |
 | `snd_grow` | трава выросла заново | `ambient/materials/bump1` |
 | `snd_heartbeat` | сердце при плохом здоровье | `player/heartbeat1` |

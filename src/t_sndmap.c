@@ -59,12 +59,29 @@ static const BuiltinRule k_builtin[] = {
     // Выбросил вещь на пол.
     { "snd_drop", { "physics/body/body_medium_impact_soft1", "physics/body_fall" },         TSND_PICKUP },
 
-    // Тянешь траву: треск стеблей (в HL2 отдельной травы нет — берём шорох).
-    { "snd_pluck_pull", { "physics/cardboard/cardboard_box_scrape_rough_loop1",
-                          "ambient/materials/creak5", "physics/metal_scrape" },             TSND_PICKUP },
+    // Тянешь траву: шелест стеблей. В HL2 отдельного «треска травы» нет,
+    // поэтому берём шаги по траве — на слух это тот же шелест, и он не
+    // звучит как металл, пока куст ещё в земле.
+    { "snd_pluck_pull", { "player/footsteps/grass1", "player/footsteps/grass2",
+                          "player/footsteps/grass3", "player/footsteps/grass4",
+                          "physics/cardboard/cardboard_box_scrape_rough_loop1",
+                          "physics/metal_scrape" },                                    TSND_PICKUP },
 
-    // Трава сорвана — «чвяк» с корнем.
-    { "snd_pluck", { "physics/body/body_medium_break3", "physics/wood_break" },             TSND_PICKUP },
+    // Трава сорвана: ШАГИ ПО ТРАВЕ, а не «мясо».
+    //
+    //  Было physics/body/body_medium_break3 — в HL2 это разрыв плоти, и
+    //  игрок сказал прямо: «звучит как будто мясо ударил, а не растение
+    //  сорвал». Ошибка была моя: подбирал по слову «break», а не по
+    //  материалу. Материал растения — шелест травы, и в наборе он есть
+    //  отдельными файлами (grass1..4), поэтому роль играет набором.
+    //
+    //  physics/wood_break в конце — это НАШ запасной, из hl2like. Он тоже
+    //  растение, поэтому годится, когда набора нет; но стоять в списке
+    //  набора ему нельзя (см. taudio_play_role: у наборов наш пак идёт
+    //  вторым проходом). Иначе при скачанном HL2 первым мог сыграть он.
+    { "snd_pluck", { "player/footsteps/grass1", "player/footsteps/grass2",
+                     "player/footsteps/grass3", "player/footsteps/grass4",
+                     "physics/wood_break" },                                            TSND_PICKUP },
 
     // Ящик/шкаф: заряд удержания E.
     { "snd_hold_wood", { "physics/wood/wood_box_impact_hard2", "physics/wood_hit" },        TSND_PICKUP },
@@ -194,6 +211,11 @@ void tsnd_reset(void)
         r->key_count = 0;
         r->fallback = k_builtin[i].fallback;
 
+        // Роли про траву — наборы: у HL2 материал записан четырьмя файлами,
+        // и одна и та же запись на каждый срыв звучит как метроном.
+        r->rotating = !strcmp(r->role, "snd_pluck") ||
+                      !strcmp(r->role, "snd_pluck_pull");
+
         for (int k = 0; k < TSDM_KEYS_MAX && k_builtin[i].keys[k]; k++)
         {
             canon_path(k_builtin[i].keys[k], r->key[r->key_count], TSDM_KEY_LEN);
@@ -221,6 +243,18 @@ bool tsnd_add(const char *line)
     snprintf(role, sizeof(role), "%.*s", (int)sizeof(role) - 1, buf);
     trim(role);
     if (!role[0]) return false;
+
+    // Звёздочка на конце — «это набор вариантов». Снимаем её до поиска
+    // роли: имя роли не должно зависеть от того, как её записали в файле.
+    bool rotating = false;
+    size_t rlen = strlen(role);
+    if (role[rlen - 1] == '*')
+    {
+        role[rlen - 1] = '\0';
+        trim(role);
+        rotating = true;
+        if (!role[0]) return false;
+    }
 
     // Ключи через запятую. Пустых не считаем: «a,,b» — та же опечатка,
     // что «a, b», и должна работать.
@@ -265,6 +299,7 @@ bool tsnd_add(const char *line)
     for (int i = 0; i < nkeys; i++)
         snprintf(r->key[i], sizeof(r->key[i]), "%.*s", (int)sizeof(r->key[i]) - 1, keys[i]);
 
+    r->rotating = rotating;
     return true;
 }
 

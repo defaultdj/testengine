@@ -124,6 +124,15 @@ int  taudio_collect_steps(const TAudio *a, const char **names, int max);
 bool taudio_play_role(TAudio *a, const char *role, float pitch, float volume,
                       const char *folder);
 
+// Ключ (путь из правила), который сыграл последний taudio_play_role.
+// Пустая строка — ничего не сыграло. Нужно тестам: «набор чередует
+// варианты» иначе не отличить от «всегда первый».
+const char *taudio_last_role_key(void);
+
+// Роль играет НАБОРОМ (случайный вариант), а не первым найденным.
+// Нужно тестам и аудиту: «набор» — это настройка таблицы, и её видно.
+bool taudio_role_rotates(const char *role);
+
 // Есть ли файл для роли (для тестов и аудита: «правило молчит» — это тишина
 // без единой ошибки в логе, и заметить её можно только проверкой).
 bool taudio_has_role(const TAudio *a, const char *role, const char *folder);

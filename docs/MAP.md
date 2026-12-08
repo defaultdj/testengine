@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **20837** строк кода (`src/*.c`), **3998** строк в заголовках, **6999** строк тестов.
+Объём: **20936** строк кода (`src/*.c`), **4017** строк в заголовках, **7178** строк тестов.
 
 ---
 
@@ -18,7 +18,7 @@
 |---|---:|---|---|
 | `main` | 2489 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio`, `t_sndmap` |
 | `t_asset` | 294 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
-| `t_audio` | 1083 | звук: синтез в памяти, без чужих сэмплов | `t_sndmap`, `t_log` |
+| `t_audio` | 1147 | звук: синтез в памяти, без чужих сэмплов | `t_sndmap`, `t_log` |
 | `t_cctv` | 237 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
 | `t_death` | 22 | что происходит в МОМЕНТ смерти игрока | `t_log` |
@@ -42,7 +42,7 @@
 | `t_render` | 159 | свет, туман, шейдер мира | `t_log` |
 | `t_save` | 115 | сохранение позиции игрока (простой JSON) | `t_jason`, `t_log` |
 | `t_shaders` | 277 | GLSL-исходники, вшитые в бинарь | `t_common` |
-| `t_sndmap` | 359 | карта звуков: роль в игре → файлы на диске | `t_log` |
+| `t_sndmap` | 394 | карта звуков: роль в игре → файлы на диске | `t_log` |
 | `t_textures` | 713 | процедурные текстуры и загрузка своих | `t_math`, `t_log` |
 | `t_trade` | 488 | торговля: прилавок, покупка, продажа | `t_hud`, `t_log` |
 | `t_ui` | 388 | виджеты в духе Windows 95, но мрачные | `t_hud`, `t_log` |
@@ -78,15 +78,17 @@ void taudio_start_hum(TAudio *a);   // t_audio.h:97
 int taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack);   // t_audio.h:103
 int taudio_collect_steps(const TAudio *a, const char **names, int max);   // t_audio.h:113
 bool taudio_play_role(TAudio *a, const char *role, float pitch, float volume, const char *folder);   // t_audio.h:124
-bool taudio_has_role(const TAudio *a, const char *role, const char *folder);   // t_audio.h:129
-void taudio_forget_disk_sounds(void);   // t_audio.h:134
-bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume);   // t_audio.h:137
-bool taudio_has_named(const TAudio *a, const char *name);   // t_audio.h:140
-bool taudio_play_named_loop(TAudio *a, const char *name, float volume);   // t_audio.h:144
-void taudio_stop_named_loop(TAudio *a);   // t_audio.h:145
-void taudio_update(TAudio *a);   // t_audio.h:146
-int taudio_pack_count(const TAudio *a);   // t_audio.h:149
-const char *taudio_pack_name(const TAudio *a);   // t_audio.h:150
+const char *taudio_last_role_key(void);   // t_audio.h:130
+bool taudio_role_rotates(const char *role);   // t_audio.h:134
+bool taudio_has_role(const TAudio *a, const char *role, const char *folder);   // t_audio.h:138
+void taudio_forget_disk_sounds(void);   // t_audio.h:143
+bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume);   // t_audio.h:146
+bool taudio_has_named(const TAudio *a, const char *name);   // t_audio.h:149
+bool taudio_play_named_loop(TAudio *a, const char *name, float volume);   // t_audio.h:153
+void taudio_stop_named_loop(TAudio *a);   // t_audio.h:154
+void taudio_update(TAudio *a);   // t_audio.h:155
+int taudio_pack_count(const TAudio *a);   // t_audio.h:158
+const char *taudio_pack_name(const TAudio *a);   // t_audio.h:159
 ```
 
 ### `t_cctv.h` — «лицо как на камере»: экранный квадрат с пикселями
@@ -509,15 +511,15 @@ bool tsave_mark_dead(const char *path);   // t_save.h:34
 ### `t_sndmap.h` — карта звуков: роль в игре → файлы на диске
 
 ```c
-void tsnd_reset(void);   // t_sndmap.h:52
-int tsnd_load(const char *assets_dir);   // t_sndmap.h:57
-bool tsnd_add(const char *line);   // t_sndmap.h:62
-int tsnd_count(void);   // t_sndmap.h:64
-const TSndRule *tsnd_rule(int i);   // t_sndmap.h:65
-int tsnd_index(const char *role);   // t_sndmap.h:68
-int tsnd_role_of_path(const char *path);   // t_sndmap.h:72
-int tsnd_fallback(int role);   // t_sndmap.h:76
-int tsnd_describe(int role, char *buf, int cap);   // t_sndmap.h:80
+void tsnd_reset(void);   // t_sndmap.h:60
+int tsnd_load(const char *assets_dir);   // t_sndmap.h:65
+bool tsnd_add(const char *line);   // t_sndmap.h:72
+int tsnd_count(void);   // t_sndmap.h:74
+const TSndRule *tsnd_rule(int i);   // t_sndmap.h:75
+int tsnd_index(const char *role);   // t_sndmap.h:78
+int tsnd_role_of_path(const char *path);   // t_sndmap.h:82
+int tsnd_fallback(int role);   // t_sndmap.h:86
+int tsnd_describe(int role, char *buf, int cap);   // t_sndmap.h:90
 ```
 
 ### `t_textures.h` — процедурные текстуры и загрузка своих
@@ -606,7 +608,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:139
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1379**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1406**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
@@ -634,12 +636,12 @@ void tworld_shutdown(TWorld *world);   // t_world.h:139
 | `[травы скопом: квест не ломается]` | `test_groups()` | 3025–3102 | 21 |
 | `[торговля]` | `test_trade()` | 3106–3205 | 39 |
 | `[звук]` | `test_audio()` | 3209–5331 | 421 |
-| `[карта звуков: роль → файл]` | `test_sndmap()` | 5339–5576 | 51 |
-| `[свои текстуры: custom/ важнее]` | `test_textures_custom()` | 5584–5679 | 15 |
-| `[шаги: набор вариантов]` | `test_audio_step_set()` | 5686–5812 | 18 |
-| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 5824–6026 | 47 |
-| `[рамка: панель и укрытие]` | `test_frame_panel()` | 6044–6934 | 130 |
-| `[движок: запуск и кадры]` | `test_engine_boot()` | 6936–6943 | 1 |
+| `[карта звуков: роль → файл]` | `test_sndmap()` | 5339–5755 | 78 |
+| `[свои текстуры: custom/ важнее]` | `test_textures_custom()` | 5763–5858 | 15 |
+| `[шаги: набор вариантов]` | `test_audio_step_set()` | 5865–5991 | 18 |
+| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 6003–6205 | 47 |
+| `[рамка: панель и укрытие]` | `test_frame_panel()` | 6223–7113 | 130 |
+| `[движок: запуск и кадры]` | `test_engine_boot()` | 7115–7122 | 1 |
 
 Самый большой раздел — `[звук]` (421 проверок).
 

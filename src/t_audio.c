@@ -700,30 +700,39 @@ void taudio_forget_disk_sounds(void)
     g_disk_count = 0;
 }
 
-bool taudio_play_role(TAudio *a, const char *role, float pitch, float volume,
-                      const char *folder)
+// Какой файл сыграл последний вызов taudio_play_role.
+//
+// Наружу ради проверяемости: «роль-набор чередует варианты» иначе не
+// увидеть — PlaySound в тестах ничего не сообщает, и тест проверял бы
+// только счётчик вызовов. Ровно та же причина, по которой у рамки наружу
+// вынесен tinter_frame_target_index.
+static char g_last_role_key[TSDM_KEY_LEN];
+
+const char *taudio_last_role_key(void) { return g_last_role_key; }
+
+// Один проход по кандидатам роли: найти и сыграть ОДИН файл.
+//
+// only_foreign = true  — смотрим только скачанный набор (папка folder) и диск;
+// only_foreign = false — смотрим пак (наш hl2like и custom) и диск.
+//
+// Зачем два прохода: у роли-набора сперва должны играть файлы ИЗ НАБОРА.
+// Иначе наш запасной (physics/wood_break из hl2like) оказывался в списке
+// набора и перебивал траву из скачанного HL2 — игрок слышал дерево вместо
+// шелеста, хотя скачал правильные файлы.
+static bool role_pass(TAudio *a, const TSndRule *r, int start,
+                      float pitch, float volume, const char *folder,
+                      bool only_foreign)
 {
-    if (!a || !a->ready || !role) return false;
-
-    int idx = tsnd_index(role);
-    if (idx < 0) return false;
-
-    const TSndRule *r = tsnd_rule(idx);
-    if (!r) return false;
-
     char name[TAUDIO_NAME_MAX*2];
     char path[700];
 
-    for (int k = 0; k < r->key_count; k++)
+    for (int n = 0; n < r->key_count; n++)
     {
-        // 1) файл уже в паке (наш hl2like или то, что загрузили как пак)
-        if (role_in_pack(a, folder, r->key[k], name, sizeof(name)))
-        {
-            if (taudio_play_named(a, name, pitch, volume)) return true;
-            continue;
-        }
+        int k = (start + n) % r->key_count;
 
-        // 2) файл есть на диске, но в пак не попал — играем напрямую
+        // 1) файл на диске: сперва чужая папка, потом наш пак.
+        //    У нашего пака в имени нет префикса folder, поэтому role_on_disk
+        //    с чужой папкой его и не найдёт — порядок получается сам.
         if (role_on_disk(a, folder, r->key[k], path, sizeof(path)))
         {
             Sound s = disk_sound_get(path);
@@ -736,12 +745,67 @@ bool taudio_play_role(TAudio *a, const char *role, float pitch, float volume,
             SetSoundPitch(s, clampf(pitch, 0.5f, 2.0f));
             PlaySound(s);
 
+            snprintf(g_last_role_key, sizeof(g_last_role_key), "%s", r->key[k]);
             a->played++;
             return true;
+        }
+
+        // 2) файл уже в паке (наш hl2like или custom)
+        if (!only_foreign && role_in_pack(a, folder, r->key[k], name, sizeof(name)))
+        {
+            if (taudio_play_named(a, name, pitch, volume))
+            {
+                snprintf(g_last_role_key, sizeof(g_last_role_key), "%s", r->key[k]);
+                return true;
+            }
+            continue;
         }
     }
 
     return false;
+}
+
+bool taudio_play_role(TAudio *a, const char *role, float pitch, float volume,
+                      const char *folder)
+{
+    if (!a || !a->ready || !role) return false;
+
+    int idx = tsnd_index(role);
+    if (idx < 0) return false;
+
+    const TSndRule *r = tsnd_rule(idx);
+    if (!r) return false;
+
+    g_last_role_key[0] = '\0';
+
+    // Порядок перебора:
+    //   обычная роль — первый найденный вариант (порядок предпочтения);
+    //   роль-набор   — СЛУЧАЙНЫЙ из найденных, со сдвигом на каждом вызове.
+    //
+    // Зачем сдвиг, а не «первый»: у HL2 материал записан четырьмя файлами,
+    // и если всегда брать первый, срыв травы звучит одной и той же записью.
+    int start = 0;
+    if (r->rotating && r->key_count > 1)
+    {
+        start = (int)((g_seed >> 8) % (unsigned)r->key_count);
+        g_seed = g_seed*1664525u + 1013904223u;
+    }
+
+    // У набора: сперва только файлы набора, и лишь потом наш пак. Иначе
+    // наш запасной вариант перебивает скачанные, и «своё» не слышно.
+    if (r->rotating)
+    {
+        if (role_pass(a, r, start, pitch, volume, folder, true)) return true;
+        return role_pass(a, r, 0, pitch, volume, folder, false);
+    }
+
+    return role_pass(a, r, start, pitch, volume, folder, false);
+}
+
+bool taudio_role_rotates(const char *role)
+{
+    const TSndRule *r = tsnd_rule(tsnd_index(role));
+    return r ? r->rotating : false;
 }
 
 // Петля: раньше мы просто звали PlaySound раз в начале игры, и гул
