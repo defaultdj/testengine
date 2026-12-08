@@ -21,7 +21,6 @@ CC0 значит: можно использовать в любых целях, 
 | ui/coin | RPG Audio / handleCoins |
 | ui/deny | Interface Sounds / back_002 |
 | ui/craft | Interface Sounds / close_002 |
-| ui/step_stone_1..3 | RPG Audio / footstep00..02 |
 | ui/land | RPG Audio / dropLeather |
 | ui/hurt | RPG Audio / metalPot2 |
 | ui/door_creak | RPG Audio / creak2 |

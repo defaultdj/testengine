@@ -5457,7 +5457,9 @@ static void test_audio_step_set(void)
         taudio_shutdown(&none);
     }
 
-    // Настоящий пак: варианты берутся из hl2like, и в них нет ничего лишнего.
+    // Пак из репозитория: шагов в нём НЕТ вовсе. Игрок попросил слышать
+    // только свои файлы, и наши step_stone_* удалены из hl2like — иначе они
+    // лезли в набор между его записями.
     {
         TAudio *a = malloc(sizeof(TAudio));
         CHECK(a != NULL);
@@ -5466,19 +5468,29 @@ static void test_audio_step_set(void)
         const char *names[TAUDIO_STEP_VARIANTS];
         int n = taudio_collect_steps(a, names, TAUDIO_STEP_VARIANTS);
 
-        fprintf(stderr, "  вариантов шага в паке: %d\n", n);
-        CHECK(n >= 3);                        // ui/step_stone_1..3
+        fprintf(stderr, "  вариантов шага в репозитории: %d\n", n);
+        CHECK(n == 0);
 
-        // Каждый найденный вариант — настоящий звук пака (иначе он молчит),
-        // и это именно шаг, а не что-то похожее по имени.
-        for (int i = 0; i < n; i++)
+        // И в самом паке их больше нет: файл вернули — тест это скажет.
+        CHECK(!taudio_has_named(a, "ui/step_stone_1"));
+        CHECK(!taudio_has_named(a, "ui/step_stone_2"));
+        CHECK(!taudio_has_named(a, "ui/step_stone_3"));
+
+        // Даже если кто-то положит в пак файл с «шаговым» именем, в набор он
+        // не попадёт: признак варианта — папка steps/, а не имя файла.
         {
-            CHECK(taudio_has_named(a, names[i]));
-            CHECK(strstr(names[i], "step") != NULL);
+            int keep = a->pack_count;
+            snprintf(a->pack[keep].name, sizeof(a->pack[keep].name), "ui/step_stone_9");
+            a->pack[keep].sound = a->pack[0].sound;
+            a->pack_count = keep + 1;
+
+            CHECK(taudio_collect_steps(a, names, TAUDIO_STEP_VARIANTS) == 0);
+
+            a->pack_count = keep;
         }
 
         // Свои файлы в steps/ играют: имя может быть ЛЮБЫМ — человек не
-        // обязан переименовывать concrete1.wav в step_stone_4.
+        // обязан переименовывать concrete1.wav.
         // Подкладываем в пак вручную: на диске папки custom/ нет (личные
         // звуки в репозиторий не попадают).
         {
@@ -5491,8 +5503,10 @@ static void test_audio_step_set(void)
             const char *mine[TAUDIO_STEP_VARIANTS];
             int m = taudio_collect_steps(a, mine, TAUDIO_STEP_VARIANTS);
 
-            CHECK(m == n + 1);                // свой вариант добавился
-            CHECK(!strcmp(mine[0], "steps/concrete1"));   // и он ПЕРВЫЙ
+            CHECK(m == 1);                    // только свой, ничего лишнего
+            CHECK(!strcmp(mine[0], "steps/concrete1"));
+
+            n = m;
 
             // Один и тот же файл в двух паках не должен считаться дважды:
             // иначе один вариант звучал бы вдвое чаще остальных.
@@ -5506,8 +5520,22 @@ static void test_audio_step_set(void)
         }
 
         // Шаги идут разными: подряд один и тот же вариант — это «метроном»,
-        // на который игрок и жаловался. Проверяем на серии, а не на паре.
+        // на который игрок и жаловался. Проверяем на серии из трёх своих
+        // файлов и на паре, а не на одном вызове.
         {
+            int keep = a->pack_count;
+            const char *four[3] = { "steps/concrete1", "steps/concrete2", "steps/concrete3" };
+
+            for (int i = 0; i < 3; i++)
+            {
+                snprintf(a->pack[keep + i].name, sizeof(a->pack[keep + i].name), "%s", four[i]);
+                a->pack[keep + i].sound = a->pack[0].sound;
+            }
+            a->pack_count = keep + 3;
+
+            n = taudio_collect_steps(a, names, TAUDIO_STEP_VARIANTS);
+            CHECK(n == 3);
+
             bool all_same = true;
             int first = -1, prev = -1;
 
@@ -5528,6 +5556,8 @@ static void test_audio_step_set(void)
             }
 
             CHECK(!all_same);
+
+            a->pack_count = keep;
         }
 
         taudio_shutdown(a);

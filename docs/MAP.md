@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **20179** строк кода (`src/*.c`), **3877** строк в заголовках, **6722** строк тестов.
+Объём: **20179** строк кода (`src/*.c`), **3880** строк в заголовках, **6752** строк тестов.
 
 ---
 
@@ -68,20 +68,20 @@ void tasset_shutdown(TAssetSet *set);   // t_asset.h:79
 ### `t_audio.h` — звук: синтез в памяти, без чужих сэмплов
 
 ```c
-bool taudio_init(TAudio *a, const char *assets_dir);   // t_audio.h:69
-void taudio_shutdown(TAudio *a);   // t_audio.h:71
-void taudio_play(TAudio *a, TSoundId id, float pitch);   // t_audio.h:74
-void taudio_step(TAudio *a, float speed01);   // t_audio.h:77
-void taudio_start_hum(TAudio *a);   // t_audio.h:80
-int taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack);   // t_audio.h:86
-int taudio_collect_steps(const TAudio *a, const char **names, int max);   // t_audio.h:96
-bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume);   // t_audio.h:99
-bool taudio_has_named(const TAudio *a, const char *name);   // t_audio.h:102
-bool taudio_play_named_loop(TAudio *a, const char *name, float volume);   // t_audio.h:106
-void taudio_stop_named_loop(TAudio *a);   // t_audio.h:107
-void taudio_update(TAudio *a);   // t_audio.h:108
-int taudio_pack_count(const TAudio *a);   // t_audio.h:111
-const char *taudio_pack_name(const TAudio *a);   // t_audio.h:112
+bool taudio_init(TAudio *a, const char *assets_dir);   // t_audio.h:72
+void taudio_shutdown(TAudio *a);   // t_audio.h:74
+void taudio_play(TAudio *a, TSoundId id, float pitch);   // t_audio.h:77
+void taudio_step(TAudio *a, float speed01);   // t_audio.h:80
+void taudio_start_hum(TAudio *a);   // t_audio.h:83
+int taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack);   // t_audio.h:89
+int taudio_collect_steps(const TAudio *a, const char **names, int max);   // t_audio.h:99
+bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume);   // t_audio.h:102
+bool taudio_has_named(const TAudio *a, const char *name);   // t_audio.h:105
+bool taudio_play_named_loop(TAudio *a, const char *name, float volume);   // t_audio.h:109
+void taudio_stop_named_loop(TAudio *a);   // t_audio.h:110
+void taudio_update(TAudio *a);   // t_audio.h:111
+int taudio_pack_count(const TAudio *a);   // t_audio.h:114
+const char *taudio_pack_name(const TAudio *a);   // t_audio.h:115
 ```
 
 ### `t_cctv.h` — «лицо как на камере»: экранный квадрат с пикселями
@@ -587,7 +587,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:139
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1325**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1328**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
@@ -616,10 +616,10 @@ void tworld_shutdown(TWorld *world);   // t_world.h:139
 | `[торговля]` | `test_trade()` | 3105–3204 | 39 |
 | `[звук]` | `test_audio()` | 3208–5330 | 421 |
 | `[свои текстуры: custom/ важнее]` | `test_textures_custom()` | 5338–5433 | 15 |
-| `[шаги: набор вариантов]` | `test_audio_step_set()` | 5440–5536 | 15 |
-| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 5548–5750 | 47 |
-| `[рамка: панель и укрытие]` | `test_frame_panel()` | 5768–6658 | 130 |
-| `[движок: запуск и кадры]` | `test_engine_boot()` | 6660–6667 | 1 |
+| `[шаги: набор вариантов]` | `test_audio_step_set()` | 5440–5566 | 18 |
+| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 5578–5780 | 47 |
+| `[рамка: панель и укрытие]` | `test_frame_panel()` | 5798–6688 | 130 |
+| `[движок: запуск и кадры]` | `test_engine_boot()` | 6690–6697 | 1 |
 
 Самый большой раздел — `[звук]` (421 проверок).
 
@@ -646,7 +646,7 @@ GLSL — только ASCII. Кириллица в шейдере превращ
 | списки моделей | 1 | 2 КБ | `assets/` |
 | диалоги | 1 | 8 КБ | `assets/dialogs/` |
 | шрифты | 2 | 339 КБ | `assets/fonts/` |
-| звук | 36 | 1.2 МБ | `assets/audio/hl2like/` |
+| звук | 33 | 1.2 МБ | `assets/audio/hl2like/` |
 
 Уровень — `assets/levels/level1.map` (TrenchBroom), запасной —
 `level1.txt`. Список моделей в сцене — `assets/level1.props`.

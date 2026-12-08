@@ -464,20 +464,18 @@ int taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack)
 
 int taudio_pack_count(const TAudio *a) { return a ? a->pack_count : 0; }
 
-// Файл — вариант шага? Два законных способа положить свои шаги:
-//   * имя начинается с «step_» — так названы шаги в hl2like (ui/step_stone_1);
-//   * файл лежит в папке steps/ — тогда имя может быть любым (concrete1.wav).
-// Второе нужно потому, что человек приносит свои записи с готовыми именами,
-// и переименовывать четыре файла ради игры он не станет.
+// Файл — вариант шага? ОДИН признак: он лежит в папке steps/.
+//
+// Имя внутри папки любое (concrete1.wav, камень-мокрый-1.wav) — человек
+// приносит готовые записи и переименовывать их не станет.
+//
+// Почему НЕ «имя начинается с step_»: так назывались наши ui/step_stone_*,
+// и это правило смешивало их с чужими файлами в один набор. Игрок сказал
+// прямо: нужны только его звуки, а не смесь с репозиторием. Наши шаги
+// удалены из пака вовсе, а правило осталось одно — папка.
 static bool is_step_variant(const char *name)
 {
     if (!name || !name[0]) return false;
-
-    const char *base = name;
-    for (const char *p = name; *p; p++)
-        if (*p == '/') base = p + 1;
-
-    if (!strncmp(base, "step_", 5)) return true;
 
     if (!strncmp(name, "steps/", 6)) return true;
     if (strstr(name, "/steps/")) return true;
@@ -747,10 +745,12 @@ void taudio_step(TAudio *a, float speed01)
     float base = 0.92f + speed01*0.22f;
     float jitter = 0.96f + ((float)(g_seed % 1000)/1000.0f)*0.08f;
 
-    // Набор шагов из пака: step_stone_1..N (в hl2like) или свои файлы в
-    // custom/steps/. Раньше в main.c вариант выбирался вручную «из трёх», и
-    // свои concrete1..4.wav он не видел вовсе: играл то, что есть, а четыре
-    // файла рядом лежали мёртвым грузом. Теперь набор спрашивается у пака.
+    // Набор шагов — ТОЛЬКО свои файлы из custom/steps/. В паке hl2like
+    // шагов больше нет (их удалили по просьбе игрока): смесь «мои + наши»
+    // звучала как чужие шаги между его записями.
+    //
+    // Нет своих файлов — играет встроенный синтез ниже. Это не заглушка
+    // «вместо», а обычный звук движка: игра не должна оставаться без шага.
     const char *names[TAUDIO_STEP_VARIANTS];
     int n = taudio_collect_steps(a, names, TAUDIO_STEP_VARIANTS);
 

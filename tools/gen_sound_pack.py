@@ -439,9 +439,10 @@ PACK = {
         "coin": lambda: gen_coin(502),
         "deny": lambda: gen_deny(503),
         "craft": lambda: gen_craft(504),
-        "step_stone_1": lambda: gen_step(1.00, 505),
-        "step_stone_2": lambda: gen_step(0.93, 506),
-        "step_stone_3": lambda: gen_step(1.07, 507),
+        # Шагов камня здесь НЕТ сознательно: их звук — личный, игрок кладёт
+        # свои файлы в assets/audio/custom/steps/ (см. README там). Наши
+        # step_stone_* смешивались с ними в одном наборе, и «только мои»
+        # было не получить. Нет своих — играет синтез в t_audio.c.
         "land": lambda: gen_land(508),
         "hurt": lambda: gen_hurt(509),
         "door_creak": lambda: gen_door(0.9, 510),
