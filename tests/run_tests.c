@@ -2979,6 +2979,21 @@ static void test_audio(void)
         CHECK(!tuistate_get(&st, TUI_WIN_BAG, &x, &y));
     }
 
+    // ---- Порядок инициализации: tinter_init затирает путь к ui.json ----------
+    //  В main.c путь выставлялся ДО tinter_init, а тот делает memset всей
+    //  структуры — путь обнулялся, tuistate_save с пустым путём молча
+    //  ничего не писал, и окна не запоминали место между запусками.
+    //  Тест держит контракт: memset затирает, значит выставлять надо после.
+    {
+        TInteract in;
+        tinter_init(&in);
+        snprintf(in.bag.ui_state_path, sizeof(in.bag.ui_state_path), "saves/ui.json");
+        CHECK(in.bag.ui_state_path[0] != '\0');
+
+        tinter_init(&in);
+        CHECK(in.bag.ui_state_path[0] == '\0');   // путь стёрт — ставить после
+    }
+
     // ---- Сумка: позиция окна живёт между запусками ---------------------------
     {
         TInventory *inv = &shared_bag_storage;

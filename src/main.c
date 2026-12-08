@@ -532,7 +532,6 @@ static bool engine_init(TEngine *e)
 
     char ui_path[1200];
     snprintf(ui_path, sizeof(ui_path), "%s/saves/ui.json", e->root_dir);
-    snprintf(e->interact.bag.ui_state_path, sizeof(e->interact.bag.ui_state_path), "%s", ui_path);
     tuistate_load(tuistate(), ui_path);
 
     if (tsave_read(e->save_path, &save) && !e->cfg.debug_camera_start)
@@ -555,6 +554,13 @@ static bool engine_init(TEngine *e)
     //  "prop_cabinet", "item_note". Так их можно расставить мышкой в
     //  TrenchBroom и увидеть в игре без правки кода.
     tinter_init(&e->interact);
+
+    // Путь для запоминания положения окон — ПОСЛЕ tinter_init: тот делает
+    // memset всей структуры, и выставленный раньше путь обнулялся, поэтому
+    // окна не запоминали своё место между запусками (tinv сохранял пустую
+    // строку, а tuistate_save с пустым путём просто ничего не пишет).
+    snprintf(e->interact.bag.ui_state_path, sizeof(e->interact.bag.ui_state_path),
+             "%s", ui_path);
 
     if (e->from_qmap)
     {
@@ -1052,6 +1058,29 @@ static void handle_input(TEngine *e)
         return;   // остальные клавиши в разговоре не работают
     }
 
+    // ---- Q: разговор с торговцем -------------------------------------------
+    //  У торговца E занято прилавком, поэтому «поговорить по-человечески» —
+    //  отдельная клавиша.
+    //
+    //  ГРАБЛИ: этот разбор стоял ВНУТРИ обработчика E и после ttrade_open()
+    //  там же был return — до Q управление не доходило никогда, и разговор
+    //  с торговцем был недостижим, хотя подсказка на экране его обещала.
+    //  Теперь Q — самостоятельная ветка, до прилавка.
+    if (IsKeyPressed(KEY_Q) && !e->freelook && !e->paused)
+    {
+        const TInterObject *aim = tinter_focused(&e->interact);
+
+        if (aim && aim->kind == THING_NPC && aim->shop[0] && aim->dialog[0])
+        {
+            const char *first = npc_first_step(e, aim->dialog);
+
+            if (!tdialog_open_for(&e->dialog, &e->dialogs, aim->dialog, aim->name, first))
+                thud_message(&e->hud, "%s молчит", aim->name);
+
+            return;
+        }
+    }
+
     if (IsKeyPressed(KEY_E) && !e->freelook && !e->paused)
     {
         const TInterObject *aim = tinter_focused(&e->interact);
@@ -1062,32 +1091,11 @@ static void handle_input(TEngine *e)
         // Разговор у него тоже есть, но открывается отдельной клавишей Q,
         // а не Shift: Shift — это бег, и совмещать их нельзя, иначе на бегу
         // вместо прилавка открывался бы разговор.
+        //
         if (aim && aim->kind == THING_NPC && aim->shop[0])
         {
             snprintf(e->trade.title, sizeof(e->trade.title), "%s", aim->name);
             ttrade_open(&e->trade);
-            return;
-        }
-
-        // Q — «поговорить по-человечески». E у торговца занято прилавком.
-        //
-        //  Условие то же, что в подсказке на экране: если подсказка
-        //  обещает «Q — поговорить», Q обязан работать. Раньше здесь
-        //  требовалось ещё и dialog[0], а подсказка проверяла только
-        //  dialog[0] — при пустом имени поведение расходилось.
-        if (IsKeyPressed(KEY_Q) && aim && aim->kind == THING_NPC &&
-            aim->shop[0] && aim->dialog[0])
-        {
-            const char *first = npc_first_step(e, aim->dialog);
-
-            if (!tdialog_open_for(&e->dialog, &e->dialogs, aim->dialog, aim->name, first))
-            {
-                // Человек есть, а разговора нет: честно говорим, что молчит,
-                // и НЕ открываем прилавок вместо разговора — иначе игрок
-                // просил поговорить, а получил торговлю.
-                thud_message(&e->hud, "%s молчит", aim->name);
-            }
-
             return;
         }
 
