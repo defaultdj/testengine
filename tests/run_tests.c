@@ -24,6 +24,7 @@
 #include "t_world.h"
 #include "t_cctv.h"
 #include "t_interact.h"
+#include "t_eye.h"
 #include "t_herb.h"
 #include "t_quest.h"
 #include "t_dialog.h"
@@ -1347,6 +1348,22 @@ static void test_interact(void)
 
         fprintf(stderr, "  прицел с 2.1 м: focused %d (ждали 0)\n", ti->focused);
         CHECK(ti->focused == 0);
+
+        // Отладочная панель F10 обязана показывать ТО ЖЕ число: раньше она
+        // мерила до центра, а прицел — до грани, и по отладке нельзя было
+        // понять, почему человек в 2.1 м не берётся в фокус.
+        {
+            TEyeFrame *f = malloc(sizeof(TEyeFrame));
+            memset(f, 0, sizeof(*f));
+            teye_capture(f, ti, NULL, NULL, cam, 0);
+
+            CHECK(f->has_object);
+            fprintf(stderr, "  F10 показывает: %.2f м\n", (double)f->obj_distance);
+            CHECK(fabsf(f->obj_distance - tinter_reach_to_box(&ti->objects[0], cam.position)) < 0.001f);
+            CHECK(f->obj_distance < TINTER_REACH);
+
+            free(f);
+        }
 
         free(ti);
     }

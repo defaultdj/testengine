@@ -546,7 +546,12 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
 
         float dist = tinter_reach_to_box(o, cam.position);
         if (dist > TINTER_REACH) continue;
-        if (dist < 0.0001f) continue;
+
+        // Нулевая дистанция — это НЕ ошибка: игрок стоит вплотную (или
+        // внутри габарита), значит дотянулся. Раньше здесь стоял
+        // `continue` от старого кода, где dist шёл в знаменатель; он же
+        // противоречил комментарию «внутри коробки — ноль, значит достал».
+        // Деление на ноль ниже страхует отдельная проверка olen.
 
         // Взгляд и направление на объект
         Vector3 view = { cam.target.x - cam.position.x,

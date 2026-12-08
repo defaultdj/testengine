@@ -54,7 +54,7 @@ typedef struct TEyeFrame {
     bool    obj_used;
     char    obj_role[24];       // роль модели для человека
     char    obj_shop[48];       // прилавок, если это торговец
-    float   obj_distance;       // метров до центра габарита
+    float   obj_distance;       // метров до габарита (как считает прицел)
 
     // Пятно на лице
     bool      cctv_visible;

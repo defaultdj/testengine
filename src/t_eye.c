@@ -89,9 +89,11 @@ void teye_capture(TEyeFrame *f,
         snprintf(f->obj_role,  sizeof(f->obj_role),  "%s", o->npc_role);
         snprintf(f->obj_shop,  sizeof(f->obj_shop),  "%s", o->shop);
 
-        Vector3 center = o->position;
-        center.y += o->size.y*0.5f;
-        f->obj_distance = Vector3Distance(center, cam.position);
+        // То же число, по которому игра решает «дотянулся ли»: до ближайшей
+        // точки габарита, а не до центра внутри предмета. Раньше F10
+        // показывал одно, а прицел считал другое — и по отладке нельзя было
+        // понять, почему человек в 2.1 м не берётся в фокус.
+        f->obj_distance = tinter_reach_to_box(o, cam.position);
 
         // ---- Человек: модель и голова --------------------------------------
         if (o->kind == THING_NPC && npcs)
