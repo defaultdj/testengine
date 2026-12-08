@@ -1003,7 +1003,12 @@ static void test_qmap(void)
     tqmap_free(&map);
 
     // 3. Настоящая карта проекта должна читаться и давать геометрию
+    //
+    //  Раньше всё это было обёрнуто в «if (FileExists)» без всякой проверки
+    //  самого факта: удали карту — тест молча «проходил». Карта лежит в
+    //  репозитории, поэтому её отсутствие — провал, а не повод пропустить.
     const char *path = "assets/levels/level1.map";
+    CHECK(FileExists(path));
     if (FileExists(path))
     {
         TQMap real;
@@ -1318,8 +1323,9 @@ static void test_interact(void)
     tinter_add_item(&bag, "монеты", -10);
     CHECK(tinter_count(&bag, "монеты") == 0);
 
-    // 8. Объекты в настоящей карте
+    // 8. Объекты в настоящей карте (карта — часть репозитория: см. выше)
     const char *path = "assets/levels/level1.map";
+    CHECK(FileExists(path));
     if (FileExists(path))
     {
         TQMap map;
@@ -3824,6 +3830,8 @@ static void test_audio(void)
 
     // ---- Пак с диска -------------------------------------------------------
     // Заглушка raylib читает настоящую папку, поэтому проверяем реальный пак.
+    // Папка лежит в репозитории — её отсутствие провал, а не «пропуск».
+    CHECK(DirectoryExists("assets/audio/hl2like"));
     if (DirectoryExists("assets/audio/hl2like"))
     {
         CHECK(a->pack_count > 0);
