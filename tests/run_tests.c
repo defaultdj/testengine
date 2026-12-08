@@ -992,43 +992,163 @@ static void test_cctv(void)
         // Отрицательные углы симметричны.
         CHECK(fabsf(tnpc_body_turn(-90.0f*DEG2RAD, 0.0f) + (90.0f - 65.0f)*DEG2RAD) < 1e-3f);
 
-        // ---- Точка вращения головы — ШЕЯ, а не inverse-bind --------------
-        //  Здесь была «змеиная голова»: за точку брали перенос из готовой
-        //  костяной матрицы, а в нём сидит inverse-bind. У моделей из набора
-        //  это сдвиг ≈1.59 м ВНИЗ — голова крутилась вокруг колен и уезжала
-        //  по дуге, шея тянулась.
+        // ---- Точка вращения головы — СУСТАВ, а не начало координат ------
+        //  Здесь была «змеиная голова». За точку брали перенос готовой
+        //  костяной матрицы, а в ней лежит ОТКЛОНЕНИЕ от bind-позы:
+        //  bm = invert(bindPose)*поза, в покое это почти единица и перенос
+        //  у неё почти нулевой — то есть пол/ноги. Настоящая поза сустава
+        //  это bindPose*bm.
         //
-        //  Проверяем не константу, а связь: точка вращения головы равна
-        //  положению кости-РОДИТЕЛЯ в той же матрице.
+        //  Числа взяты из живого npc_herbalist.glb (Idle, кадр 0):
+        //  перенос bm головы (−0.0002, −0.0743, 0.0352), а сам сустав —
+        //  (0.0195, 1.5132, 0.0783).
         {
+            Model mmdl;
+            memset(&mmdl, 0, sizeof(mmdl));
+
             Matrix *bm = calloc(8, sizeof(Matrix));
+            Matrix *ib = calloc(8, sizeof(Matrix));
+
             TNpcModel *mm = malloc(sizeof(TNpcModel));
             memset(mm, 0, sizeof(*mm));
 
-            mm->bone_matrices = bm;
             mm->model.skeleton.boneCount = 8;
+            mm->bone_matrices = bm;
+            mm->inverse_bind  = ib;
             mm->head_bone = 3;
-            mm->head_bone_parent = 2;
 
-            // Родитель (шея) стоит на 1.45 м, голова «по матрице» — на
-            // 1.59 м ниже нуля (как в настоящем glTF с inverse-bind).
-            bm[2] = MatrixTranslate(0.0f, 1.45f, 0.0f);
-            bm[3] = MatrixTranslate(0.0f, -1.587f, 0.0f);
+            // bind-поза головы — шов шеи на 1.59 м (invert(inverseBindMatrix)).
+            Matrix bind = MatrixTranslate(0.0003f, 1.5873f, 0.0431f);
+
+            // Поза кадра: сустав опущен и сдвинут — как в Idle.
+            Matrix pose = MatrixTranslate(0.0195f, 1.5132f, 0.0783f);
+
+            bm[3] = MatrixMultiply(MatrixInvert(bind), pose);
+            ib[3] = MatrixInvert(bind);
 
             Vector3 p = tnpc_head_pivot(mm);
 
-            fprintf(stderr, "  точка вращения головы: y %.3f (шея на 1.450)\n",
-                    (double)p.y);
-            CHECK(fabsf(p.y - 1.45f) < 1e-3f);     // шея, а не -1.587
-            CHECK(fabsf(p.x) < 1e-4f && fabsf(p.z) < 1e-4f);
+            fprintf(stderr, "  точка вращения головы: y %.3f (сустав 1.513,"
+                            " перенос bm %.3f)\n",
+                    (double)p.y, (double)bm[3].m13);
 
-            // Нет родителя — крутим вокруг самой головы, но не вокруг мусора.
-            mm->head_bone_parent = -1;
-            bm[3] = MatrixTranslate(0.0f, 1.60f, 0.0f);
-            CHECK(fabsf(tnpc_head_pivot(mm).y - 1.60f) < 1e-3f);
+            CHECK(fabsf(p.y - 1.5132f) < 1e-3f);    // голова, а не пол
+            CHECK(fabsf(p.x - 0.0195f) < 1e-3f);
+            CHECK(fabsf(p.z - 0.0783f) < 1e-3f);
+
+            // Голова крутится ВОКРУГ ЭТОЙ точки: сама она неподвижна.
+            Matrix rot = MatrixMultiply(
+                MatrixMultiply(MatrixTranslate(-p.x, -p.y, -p.z),
+                               MatrixRotateY(1.0f)),
+                MatrixTranslate(p.x, p.y, p.z));
+
+            Vector3 back = Vector3Transform(p, rot);
+            CHECK(fabsf(back.x - p.x) < 1e-4f);
+            CHECK(fabsf(back.y - p.y) < 1e-4f);
+            CHECK(fabsf(back.z - p.z) < 1e-4f);
+
+            // ГЛАВНОЕ ПРО ПОВОРОТ: голова должна повернуться на ПОЛНЫЙ угол,
+            // а не на свою долю. Шея забирает 35%, голова добавляет 65% —
+            // в сумме 100%, иначе человек будет смотреть мимо игрока.
+            CHECK(fabsf(TNPC_NECK_SHARE) > 0.0f);
+            CHECK(TNPC_NECK_SHARE < 0.6f);        // шея — помощь, не основа
+
+            // И сустав головы обязан остаться на месте: если он поедет,
+            // голова оторвётся от шеи (это и было на скриншоте).
+            //
+            //  ГРАБЛИ ТЕСТА: поворачивать надо АБСОЛЮТНУЮ точку. Повернув
+            //  (face - p) и прибавив p назад, получим ровно вращение вокруг
+            //  шеи, и сравнение ничего не покажет — на этом я уже попался.
+            {
+                TNpcModel *tm = malloc(sizeof(TNpcModel));
+                memset(tm, 0, sizeof(*tm));
+
+                tm->model.skeleton.boneCount = 8;
+                tm->model.skeleton.bones =
+                    (BoneInfo *)calloc(8, sizeof(BoneInfo));
+                tm->bone_matrices = (Matrix *)calloc(8, sizeof(Matrix));
+                tm->inverse_bind  = (Matrix *)calloc(8, sizeof(Matrix));
+
+                for (int i = 0; i < 8; i++)
+                {
+                    tm->bone_matrices[i] = MatrixIdentity();
+                    tm->inverse_bind[i]  = MatrixIdentity();
+                    tm->model.skeleton.bones[i].parent = -1;
+                }
+
+                // Цепочка: 0 -> 1 (Neck) -> 2 (Head) -> 3 (шляпа/волосы).
+                tm->model.skeleton.bones[1].parent = 0;
+                tm->model.skeleton.bones[2].parent = 1;
+                tm->model.skeleton.bones[3].parent = 2;
+
+                tm->head_bone = 2;
+                tm->head_bone_parent = 1;
+
+                // Шея на 1.45, голова на 1.55.
+                tm->inverse_bind[1] = MatrixInvert(MatrixTranslate(0, 1.45f, 0));
+                tm->inverse_bind[2] = MatrixInvert(MatrixTranslate(0, 1.55f, 0));
+
+                const float want = 60.0f*DEG2RAD;
+                tnpc_turn_head(tm, want);
+
+                // Угол из матрицы поворота вокруг Y: atan2(m0, m8)... берём
+                // по двум осям и складываем повороты шеи и головы.
+                float a_neck = atan2f(tm->bone_matrices[1].m8, tm->bone_matrices[1].m0);
+                float a_head = atan2f(tm->bone_matrices[2].m8, tm->bone_matrices[2].m0);
+
+                fprintf(stderr, "  поворот: шея %.1f°, голова всего %.1f°"
+                                " (заказано %.1f°)\n",
+                        (double)(a_neck*RAD2DEG), (double)(a_head*RAD2DEG),
+                        (double)(want*RAD2DEG));
+
+                CHECK(fabsf(a_neck) > 0.05f);              // шея участвует
+                CHECK(fabsf(a_head - want) < 1e-3f);       // голова — полный угол
+
+                // Потомство (волосы, шляпа) едет вместе с головой.
+                float a_locks = atan2f(tm->bone_matrices[3].m8, tm->bone_matrices[3].m0);
+                CHECK(fabsf(a_locks - want) < 1e-3f);
+
+                // Шея НЕ сдвинулась со своего места: она крутится вокруг
+                // собственного сустава, а не летает.
+                Vector3 neck_pos = tnpc_bone_world(tm, 1);
+                CHECK(fabsf(neck_pos.y - 1.45f) < 1e-3f);
+                CHECK(fabsf(neck_pos.x) < 1e-3f);
+
+                // Голова осталась на 1.55 по высоте и не уехала вбок
+                // больше чем на радиус скрутки шеи (3 см).
+                Vector3 head_pos = tnpc_bone_world(tm, 2);
+                CHECK(fabsf(head_pos.y - 1.55f) < 0.02f);
+                CHECK(fabsf(head_pos.x) < 0.06f);
+
+                free(tm->model.skeleton.bones);
+                free(tm->bone_matrices);
+                free(tm->inverse_bind);
+                free(tm);
+            }
+
+            // Нет костяных матриц — берём привязку, а не мусор.
+            Transform *bp = calloc(8, sizeof(Transform));
+            for (int i = 0; i < 8; i++)
+            {
+                bp[i].scale = (Vector3){ 1, 1, 1 };
+                bp[i].rotation = QuaternionIdentity();
+            }
+            bp[3].translation = (Vector3){ 0.0f, 1.5873f, 0.0431f };
+            mm->model.skeleton.bindPose = bp;
+
+            mm->bone_matrices = NULL;
+            CHECK(fabsf(tnpc_head_pivot(mm).y - 1.5873f) < 1e-3f);
+
+            // Совсем без скелета — центр головы по вершинам.
+            mm->inverse_bind = NULL;
+            mm->model.skeleton.boneCount = 0;
+            mm->head_center = (Vector3){ 0.0f, 1.70f, 0.05f };
+            CHECK(fabsf(tnpc_head_pivot(mm).y - 1.70f) < 1e-3f);
 
             free(mm);
             free(bm);
+            free(ib);
+            free(bp);
         }
 
         // Голова находилась по шву скелета, а не по высоте: центр — по

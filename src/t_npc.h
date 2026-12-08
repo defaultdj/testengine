@@ -231,7 +231,20 @@ int tnpc_head_vertices(const Mesh *meshes, int mesh_count,
 // всё, что не влезает в предел поворота головы, но не больше своего предела.
 float tnpc_body_turn(float head_yaw, float body_yaw);
 
+// Точка вращения головы — сустав головы в этом кадре, в системе модели
+// (bindPose * bm). Наружу, чтобы автотест проверял позу по числам.
 Vector3 tnpc_head_pivot(const struct TNpcModel *m);
+
+// Поза любой кости в этом кадре (bindPose * bm), в системе модели.
+Vector3 tnpc_bone_world(const struct TNpcModel *m, int bone);
+
+// Доля угла поворота головы, которую забирает шея (0..1): остальное
+// добавляет голова, в сумме — полный угол. Проверяется автотестом.
+#define TNPC_NECK_SHARE 0.35f
+
+// Повернуть скелет на угол (радианы): шея забирает свою долю, голова —
+// остаток. Именно это и проверяет автотест, поэтому функция наружу.
+void tnpc_turn_head(struct TNpcModel *m, float turn_rad);
 
 float tnpc_head_turn(float head_yaw, float body_yaw);
 

@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **17603** строк кода (`src/*.c`), **3206** строк в заголовках, **4613** строк тестов.
+Объём: **17686** строк кода (`src/*.c`), **3219** строк в заголовках, **4733** строк тестов.
 
 ---
 
@@ -34,7 +34,7 @@
 | `t_log` | 171 | маленький логгер | — |
 | `t_math` | 123 | мелкая математика: сглаживание, шум, ГСЧ | — |
 | `t_mesh` | 211 | свой загрузчик статических мешей в GPU | `t_log` |
-| `t_npc` | 1519 | люди в мире: травница, торговец | `t_log`, `t_math`, `t_render` |
+| `t_npc` | 1602 | люди в мире: травница, торговец | `t_log`, `t_math`, `t_render` |
 | `t_player` | 218 | игрок от первого лица: движение, столкновения, покачивание | `t_math` |
 | `t_props` | 105 | чтение assets/level1.props (список моделей в сцене) | `t_log`, `t_math` |
 | `t_qmap` | 693 | чтение карт TrenchBroom (формат Quake .map) | `t_log` |
@@ -393,11 +393,12 @@ float tnpc_neck_height(const Model *model);   // t_npc.h:211
 int tnpc_find_head_bone(const Model *model);   // t_npc.h:216
 int tnpc_head_vertices(const Mesh *meshes, int mesh_count, int head_bone, int bone_count, Vector3 *center, float *height);   // t_npc.h:222
 float tnpc_body_turn(float head_yaw, float body_yaw);   // t_npc.h:232
-Vector3 tnpc_head_pivot(const struct TNpcModel *m);   // t_npc.h:234
-float tnpc_head_turn(float head_yaw, float body_yaw);   // t_npc.h:236
-int tnpc_triangle_count(const TNpcSet *set);   // t_npc.h:240
-int tnpc_loaded_count(const TNpcSet *set);   // t_npc.h:243
-void tnpc_shutdown(TNpcSet *set);   // t_npc.h:245
+Vector3 tnpc_head_pivot(const struct TNpcModel *m);   // t_npc.h:236
+Vector3 tnpc_bone_world(const struct TNpcModel *m, int bone);   // t_npc.h:239
+float tnpc_head_turn(float head_yaw, float body_yaw);   // t_npc.h:249
+int tnpc_triangle_count(const TNpcSet *set);   // t_npc.h:253
+int tnpc_loaded_count(const TNpcSet *set);   // t_npc.h:256
+void tnpc_shutdown(TNpcSet *set);   // t_npc.h:258
 ```
 
 ### `t_player.h` — игрок от первого лица: движение, столкновения, покачивание
@@ -545,7 +546,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1001**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **1015**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
@@ -561,20 +562,20 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 | `[список моделей]` | `test_props()` | 466–504 | 13 |
 | `[геометрия мира]` | `test_world_geometry()` | 510–648 | 21 |
 | `[шейдеры]` | `test_shaders()` | 658–708 | 11 |
-| `[камера: пиксели лица]` | `test_cctv()` | 711–1057 | 62 |
-| `[карты TrenchBroom]` | `test_qmap()` | 1060–1323 | 31 |
-| `[взаимодействие]` | `test_interact()` | 1326–1652 | 74 |
-| `[задания]` | `test_quests()` | 1656–1717 | 23 |
-| `[диалоги]` | `test_dialogs()` | 1720–1931 | 57 |
-| `[файл диалогов]` | `test_dialogs_file()` | 1939–2005 | 4 |
-| `[сумка]` | `test_inventory()` | 2008–2102 | 40 |
-| `[здоровье и раны]` | `test_health()` | 2106–2202 | 30 |
-| `[крафт]` | `test_craft()` | 2205–2359 | 49 |
-| `[травы скопом: квест не ломается]` | `test_groups()` | 2363–2440 | 21 |
-| `[торговля]` | `test_trade()` | 2444–2543 | 39 |
-| `[звук]` | `test_audio()` | 2547–4382 | 385 |
-| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 4392–4553 | 40 |
-| `[движок: запуск и кадры]` | `test_engine_boot()` | 4555–4562 | 1 |
+| `[камера: пиксели лица]` | `test_cctv()` | 711–1177 | 76 |
+| `[карты TrenchBroom]` | `test_qmap()` | 1180–1443 | 31 |
+| `[взаимодействие]` | `test_interact()` | 1446–1772 | 74 |
+| `[задания]` | `test_quests()` | 1776–1837 | 23 |
+| `[диалоги]` | `test_dialogs()` | 1840–2051 | 57 |
+| `[файл диалогов]` | `test_dialogs_file()` | 2059–2125 | 4 |
+| `[сумка]` | `test_inventory()` | 2128–2222 | 40 |
+| `[здоровье и раны]` | `test_health()` | 2226–2322 | 30 |
+| `[крафт]` | `test_craft()` | 2325–2479 | 49 |
+| `[травы скопом: квест не ломается]` | `test_groups()` | 2483–2560 | 21 |
+| `[торговля]` | `test_trade()` | 2564–2663 | 39 |
+| `[звук]` | `test_audio()` | 2667–4502 | 385 |
+| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 4512–4673 | 40 |
+| `[движок: запуск и кадры]` | `test_engine_boot()` | 4675–4682 | 1 |
 
 Самый большой раздел — `[звук]` (385 проверок).
 

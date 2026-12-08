@@ -845,73 +845,156 @@ static void tnpc_pose_local(TNpcModel *m, float frame)
 //  Точка вращения — ШЕЯ, а не «где стоит кость головы в матрице».
 //
 //  ГДЕ БЫЛА ОШИБКА (и почему головы «становились как у змей»):
-//  за точку вращения брали перенос из готовой костяной матрицы — а там
-//  сидит inverse-bind. Для этих моделей inverse-bind головы содержит сдвиг
-//  ≈1.59 м ВНИЗ (это компенсация мировой привязки, а не положение головы).
-//  Голова начинала крутиться вокруг точки у колен: с шеей она не связана,
-//  поэтому уезжала по дуге вбок и вверх — со стороны это и есть «змеиная
-//  шея». Проверяется автотестом: вершины головы обязаны крутиться вокруг
-//  точки, которая остаётся НА МЕСТЕ.
+//  за точку вращения брали перенос готовой костяной матрицы головы. А там
+//  лежит ОТКЛОНЕНИЕ от bind-позы: bm = invert(bindPose)*поза. В позе покоя
+//  эта матрица единичная, перенос НУЛЕВОЙ — то есть точка вращения сидела
+//  в начале координат модели, у ног. Настоящая кость головы — на 1.59 м
+//  выше, поэтому голова описывала дугу радиусом полтора метра и тянула
+//  за собой шею: со стороны это и есть «змеиная шея».
+//  Проверяется автотестом: на точке вращения голова не должна двигаться.
 //
-//  Теперь точка вращения — положение кости-РОДИТЕЛЯ (шеи) у ЭТОГО
-//  человека, с учётом анимации. Шея — жёсткое звено, она не поворачивается,
-//  поэтому её точка неподвижна, и голова вращается вокруг своего основания,
-//  как у человека.
+//  ПРАВИЛЬНАЯ точка — ПОЗА КОСТИ В ЭТОМ КАДРЕ: bindPose * bm (см. ниже).
+//  У npc_herbalist.glb перенос bm головы в Idle = (0.02, −0.074, 0.04), а
+//  настоящий сустав — (0.02, 1.51, 0.08).
 //
 //  Потомство (глаза, волосы, челюсть — если экспортёр сделал их отдельными
 //  костями) получает тот же поворот СЛЕВА: поворот вокруг общей точки
 //  действует на всю жёсткую группу одинаково.
-Vector3 tnpc_head_pivot(const TNpcModel *m)
+// Поза кости в этом кадре, в системе модели: bindPose * bm.
+//
+//  Видна наружу ради теста: именно тут путались системы координат.
+Vector3 tnpc_bone_world(const TNpcModel *m, int bone)
 {
-    if (!m || m->head_bone < 0 || !m->bone_matrices) return (Vector3){ 0 };
+    if (!m || bone < 0) return (Vector3){ 0 };
 
-    int pivot_bone = (m->head_bone_parent >= 0 &&
-                      m->head_bone_parent < (int)m->model.skeleton.boneCount)
-                     ? m->head_bone_parent
-                     : m->head_bone;
+    unsigned int b = (unsigned int)bone;
 
-    const Matrix *bm = &m->bone_matrices[pivot_bone];
+    if (m->bone_matrices && m->inverse_bind &&
+        b < m->model.skeleton.boneCount)
+    {
+        Matrix bind = MatrixInvert(m->inverse_bind[b]);
+        Matrix pose = MatrixMultiply(bind, m->bone_matrices[b]);
 
-    return (Vector3){ bm->m12, bm->m13, bm->m14 };
+        return (Vector3){ pose.m12, pose.m13, pose.m14 };
+    }
+
+    if (m->model.skeleton.bindPose && b < m->model.skeleton.boneCount)
+        return m->model.skeleton.bindPose[b].translation;
+
+    return m->head_center;
 }
 
-static void tnpc_turn_head(TNpcModel *m, float turn_rad)
+Vector3 tnpc_head_pivot(const TNpcModel *m)
+{
+    if (!m || m->head_bone < 0) return (Vector3){ 0 };
+
+    unsigned int hb = (unsigned int)m->head_bone;
+
+    if (m->bone_matrices && m->inverse_bind &&
+        hb < m->model.skeleton.boneCount)
+    {
+        // Точка вращения — СУСТАВ ГОЛОВЫ В ЭТОМ КАДРЕ, в системе модели.
+        //
+        //  Поза кости (raylib и tnpc_pose_local) считается как
+        //      bm = invert(bindPose) * поза,
+        //  то есть bm — ОТКЛОНЕНИЕ от привязки. В позе покоя это единичная
+        //  матрица, и её перенос НУЛЕВОЙ. Именно его старый код брал за
+        //  точку вращения — а это пол/ноги, а не голова.
+        //
+        //  Настоящая поза кости в системе модели — это bindPose * bm.
+        //  Проверено на npc_herbalist.glb: перенос bm головы в Idle равен
+        //  (0.02, −0.074, 0.04), а настоящая позиция сустава — (0.02, 1.51,
+        //  0.08). Разница 1.59 м: голова крутилась по дуге радиусом полтора
+        //  метра, а шея тянулась — со стороны это и есть «змеиная шея».
+        //
+        //  Берём именно позу КАДРА, а не bindPose: у моделей набора голова
+        //  в Idle опущена и сдвинута на 7 см, и точка вращения по привязке
+        //  дала бы заметный сдвиг на повороте.
+        Matrix bind = MatrixInvert(m->inverse_bind[hb]);
+        Matrix pose = MatrixMultiply(bind, m->bone_matrices[hb]);
+
+        return (Vector3){ pose.m12, pose.m13, pose.m14 };
+    }
+
+    // Костей нет — берём привязку, если она есть.
+    if (m->model.skeleton.bindPose && hb < m->model.skeleton.boneCount)
+        return m->model.skeleton.bindPose[hb].translation;
+
+    // И последний запас: центр головы по вершинам (совсем без скелета).
+    return m->head_center;
+}
+
+// Повернуть поддерево скелета вокруг вертикальной оси через точку p.
+static void tnpc_twist_subtree(TNpcModel *m, int root_bone, Vector3 p, float angle)
+{
+    if (!m->bone_matrices || root_bone < 0) return;
+    if (fabsf(angle) < 1e-6f) return;
+
+    Matrix rot = MatrixMultiply(
+        MatrixMultiply(MatrixTranslate(-p.x, -p.y, -p.z), MatrixRotateY(angle)),
+        MatrixTranslate(p.x, p.y, p.z));
+
+    Matrix *bm = m->bone_matrices;
+
+    for (unsigned int b = 0; b < m->model.skeleton.boneCount; b++)
+    {
+        int cur = (int)b;
+        int guard = 0;
+        bool inside = false;
+
+        while (cur >= 0 && guard++ < 128)
+        {
+            if (cur == root_bone) { inside = true; break; }
+            cur = m->model.skeleton.bones[cur].parent;
+        }
+
+        if (inside) bm[b] = MatrixMultiply(bm[b], rot);
+    }
+}
+
+// Доля поворота, которую забирает ШЕЯ.
+//
+//  У моделей набора голова и шея — один меш (Witch_Head), и 96 вершин шеи
+//  привязаны к кости Neck намертво. Если крутить только кость Head, эти
+//  вершины стоят, а голова уезжает: шов расходится, и со стороны это
+//  читается как вытянутая шея (и как «змей», когда поверх этого голова
+//  ещё и облетала по дуге).
+//
+//  Живой человек не поворачивает голову одним суставом: шея забирает часть,
+//  и кожа/мышцы скручиваются плавно. Здесь так же: Neck берёт 35% угла
+//  целиком (поддерево с головой), Head добавляет остальные 65% — итого
+//  у головы 100%, у шеи 35%, а веса скиннинга между их матрицами дают
+//  плавный переход.
+
+void tnpc_turn_head(TNpcModel *m, float turn_rad)
 {
     if (m->head_bone < 0 || !m->bone_matrices) return;
     if (fabsf(turn_rad) < 1e-5f) return;
 
-    Matrix *bm = m->bone_matrices;
+    // Сначала шея: её поддерево включает голову, поэтому поворот шеи
+    // автоматически переносит и голову.
+    int neck = m->head_bone_parent;
 
-    // Точка вращения — шея (родитель головы), см. tnpc_head_pivot.
+    if (neck >= 0 && neck != m->head_bone)
+    {
+        Vector3 pn = tnpc_bone_world(m, neck);
+        tnpc_twist_subtree(m, neck, pn, turn_rad*TNPC_NECK_SHARE);
+
+        // Сустав головы после поворота шеи сдвинулся — считаем заново,
+        // иначе голова провернётся вокруг старого места (это тот же класс
+        // ошибки, из-за которого она облетала по дуге).
+    }
+
     Vector3 p = tnpc_head_pivot(m);
 
-    // ВНИМАНИЕ НА ПОРЯДОК. raymath считает векторы строками: v' = v*M, и
-    // MatrixMultiply(A, B) — это «сначала A, потом B». Поворот вокруг точки
-    // p записывается как «сдвинуть в начало координат, повернуть, вернуть»:
-    //     T(-p) * R * T(p)
-    // Написав наоборот, получим поворот вокруг начала координат с той же
-    // ошибкой сдвига — голова уедет вбок, а шея растянется. Для старого
-    // варианта (точка вращения на оси Y, x=z=0) ошибки не было видно, здесь
-    // кость головы смещена вперёд — стало бы видно сразу.
-    Matrix rot = MatrixMultiply(
-        MatrixMultiply(MatrixTranslate(-p.x, -p.y, -p.z), MatrixRotateY(turn_rad)),
-        MatrixTranslate(p.x, p.y, p.z));
-
-    for (unsigned int b = 0; b < m->model.skeleton.boneCount; b++)
-    {
-        // Кость принадлежит голове, если путь к корню проходит через неё.
-        int cur = (int)b;
-        int guard = 0;
-        bool is_head = false;
-
-        while (cur >= 0 && guard++ < 128)
-        {
-            if (cur == m->head_bone) { is_head = true; break; }
-            cur = m->model.skeleton.bones[cur].parent;
-        }
-
-        if (is_head) bm[b] = MatrixMultiply(bm[b], rot);
-    }
+    // Теперь сама голова: остаток угла вокруг своего сустава.
+    //
+    //  ВНИМАНИЕ НА ПОРЯДОК. raymath считает векторы строками: v' = v*M, и
+    //  MatrixMultiply(A, B) — это «сначала A, потом B». Поворот вокруг
+    //  точки p записывается как «сдвинуть в начало координат, повернуть,
+    //  вернуть»: T(-p) * R * T(p). Написав наоборот, получим поворот вокруг
+    //  начала координат — голова уедет вбок, а шея растянется.
+    tnpc_twist_subtree(m, m->head_bone, p, turn_rad*(1.0f - TNPC_NECK_SHARE));
 }
 
 // Матрицы для нормалей: транспонированная обратная от матрицы кости.
