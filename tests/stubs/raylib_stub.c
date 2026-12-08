@@ -179,6 +179,12 @@ static unsigned int g_next_gl_id = 100;
 static void *g_last_buf = NULL;
 static int   g_last_buf_bytes = 0;
 
+// Последняя заливка rlUpdateVertexBuffer (см. ниже): по ней автотест
+// проверяет, что затенение вершин реально пересчитано.
+static void *g_last_update = NULL;
+static int   g_last_update_bytes = 0;
+static int   g_last_update_count = 0;
+
 static void *g_pending_pos = NULL;
 static void *g_pending_nrm = NULL;
 static void *g_pending_uv  = NULL;
@@ -240,7 +246,26 @@ unsigned int rlLoadVertexBufferElement(const void *buffer, int size, bool dynami
 void rlEnableVertexBufferElement(unsigned int id) { (void)id; }
 void rlDisableVertexBufferElement(void) { }
 void rlUpdateVertexBuffer(unsigned int bufferId, const void *data, int dataSize, int offset)
-{ (void)bufferId; (void)data; (void)dataSize; (void)offset; }
+{
+    (void)bufferId;
+    (void)offset;
+
+    // Раньше здесь было «проглотить и забыть», и проверить пересчёт
+    // затенения (tworld_update_shadows) было нельзя: tmesh_set_colors
+    // «отрабатывал» в пустоту, а тест ставил CHECK(1).
+    //  Теперь запоминаем последнюю заливку: по ней видно, считались ли
+    //  цвета вообще и есть ли в них разброс (тень/свет), а не ровный тон.
+    if (!data || dataSize <= 0) return;
+
+    free(g_last_update);
+    g_last_update = malloc((size_t)dataSize);
+    if (g_last_update)
+    {
+        memcpy(g_last_update, data, (size_t)dataSize);
+        g_last_update_bytes = dataSize;
+        g_last_update_count++;
+    }
+}
 void rlUnloadVertexBuffer(unsigned int vboId) { (void)vboId; }
 
 // Здесь заглушка узнаёт, какому атрибуту принадлежит последний загруженный буфер.
@@ -1167,3 +1192,55 @@ RenderTexture2D LoadRenderTexture(int width, int height)
 void UnloadRenderTexture(RenderTexture2D target) { (void)target; }
 void BeginTextureMode(RenderTexture2D target) { (void)target; }
 void EndTextureMode(void) { }
+
+// --- Наблюдение за rlUpdateVertexBuffer --------------------------------------
+// Сколько раз в буферы вообще что-то заливали.
+int StubVertexUpdateCount(void)
+{
+    return g_last_update_count;
+}
+
+// Размер последней заливки в байтах (0 — заливок не было).
+int StubLastUpdateBytes(void)
+{
+    return g_last_update_bytes;
+}
+
+// Разброс альфы (затенения) в последней заливке: 0 — цвет ровный,
+// то есть тени НЕ считались. -1 — заливки не было.
+int StubLastUpdateShadeSpread(void)
+{
+    if (!g_last_update || g_last_update_bytes < 4) return -1;
+
+    int lo = 255, hi = 0;
+    for (int v = 0; v < g_last_update_bytes/4; v++)
+    {
+        int a = ((unsigned char *)g_last_update)[v*4 + 3];
+        if (a < lo) lo = a;
+        if (a > hi) hi = a;
+    }
+    return hi - lo;
+}
+
+// Максимальная альфа (затенение) в последней заливке: 255 — полностью
+// освещено, 0 — черно. -1 — заливки не было.
+int StubLastUpdateShadeMax(void)
+{
+    if (!g_last_update || g_last_update_bytes < 4) return -1;
+
+    int hi = 0;
+    for (int v = 0; v < g_last_update_bytes/4; v++)
+    {
+        int a = ((unsigned char *)g_last_update)[v*4 + 3];
+        if (a > hi) hi = a;
+    }
+    return hi;
+}
+
+void StubResetVertexUpdates(void)
+{
+    free(g_last_update);
+    g_last_update = NULL;
+    g_last_update_bytes = 0;
+    g_last_update_count = 0;
+}

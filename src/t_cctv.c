@@ -173,6 +173,25 @@ void tcctv_set_rect(TCctv *c, Rectangle box, int target_index,
     else c->name[0] = '\0';
 }
 
+// Какая доля текстуры снимка обрезается с каждой стороны.
+//
+//  Снимок берётся с запасом TCCTV_REGION_MARGIN (см. tcctv_region_for):
+//  в 32x32 попадает кусок на 25% шире квадрата. Значит рисуем не всю
+//  текстуру, а её середину — иначе пятно показывало кадр, уменьшенный в
+//  1.25 раза, и «пиксели» стояли не там, где пиксели под ними.
+//
+//  Вынесено из tcctv_draw ради автотеста: раньше тест считал эту формулу
+//  своей копией и никакого кода не касался.
+float tcctv_source_inset(void)
+{
+    float inset = 0.5f*(1.0f - 1.0f/(1.0f + TCCTV_REGION_MARGIN));
+
+    if (inset < 0.0f) inset = 0.0f;
+    if (inset > 0.45f) inset = 0.45f;
+
+    return inset;
+}
+
 void tcctv_draw(const TCctv *c)
 {
 #if defined(TENGINE_STUB_GL)
@@ -199,9 +218,7 @@ void tcctv_draw(const TCctv *c)
     // середину — ровно ту часть, что соответствует квадрату. Иначе пятно
     // показывало кадр, уменьшенный в 1.25 раза, и «пиксели» стояли не на
     // тех местах, где были пиксели под ними.
-    float inset = 0.5f*(1.0f - 1.0f/(1.0f + TCCTV_REGION_MARGIN));
-    if (inset < 0.0f) inset = 0.0f;
-    if (inset > 0.45f) inset = 0.45f;
+    float inset = tcctv_source_inset();
 
     float tw = (float)c->target.texture.width;
     float th = (float)c->target.texture.height;

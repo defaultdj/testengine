@@ -19,6 +19,7 @@
 #include "t_asset.h"
 #include "t_hud.h"
 #include "t_save.h"
+#include "t_death.h"
 #include "t_uistate.h"
 #include "t_props.h"
 #include "t_qmap.h"
@@ -228,6 +229,58 @@ static bool collide_world(const void *ctx, Vector3 pos, float radius)
 //
 //  ВАЖНО: экран загрузки сам ничего не ускоряет. Он отвечает на вопрос
 //  «игра думает или повисла» и показывает, на каком шаге она стоит.
+// День недели по игровому времени: 1 = понедельник … 7 = воскресенье.
+//  Вынесено в функцию, чтобы автотест проверял ЕЁ, а не свою копию этой
+//  формулы: раньше тест считал день недели сам и никакого кода не касался.
+// Длина игрового дня в секундах (8 минут). Одна константа на всю игру:
+// раньше 480.0f было написано в двух местах, и день недели считался дважды
+// разными строками.
+#define ENGINE_DAY_LEN 480.0f
+
+// Объявление и определение в одном месте: main() ниже по файлу, тест
+// линкуется с этим же кодом, а отдельный заголовок ради одной функции
+// заводить не хочется.
+int engine_weekday_for(float play_time);
+
+int engine_weekday_for(float play_time)
+{
+    if (play_time < 0.0f) play_time = 0.0f;
+
+    return 1 + ((int)(play_time / ENGINE_DAY_LEN) % 7);
+}
+
+// ---- Смерть игрока ---------------------------------------------------------
+//  Вынесено из кадра отдельной функцией, чтобы автотест дёргал НАСТОЯЩИЙ
+//  код смерти, а не его перепечатку в тесте: раньше тест сам закрывал
+//  сумку и проверял, что она закрылась.
+//
+//  Внутри: флаг, закрытие окон (сумка рисовалась поверх «ТЫ УМЕР», а
+//  прилавок и разговор оставляли живые обработчики), сброс прицела, звук
+//  и пометка сохранения мёртвым.
+static void engine_kill_player(TEngine *e)
+{
+    if (!e || e->dead) return;
+
+    e->dead = true;
+
+    // Закрываем всё, что было открыто (см. t_death.c — оттуда же это
+    // проверяет автотест, а не своей копией строк).
+    tdeath_close_windows(&e->interact.bag, &e->dialog, &e->trade, &e->interact);
+
+    taudio_stop_named_loop(&e->audio);
+    taudio_play(&e->audio, TSND_HURT, 0.7f);
+    TLOG_INFO("игрок умер: здоровье %.1f", e->health.hp);
+
+    // Помечаем сохранение мёртвым — иначе смерть обходилась бы
+    // перезапуском: в файле лежал бы прижизненный снимок с dead = false,
+    // и игра загрузила бы игрока живым на месте F5.
+    //
+    //  Сохранение НЕ стираем и позицию в нём не трогаем: если игрок
+    //  захочет, он сможет разобрать файл руками. Новый сейв не создаём —
+    //  если F5 ни разу не жали, помечать нечего.
+    tsave_mark_dead(e->save_path);
+}
+
 static void load_step(const char *what, float progress)
 {
     thud_loading_step(what, progress);
@@ -573,8 +626,7 @@ static bool engine_init(TEngine *e)
             {
                 e->play_time = (float)save.play_time_sec;
 
-                const float day_len = 480.0f;
-                e->weekday      = 1 + ((int)(e->play_time / day_len) % 7);
+                e->weekday      = engine_weekday_for(e->play_time);
                 e->weekday_seen = e->weekday;
             }
 
@@ -1379,22 +1431,7 @@ static void engine_frame(TEngine *e)
     //  запуске (отдельной клавиши загрузки нет), поэтому честный выход —
     //  перезапустить игру. Так каждое решение с бинтом весомо.
     if (!e->dead && e->health.hp <= 0.0f)
-    {
-        e->dead = true;
-
-        // Закрываем всё, что было открыто: сумка рисовалась ПОВЕРХ экрана
-        // смерти, а прилавок и разговор оставляли живые обработчики ввода.
-        if (e->interact.bag.open) tinv_close(&e->interact.bag);
-        if (e->dialog.open) tdialog_close(&e->dialog);
-        if (e->trade.open) ttrade_close(&e->trade);
-
-        e->interact.focused = -1;
-        e->interact.prompt[0] = '\0';
-
-        taudio_stop_named_loop(&e->audio);
-        taudio_play(&e->audio, TSND_HURT, 0.7f);
-        TLOG_INFO("игрок умер: здоровье %.1f", e->health.hp);
-    }
+        engine_kill_player(e);
 
     // Репутация растёт за сданные задания. Считаем не «когда сдали», а
     // «сколько сдано всего» — так не важно, откуда пришло событие
@@ -1568,9 +1605,8 @@ static void engine_frame(TEngine *e)
         // с поверхностью (там небо и солнце), а сейчас день нужен для привоза
         // у торговца и для будущих событий «по средам».
         {
-            const float day_len = 480.0f;   // 8 минут
             float t = e->play_time;
-            e->weekday = 1 + ((int)(t / day_len) % 7);
+            e->weekday = engine_weekday_for(t);
 
             if (e->weekday != e->weekday_seen)
             {

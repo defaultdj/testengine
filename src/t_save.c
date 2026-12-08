@@ -40,6 +40,30 @@ bool tsave_write(const char *path, const TSaveData *d)
     return true;
 }
 
+bool tsave_mark_dead(const char *path)
+{
+    if (!path || !path[0]) return false;
+
+    TSaveData d;
+
+    // Файла нет — и это нормально: значит, F5 ни разу не жали, и терять
+    // нечего. Не создаём сейв «из воздуха» с нулевой позицией.
+    if (!tsave_read(path, &d)) return false;
+
+    if (d.dead) return true;          // уже помечен, переписывать незачем
+
+    d.dead = true;
+
+    if (!tsave_write(path, &d))
+    {
+        TLOG_WARN("не смог пометить сохранение мёртвым: %s", path);
+        return false;
+    }
+
+    TLOG_INFO("сохранение помечено мёртвым: %s", path);
+    return true;
+}
+
 bool tsave_read(const char *path, TSaveData *d)
 {
     memset(d, 0, sizeof(*d));

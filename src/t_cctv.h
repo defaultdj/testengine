@@ -90,6 +90,10 @@ Rectangle tcctv_region_for(const TCctv *c, Rectangle box);
 void tcctv_set_rect(TCctv *c, Rectangle box, int target_index, const char *name, float dt);
 
 // Наложить пятно на экран. Звать ВНУТРИ BeginDrawing, ПОСЛЕ мира.
+// Доля textures, обрезаемая с каждой стороны при отрисовке пятна.
+// Проверяется автотестом — формула живёт в одном месте, а не в двух.
+float tcctv_source_inset(void);
+
 void tcctv_draw(const TCctv *c);
 
 #endif // T_CCTV_H

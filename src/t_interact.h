@@ -256,6 +256,11 @@ struct TNpcSet;
 void tinter_people_update(TInteract *in, struct TNpcSet *set,
                           Vector3 player_pos, float dt);
 
+// Текущий угол доворота головы объекта index и признак «угол уже известен».
+// Нужны автотесту: проверить, что доворот начинается с o->yaw, а не с нуля.
+float tinter_face_angle(int index);
+bool  tinter_face_known(int index);
+
 void tinter_draw_people(const TInteract *in, struct TNpcSet *set,
                         Vector3 player_pos, float dt, Camera3D cam);
 

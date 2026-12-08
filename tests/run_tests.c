@@ -19,6 +19,7 @@
 #include "t_player.h"
 #include "t_jason.h"
 #include "t_save.h"
+#include "t_death.h"
 #include "t_props.h"
 #include "t_world.h"
 #include "t_cctv.h"
@@ -581,18 +582,48 @@ static void test_world_geometry(void)
         int lc = tworld_collect_lights(&world, (Camera3D){ 0 }, lights, 4);
         CHECK(lc >= 0);
 
+        // Считаем НЕ «не упало», а «цвета действительно переписались»:
+        // раньше здесь стояли три CHECK(1), и функция могла вернуться
+        // в первой строке — тест остался бы зелёным.
+        //
+        //  Первый вызов только СОЗДАЁТ буфер цвета у мешей (его ещё нет),
+        //  поэтому считаем со второго: там уже идёт заливка в готовый VBO.
         tworld_update_shadows(&world, lights, lc);
-        CHECK(1);      // не упало и не прочитало за границей буфера
 
-        // Повторный вызов тоже: буфер переиспользуется, а не освобождается.
+        StubResetVertexUpdates();
         tworld_update_shadows(&world, lights, lc);
-        CHECK(1);
 
-        // У мира нет CPU-копий — функция обязана это пережить, а не упасть.
+        CHECK(StubVertexUpdateCount() > 0);        // в буферы что-то залили
+        CHECK(StubLastUpdateBytes() > 0);
+
+        // И заливается именно ЗАТЕНЕНИЕ: альфа не нулевая. Ноль означал бы
+        // «все вершины чернее ночи» — ровно то, что получалось, если цвет
+        // не посчитан, а буфер заполнен нулями.
+        //
+        //  Разброс здесь НЕ требуем: в комнатке 10x5 м один факел освещает
+        //  всё, и честный ответ — «всё одинаково светло».
+        int last_a = StubLastUpdateShadeMax();
+        fprintf(stderr, "  затенение после пересчёта: заливок %d, макс. альфа %d\n",
+                StubVertexUpdateCount(), last_a);
+        CHECK(last_a > 0);
+
+        // Ровный свет должен быть почти белым (255), а не серым: если альфа
+        // вдруг 30, значит тени «не посчитались», а сработал запасной тон.
+        CHECK(last_a > 200);
+
+        // Повторный вызов тоже заливает (буфер переиспользуется, а не
+        // освобождается) — и число заливок растёт.
+        int was = StubVertexUpdateCount();
+        tworld_update_shadows(&world, lights, lc);
+        CHECK(StubVertexUpdateCount() > was);
+
+        // У мира нет CPU-копий — функция обязана это пережить и НЕ заливать
+        // ничего: иначе она затирала бы чужие буферы мусором.
+        StubResetVertexUpdates();
         TWorld empty;
         memset(&empty, 0, sizeof(empty));
         tworld_update_shadows(&empty, lights, lc);
-        CHECK(1);
+        CHECK(StubVertexUpdateCount() == 0);
     }
 
     // Факелы не должны висеть в воздухе: они прижаты к стене
@@ -793,9 +824,18 @@ static void test_cctv(void)
         CHECK(fabsf((reg.x + reg.width*0.5f) - (box.x + box.width*0.5f)) < 0.01f);
         CHECK(fabsf((reg.y + reg.height*0.5f) - (box.y + box.height*0.5f)) < 0.01f);
 
-        // Та же формула отступа, что в tcctv_draw: рисуем середину снимка.
-        float inset = 0.5f*(1.0f - 1.0f/(1.0f + TCCTV_REGION_MARGIN));
+        // Отступ берём ИЗ ДВИЖКА, а не считаем своей копией формулы:
+        // раньше здесь стояла перепечатка строки из tcctv_draw, и испорти
+        // там расчёт — тест остался бы зелёным.
+        float inset = tcctv_source_inset();
         CHECK(inset > 0.0f && inset < 0.5f);
+
+        // 0.1 при запасе 0.25: середина 80% текстуры. Проверяем и связь
+        // с запасом, а не только что «число красивое».
+        // 0.1 ровно: не «примерно столько», а точное число, выведенное
+        // из запаса 0.25. Если кто-то поменяет формулу — эта строка скажет.
+        CHECK(fabsf(inset - 0.1f) < 1e-5f);
+        CHECK(inset > 0.05f && inset < 0.2f);
 
         // Проверка «на числах»: голова 80 px, область 100 px, в середину
         // текстуры 32 px попадает 32*(1-2*inset) = 25.6 px картинки, и это
@@ -1203,6 +1243,42 @@ static void test_interact(void)
     TInteract in;
     tinter_init(&in);
 
+    // ---- Доворот головы не переживает tinter_init -------------------------
+    //  face/face_ready — статика модуля, а не поля TInteract. Без сброса
+    //  второй tinter_init в одном процессе (перезагрузка уровня, серия
+    //  тестов) оставлял «угол уже известен» от прошлых объектов, и новые
+    //  люди доворачивались от ЧУЖОГО угла вместо своего o->yaw.
+    {
+        TInteract *a = malloc(sizeof(TInteract));
+        TInteract *b = malloc(sizeof(TInteract));
+        TNpcSet *set = malloc(sizeof(TNpcSet));
+
+        tinter_init(a);
+        tnpc_init(set, "assets", NULL);
+        tinter_add(a, THING_NPC, (Vector3){ 0.0f, 0.0f, 0.0f }, NULL, 0);
+        snprintf(a->objects[0].npc_role, sizeof(a->objects[0].npc_role), "нет");
+        a->objects[0].yaw = 2.0f;
+
+        CHECK(!tinter_face_known(0));        // до первого кадра угол неизвестен
+
+        // Игрок далеко — «куда смотреть» равно o->yaw.
+        tinter_people_update(a, set, (Vector3){ 0.0f, 0.0f, 50.0f }, 0.016f);
+
+        CHECK(tinter_face_known(0));
+        CHECK(fabsf(tinter_face_angle(0) - 2.0f) < 0.01f);   // старт с o->yaw
+
+        // Второй мир в том же процессе: состояние доворота должно быть
+        // сброшено, а не унаследовано от предыдущего.
+        tinter_init(b);
+        CHECK(!tinter_face_known(0));
+        CHECK(fabsf(tinter_face_angle(0)) < 0.0001f);
+
+        tnpc_shutdown(set);
+        free(set);
+        free(a);
+        free(b);
+    }
+
     // Камера стоит в (0,1.6,0) и смотрит в -Z (как игрок с yaw = 0),
     // но чуть вниз: сундук стоит НА ПОЛУ, и в него надо смотреть.
     // Раньше тест смотрел горизонтально, а старый прицел «прощал» это
@@ -1444,9 +1520,14 @@ static void test_dialogs(void)
     fprintf(stderr, "\n[диалоги]\n");
 
     const char *path = "assets/dialogs/npc.txt";
+
+    // Файл диалогов лежит в архиве рядом с тестами, поэтому его отсутствие —
+    // это НЕ «нечего проверять», а поломка: раньше здесь стоял молчаливый
+    // return, и тест зелёным проходил на пустом месте.
+    CHECK(FileExists(path));
     if (!FileExists(path))
     {
-        fprintf(stderr, "  пропуск: нет %s\n", path);
+        fprintf(stderr, "  НЕТ %s — проверять нечего, это провал\n", path);
         return;
     }
 
@@ -1606,9 +1687,13 @@ static void test_dialogs_file(void)
     fprintf(stderr, "\n[файл диалогов]\n");
 
     const char *path = "assets/dialogs/npc.txt";
+
+    // Файл есть всегда (лежит в архиве) — молчаливый пропуск здесь прятал
+    // бы поломку данных за зелёным итогом.
+    CHECK(FileExists(path));
     if (!FileExists(path))
     {
-        fprintf(stderr, "  пропуск: нет %s\n", path);
+        fprintf(stderr, "  НЕТ %s — проверять нечего, это провал\n", path);
         return;
     }
 
@@ -4046,27 +4131,55 @@ static void test_audio(void)
 //  Это регрессия на конкретную дыру: проверка !e->dead стояла только в
 //  движении, поэтому мёртвый игрок открывал сумку поверх экрана «ТЫ УМЕР»,
 //  лечился хлебом, торговал и перезаписывал сейв по F5.
+// Из main.c: день недели по игровому времени. Объявлена там же, где
+// определена (отдельного заголовка ради одной функции нет).
+int engine_weekday_for(float play_time);
+
 static void test_death_locks_world(void)
 {
     fprintf(stderr, "\n[смерть: ввод заблокирован]\n");
 
-    // 1. Сумка закрывается в момент смерти — иначе она рисуется поверх
-    //    затемнения, а в ней можно есть.
+    // 1. Смерть закрывает всё открытое — НАСТОЯЩИМ кодом движка
+    //    (tdeath_close_windows), а не его перепечаткой в тесте. Раньше
+    //    здесь стояло `if (inv.open) tinv_close(&inv);` — те же строки,
+    //    что в main.c, и удаление их из игры тест не замечал.
     {
-        TInventory inv;
+        TInteract *in = malloc(sizeof(TInteract));
+        TDialogState *dlg = malloc(sizeof(TDialogState));
+        TTrade *tr = malloc(sizeof(TTrade));
         THealth h;
 
-        tinv_init(&inv);
+        tinter_init(in);
+        tdialog_init(dlg);
+        ttrade_init(tr, "Прилавок");
         thealth_init(&h, 100.0f);
-        tinv_open(&inv);
-        CHECK(inv.open);
 
-        // «умираем»: ровно то, что делает блок смерти в main.c
+        // Открываем всё, что может быть открыто у живого игрока.
+        tinv_init(&in->bag);
+        tinv_open(&in->bag);
+        tr->open = true;
+        in->focused = 0;
+        snprintf(in->prompt, sizeof(in->prompt), "[E] поговорить");
+
+        CHECK(in->bag.open);
+        CHECK(tr->open);
+
+        // Смерть. Порядок как в кадре: сначала hp, потом реакция.
         thealth_damage(&h, 999.0f, 0);
         CHECK(h.hp <= 0.0f);
 
-        if (inv.open) tinv_close(&inv);
-        CHECK(!inv.open);
+        tdeath_close_windows(&in->bag, dlg, tr, in);
+
+        CHECK(!in->bag.open);
+        CHECK(!dlg->open);
+        CHECK(!tr->open);
+        CHECK(in->focused == -1);          // прицел сброшен
+        CHECK(in->prompt[0] == '\0');       // и подсказка тоже
+
+        tinv_close(&in->bag);
+        free(in);
+        free(dlg);
+        free(tr);
     }
 
     // 2. Мёртвый не «оживает»: при нулевом здоровье регенерация не включается,
@@ -4128,14 +4241,58 @@ static void test_death_locks_world(void)
             CHECK(!in3.dead);
             CHECK(in3.play_time_sec == 60);
         }
+
+        // ---- Пометка «умер» на живом сейве --------------------------------
+        //  Единственное место, где игра ставит dead = true, — момент смерти
+        //  (tsave_mark_dead). Позиция и время при этом НЕ меняются: это
+        //  последний прижизненный снимок.
+        {
+            TSaveData alive = { 0 };
+            alive.position = (Vector3){ 7.0f, 0.5f, -3.0f };
+            alive.play_time_sec = 900;
+            snprintf(alive.level_name, sizeof(alive.level_name), "level1");
+            CHECK(tsave_write(path, &alive));
+
+            CHECK(tsave_mark_dead(path));
+
+            TSaveData after = { 0 };
+            CHECK(tsave_read(path, &after));
+            CHECK(after.dead);                       // теперь не загрузится
+            CHECK(fabsf(after.position.x - 7.0f) < 0.001f);   // позиция цела
+            CHECK(after.play_time_sec == 900);
+
+            // Повторная пометка — не ошибка и ничего не портит.
+            CHECK(tsave_mark_dead(path));
+            CHECK(tsave_read(path, &after) && after.dead);
+
+            remove(path);
+        }
+
+        // Живого сейва нет — помечать нечего, и НОВЫЙ файл не создаётся
+        // (иначе смерть рождала бы сохранение с нулевой позицией).
+        {
+            const char *missing = "build/tests/нет-такого-сейва.json";
+            remove(missing);
+            CHECK(!tsave_mark_dead(missing));
+            CHECK(!FileExists(missing));
+            CHECK(!tsave_mark_dead(NULL));
+            CHECK(!tsave_mark_dead(""));
+        }
         CHECK_NEAR(in.position.x, 1.0f, 1e-4f);
         CHECK_NEAR(in.position.z, 3.0f, 1e-4f);
 
-        // И день недели из этого времени считается так, как ждёт игра:
-        // один игровой день — 480 с, 1234 с = 2 полных дня -> 3-й, среда
-        // (то есть привоз у торговца не отодвигается на «с нуля»).
-        int weekday = 1 + ((int)(in.play_time_sec / 480) % 7);
-        CHECK(weekday == 3);
+        // И день недели из этого времени считает ФУНКЦИЯ ДВИЖКА, а не
+        // тест своей копией формулы (раньше было именно так, и пересчёт
+        // в main.c можно было сломать, оставив тест зелёным).
+        CHECK(engine_weekday_for((float)in.play_time_sec) == 3);   // 1234 с
+
+        // Границы: 0 — понедельник, ровно сутки — вторник, конец недели.
+        CHECK(engine_weekday_for(0.0f)     == 1);
+        CHECK(engine_weekday_for(479.9f)   == 1);
+        CHECK(engine_weekday_for(480.0f)   == 2);
+        CHECK(engine_weekday_for(480.0f*6) == 7);      // воскресенье
+        CHECK(engine_weekday_for(480.0f*7) == 1);      // снова понедельник
+        CHECK(engine_weekday_for(-5.0f)    == 1);      // мусор не ломает
 
         remove(path);
     }

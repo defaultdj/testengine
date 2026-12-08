@@ -24,4 +24,13 @@ typedef struct TSaveData {
 bool tsave_write(const char *path, const TSaveData *data);
 bool tsave_read(const char *path, TSaveData *data);
 
+// Пометить существующее сохранение как сделанное мёртвым. Вызывается в
+// момент смерти: без этого смерть обходилась перезапуском — в файле
+// оставался прижизненный снимок с dead = false.
+//
+//  Позицию и время НЕ меняем (это последний прижизненный снимок), новый
+//  файл НЕ создаём: если F5 ни разу не жали, помечать нечего — возвращаем
+//  false и молчим.
+bool tsave_mark_dead(const char *path);
+
 #endif // T_SAVE_H

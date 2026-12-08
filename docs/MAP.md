@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **17433** строк кода (`src/*.c`), **3124** строк в заголовках, **4202** строк тестов.
+Объём: **17561** строк кода (`src/*.c`), **3174** строк в заголовках, **4359** строк тестов.
 
 ---
 
@@ -16,17 +16,18 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2171 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
+| `main` | 2207 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
 | `t_asset` | 294 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 698 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
-| `t_cctv` | 220 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
+| `t_cctv` | 237 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
+| `t_death` | 22 | что происходит в МОМЕНТ смерти игрока | `t_log` |
 | `t_dialog` | 705 | диалоги с NPC | `t_hud`, `t_log` |
 | `t_eye` | 294 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
 | `t_health` | 431 | здоровье, раны и заражение | `t_hud`, `t_log` |
 | `t_herb` | 457 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
 | `t_hud` | 850 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
-| `t_interact` | 1638 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
+| `t_interact` | 1667 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
 | `t_inventory` | 2082 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
 | `t_jason` | 437 | маленький JSON-парсер для сцен и сохранений | — |
 | `t_level` | 220 | карта уровня (сетка клеток) | `t_log` |
@@ -39,7 +40,7 @@
 | `t_qmap` | 693 | чтение карт TrenchBroom (формат Quake .map) | `t_log` |
 | `t_quest` | 163 | задания («принеси три пучка травы») | `t_log` |
 | `t_render` | 159 | свет, туман, шейдер мира | `t_log` |
-| `t_save` | 91 | сохранение позиции игрока (простой JSON) | `t_jason`, `t_log` |
+| `t_save` | 115 | сохранение позиции игрока (простой JSON) | `t_jason`, `t_log` |
 | `t_shaders` | 269 | GLSL-исходники, вшитые в бинарь | `t_common` |
 | `t_textures` | 680 | процедурные текстуры и загрузка своих | `t_math`, `t_log` |
 | `t_trade` | 406 | торговля: прилавок, покупка, продажа | `t_hud`, `t_log` |
@@ -91,7 +92,8 @@ bool tcctv_capture_begin(TCctv *c);   // t_cctv.h:82
 void tcctv_capture_end(TCctv *c);   // t_cctv.h:83
 Rectangle tcctv_region_for(const TCctv *c, Rectangle box);   // t_cctv.h:87
 void tcctv_set_rect(TCctv *c, Rectangle box, int target_index, const char *name, float dt);   // t_cctv.h:90
-void tcctv_draw(const TCctv *c);   // t_cctv.h:93
+float tcctv_source_inset(void);   // t_cctv.h:95
+void tcctv_draw(const TCctv *c);   // t_cctv.h:97
 ```
 
 ### `t_common.h` — общие включает/типы для всего движка
@@ -107,6 +109,10 @@ bool tconfig_apply_line(TConfig *cfg, const char *line);   // t_config.h:58
 int tconfig_write_template(char *buf, int cap);   // t_config.h:62
 void tconfig_sanitize(TConfig *cfg);   // t_config.h:65
 ```
+
+### `t_death.h` — что происходит в МОМЕНТ смерти игрока
+
+_(только типы и константы)_
 
 ### `t_demo.h` — мостик из автопрогона в движок (только для сборки make demo)
 
@@ -240,12 +246,14 @@ const char *tinter_prompt(const TInteract *in);   // t_interact.h:235
 const char *tinter_kind_name(TThingKind kind);   // t_interact.h:238
 void tinter_draw(const TInteract *in, Vector3 player_pos);   // t_interact.h:244
 void tinter_people_update(TInteract *in, TNpcSet *set, Vector3 player_pos, float dt);   // t_interact.h:256
-void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, float dt, Camera3D cam);   // t_interact.h:259
-void tinter_draw_hud(const TInteract *in);   // t_interact.h:267
-void tinter_set_npc_set(const TNpcSet *set);   // t_interact.h:276
-void tinter_draw_focus_frame(const TInteract *in, Camera3D cam);   // t_interact.h:277
-void tinter_draw_pickup_fx(const TInteract *in, Camera3D cam);   // t_interact.h:280
-void tinter_draw_sliders(const TInteract *in);   // t_interact.h:283
+float tinter_face_angle(int index);   // t_interact.h:261
+bool tinter_face_known(int index);   // t_interact.h:262
+void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, float dt, Camera3D cam);   // t_interact.h:264
+void tinter_draw_hud(const TInteract *in);   // t_interact.h:272
+void tinter_set_npc_set(const TNpcSet *set);   // t_interact.h:281
+void tinter_draw_focus_frame(const TInteract *in, Camera3D cam);   // t_interact.h:282
+void tinter_draw_pickup_fx(const TInteract *in, Camera3D cam);   // t_interact.h:285
+void tinter_draw_sliders(const TInteract *in);   // t_interact.h:288
 ```
 
 ### `t_inventory.h` — сумка: отдельное окно «как в Windows 95, но мрачное»
@@ -451,6 +459,7 @@ void trend_release_material(Material *m);   // t_render.h:84
 ```c
 bool tsave_write(const char *path, const TSaveData *data);   // t_save.h:24
 bool tsave_read(const char *path, TSaveData *data);   // t_save.h:25
+bool tsave_mark_dead(const char *path);   // t_save.h:34
 ```
 
 ### `t_textures.h` — процедурные текстуры и загрузка своих
@@ -534,36 +543,36 @@ void tworld_shutdown(TWorld *world);   // t_world.h:115
 
 ## 3. Тесты
 
-`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **929**.
+`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **965**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, строку — здесь.
 
 | метка в консоли | функция | строки | проверок |
 |---|---|---|---:|
-| `[математика]` | `test_math()` | 62–116 | 5 |
-| `[уровень]` | `test_level()` | 119–188 | 23 |
-| `[конфиг]` | `test_config()` | 191–289 | 32 |
-| `[JSON]` | `test_json()` | 292–361 | 21 |
-| `[игрок]` | `test_player()` | 364–427 | 13 |
-| `[сохранение]` | `test_save()` | 430–461 | 6 |
-| `[список моделей]` | `test_props()` | 464–502 | 13 |
-| `[геометрия мира]` | `test_world_geometry()` | 508–616 | 17 |
-| `[шейдеры]` | `test_shaders()` | 626–676 | 11 |
-| `[камера: пиксели лица]` | `test_cctv()` | 679–930 | 50 |
-| `[карты TrenchBroom]` | `test_qmap()` | 933–1196 | 31 |
-| `[взаимодействие]` | `test_interact()` | 1199–1374 | 52 |
-| `[задания]` | `test_quests()` | 1378–1439 | 23 |
-| `[диалоги]` | `test_dialogs()` | 1442–1596 | 47 |
-| `[файл диалогов]` | `test_dialogs_file()` | 1604–1666 | 3 |
-| `[сумка]` | `test_inventory()` | 1669–1763 | 40 |
-| `[здоровье и раны]` | `test_health()` | 1767–1863 | 30 |
-| `[крафт]` | `test_craft()` | 1866–2020 | 49 |
-| `[травы скопом: квест не ломается]` | `test_groups()` | 2024–2101 | 21 |
-| `[торговля]` | `test_trade()` | 2105–2204 | 39 |
-| `[звук]` | `test_audio()` | 2208–4043 | 385 |
-| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 4049–4142 | 17 |
-| `[движок: запуск и кадры]` | `test_engine_boot()` | 4144–4151 | 1 |
+| `[математика]` | `test_math()` | 63–117 | 5 |
+| `[уровень]` | `test_level()` | 120–189 | 23 |
+| `[конфиг]` | `test_config()` | 192–290 | 32 |
+| `[JSON]` | `test_json()` | 293–362 | 21 |
+| `[игрок]` | `test_player()` | 365–428 | 13 |
+| `[сохранение]` | `test_save()` | 431–462 | 6 |
+| `[список моделей]` | `test_props()` | 465–503 | 13 |
+| `[геометрия мира]` | `test_world_geometry()` | 509–647 | 21 |
+| `[шейдеры]` | `test_shaders()` | 657–707 | 11 |
+| `[камера: пиксели лица]` | `test_cctv()` | 710–970 | 52 |
+| `[карты TrenchBroom]` | `test_qmap()` | 973–1236 | 31 |
+| `[взаимодействие]` | `test_interact()` | 1239–1450 | 57 |
+| `[задания]` | `test_quests()` | 1454–1515 | 23 |
+| `[диалоги]` | `test_dialogs()` | 1518–1677 | 48 |
+| `[файл диалогов]` | `test_dialogs_file()` | 1685–1751 | 4 |
+| `[сумка]` | `test_inventory()` | 1754–1848 | 40 |
+| `[здоровье и раны]` | `test_health()` | 1852–1948 | 30 |
+| `[крафт]` | `test_craft()` | 1951–2105 | 49 |
+| `[травы скопом: квест не ломается]` | `test_groups()` | 2109–2186 | 21 |
+| `[торговля]` | `test_trade()` | 2190–2289 | 39 |
+| `[звук]` | `test_audio()` | 2293–4128 | 385 |
+| `[смерть: ввод заблокирован]` | `test_death_locks_world()` | 4138–4299 | 40 |
+| `[движок: запуск и кадры]` | `test_engine_boot()` | 4301–4308 | 1 |
 
 Самый большой раздел — `[звук]` (385 проверок).
 

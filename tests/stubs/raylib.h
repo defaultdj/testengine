@@ -527,6 +527,14 @@ void StubResetDrawCounters(void);
 // Нужны, чтобы поймать «тени не считаются»: если в шейдер ушёл NULL,
 // StubMeshColorVertices вернёт 0.
 int StubMeshColorVertices(int mesh_index);
+
+// Наблюдение за rlUpdateVertexBuffer: пересчиталось ли затенение вершин.
+// Spread == 0 значит «все вершины одинаково освещены», то есть тени нет.
+int  StubVertexUpdateCount(void);
+int  StubLastUpdateBytes(void);
+int  StubLastUpdateShadeSpread(void);
+int  StubLastUpdateShadeMax(void);
+void StubResetVertexUpdates(void);
 int StubMeshShadeSpread(int mesh_index);
 
 // Диагностика геометрии: максимальное ребро треугольника в меше (в метрах).

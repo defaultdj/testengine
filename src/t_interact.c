@@ -38,9 +38,32 @@ static const char *tinter_title_case(const char *src)
     return buf;
 }
 
+// Плавный доворот: текущий угол на игрока для каждого человека.
+// Вынесен из отрисовки в обновление, чтобы за кадр он считался ОДИН раз.
+//
+//  face_ready — «угол уже известен». Без этого массив начинался с нулей,
+//  и в первые полсекунды после запуска все головы синхронно доворачивались
+//  от 0° к своему месту, как по команде. Стартовать надо с o->yaw.
+//
+//  ГРАБЛИ: это статика модуля, а не поля TInteract, поэтому её надо явно
+//  сбрасывать в tinter_init. Без сброса второй tinter_init в одном
+//  процессе (перезагрузка уровня, серия тестов) оставлял face_ready = true
+//  от прошлых объектов, и новые люди доворачивались от ЧУЖОГО угла.
+static float face[TINTER_MAX_OBJECTS];
+static bool  face_ready[TINTER_MAX_OBJECTS];
+
 void tinter_init(TInteract *in)
 {
     if (!in) return;
+
+    // Сброс состояния доворота головы (см. комментарий у face/face_ready).
+    // Это единственное, что живёт в модуле между объектами.
+    for (int i = 0; i < TINTER_MAX_OBJECTS; i++)
+    {
+        face[i] = 0.0f;
+        face_ready[i] = false;
+    }
+
     memset(in, 0, sizeof(*in));
     in->focused = -1;
     in->last_action = -1;
@@ -1051,14 +1074,20 @@ void tinter_draw(const TInteract *in, Vector3 player_pos)
 //  ПОЧЕМУ НЕ АНИМАЦИЯ НА КАЖДОГО: клипы idle у всех травниц одни и те же
 //  (одна модель на роль). Обновляем скелет ОДИН раз за кадр в tnpc_update,
 //  а здесь только ставим матрицу. Восемь человек — одна работа.
-// Плавный доворот: текущий угол на игрока для каждого человека.
-// Вынесен из отрисовки в обновление, чтобы за кадр он считался ОДИН раз.
-//
-//  face_ready — «угол уже известен». Без этого массив начинался с нулей,
-//  и в первые полсекунды после запуска все головы синхронно доворачивались
-//  от 0° к своему месту, как по команде. Стартовать надо с o->yaw.
-static float face[TINTER_MAX_OBJECTS];
-static bool  face_ready[TINTER_MAX_OBJECTS];
+// Текущий угол доворота головы для объекта i — то, что уедет в tnpc_draw.
+// Только чтение; нужно автотесту, чтобы увидеть «доворот начался с чужого
+// угла» числами, не глядя на экран.
+float tinter_face_angle(int index)
+{
+    if (index < 0 || index >= TINTER_MAX_OBJECTS) return 0.0f;
+    return face[index];
+}
+
+bool tinter_face_known(int index)
+{
+    if (index < 0 || index >= TINTER_MAX_OBJECTS) return false;
+    return face_ready[index];
+}
 
 void tinter_people_update(TInteract *in, TNpcSet *set, Vector3 player_pos, float dt)
 {
