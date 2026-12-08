@@ -1101,15 +1101,21 @@ bool tworld_build_from_map(TWorld *world, const TQMap *map,
         // Считаем затенение прямо здесь: стены и огни уже известны.
         // Так тени попадают в геометрию один раз при сборке мира,
         // и в шейдере на пиксель тратится ноль вычислений.
-        if (vcount*4 <= (int)sizeof(col_buf))
-        {
+        //
+        // ГРАБЛИ: здесь стояло sizeof(col_buf), а col_buf — это указатель,
+        // поэтому sizeof давал 8 (размер указателя), а не размер буфера.
+        // Условие «vcount*4 <= 8» не выполнялось ни разу: затенение не
+        // считалось вообще, и на уровне из .map все стены были ровно
+        // освещены, а факелы светили сквозь преграды. Сравнивать надо
+        // с выделенным объёмом max_verts*4.
+        bool has_shadow = (vcount <= (int)max_verts);
+        if (has_shadow)
             shadow_fill_colors(pos_buf, nrm_buf, vcount, col_buf,
                                occluders, occluder_count,
                                pending, pending_light_count);
-        }
 
         TMesh mesh = tmesh_upload(pos_buf, uv_buf, nrm_buf,
-                                  (vcount*4 <= (int)sizeof(col_buf)) ? col_buf : NULL,
+                                  has_shadow ? col_buf : NULL,
                                   vcount, idx_buf, icount);
         if (mesh.vao == 0) continue;
 

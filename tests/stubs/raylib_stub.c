@@ -500,7 +500,8 @@ Mesh GenMeshPlane(float width, float length, int resX, int resZ)
 // Храним ВСЕ загруженные меши: иначе проверка смотрит только последний
 // (а баг может быть в любом — например, только в стенах).
 #define STUB_MAX_MESHES 16
-typedef struct { float *verts; float *normals; unsigned short *indices; int vcount; int icount; } KeepMesh;
+typedef struct { float *verts; float *normals; unsigned short *indices; int vcount; int icount;
+                 unsigned char *colors; int colors_bytes; } KeepMesh;
 static KeepMesh g_keep[STUB_MAX_MESHES];
 static int g_keep_count = 0;
 
@@ -520,6 +521,16 @@ static void stub_commit_pending(void)
     k->verts   = (float *)malloc((size_t)g_pending_pos_bytes);
     k->normals = (float *)calloc((size_t)vcount*3, sizeof(float));
     k->indices = (unsigned short *)malloc((size_t)g_pending_idx_count*sizeof(unsigned short));
+    // Цвета/затенение: если их не сохранить, тест не отличит «тени посчитаны»
+    // от «в шейдер ушёл NULL и всё освещено одинаково» — ровно эту ошибку
+    // (sizeof от указателя) и надо ловить.
+    k->colors = NULL;
+    k->colors_bytes = 0;
+    if (g_pending_col && g_pending_col_bytes > 0)
+    {
+        k->colors = (unsigned char *)malloc((size_t)g_pending_col_bytes);
+        if (k->colors) { memcpy(k->colors, g_pending_col, (size_t)g_pending_col_bytes); k->colors_bytes = g_pending_col_bytes; }
+    }
 
     if (k->verts && k->normals && k->indices)
     {
@@ -549,6 +560,34 @@ static void keep_free_all(void)
 void StubResetWinding(void)
 {
     keep_free_all();
+}
+
+// Сколько вершин в меше пришли С ЦВЕТОМ (затенением). 0 — в шейдер ушёл
+// не цветной буфер, то есть затенение не считалось.
+int StubMeshColorVertices(int mesh_index)
+{
+    if (mesh_index < 0 || mesh_index >= g_keep_count) return -1;
+    const KeepMesh *k = &g_keep[mesh_index];
+    if (!k->colors) return 0;
+    return k->colors_bytes/4;
+}
+
+// Разброс затенения (альфа) в меше: максимум минус минимум, 0..255.
+// Ноль означает «все вершины одинаково освещены» — тени не работают.
+int StubMeshShadeSpread(int mesh_index)
+{
+    if (mesh_index < 0 || mesh_index >= g_keep_count) return -1;
+    const KeepMesh *k = &g_keep[mesh_index];
+    if (!k->colors || k->colors_bytes < 4) return -1;
+
+    int lo = 255, hi = 0;
+    for (int v = 0; v < k->colors_bytes/4; v++)
+    {
+        int a = k->colors[v*4 + 3];
+        if (a < lo) lo = a;
+        if (a > hi) hi = a;
+    }
+    return hi - lo;
 }
 
 double StubTriangleMaxEdge(int mesh_index)

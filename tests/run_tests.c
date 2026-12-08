@@ -1020,6 +1020,11 @@ static void test_qmap(void)
             Vector3 start;
             float yaw;
 
+            // Заглушка хранит все загруженные меши подряд, а до этого места
+            // в прогоне меши уже грузились (трава, спрайты). Сбрасываем их,
+            // чтобы номера сохранённых мешей совпали с world.meshes[].
+            StubResetWinding();
+
             CHECK(tworld_build_from_map(&world, &real, &bank, &rs, "assets", false,
                                         &start, &yaw));
             CHECK(world.mesh_count > 0);
@@ -1048,6 +1053,40 @@ static void test_qmap(void)
             for (int i = 0; i < occ_count; i++)
                 if (occ[i].max.y - occ[i].min.y < 0.25f) flat++;
             CHECK(flat == 0);
+
+            // Затенение РЕАЛЬНО попадает в меши.
+            //
+            // Раньше здесь стояло условие `vcount*4 <= sizeof(col_buf)`,
+            // а col_buf — указатель: sizeof давал 8, условие было ложным
+            // всегда, и весь уровень уходил на видеокарту без цветов вершин
+            // (то есть равномерно освещённым). Ни один тест этого не видел,
+            // потому что цвета в заглушке просто не сохранялись.
+            {
+                int with_colors = 0, with_shade = 0;
+
+                for (int m = 0; m < world.mesh_count; m++)
+                {
+                    int v = StubMeshColorVertices(m);
+                    if (v > 0) with_colors++;
+                    if (v > 0 && StubMeshShadeSpread(m) > 0) with_shade++;
+                }
+
+                fprintf(stderr, "  мешей с цветом вершин: %d, из них с разным "
+                                "затенением: %d (всего %d)\n",
+                        with_colors, with_shade, world.mesh_count);
+                for (int m = 0; m < world.mesh_count; m++)
+                    fprintf(stderr, "    меш %d: вершин %d, с цветом %d, разброс %d\n",
+                            m, world.meshes[m].vertex_count,
+                            StubMeshColorVertices(m), StubMeshShadeSpread(m));
+
+                // Цвета должны быть у ВСЕХ мешей: меш без цветов = стена,
+                // которая светится ровно так же, как всё вокруг.
+                CHECK(with_colors == world.mesh_count);
+
+                // И хотя бы где-то затенение должно отличаться: в зале есть
+                // факелы и углы, ровный белый цвет означал бы «не считается».
+                CHECK(with_shade > 0);
+            }
 
             tworld_shutdown(&world);
             tqmap_free(&real);

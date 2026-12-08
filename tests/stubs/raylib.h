@@ -517,6 +517,12 @@ int  StubLoadedMeshCount(void);
 int  StubNonIndexedDraws(void);
 void StubResetDrawCounters(void);
 
+// Затенение вершин (альфа в буфере цветов) по сохранённым мешам.
+// Нужны, чтобы поймать «тени не считаются»: если в шейдер ушёл NULL,
+// StubMeshColorVertices вернёт 0.
+int StubMeshColorVertices(int mesh_index);
+int StubMeshShadeSpread(int mesh_index);
+
 // Диагностика геометрии: максимальное ребро треугольника в меше (в метрах).
 // Если треугольник "растянут" между разными стенами, ребро будет огромным.
 double StubTriangleMaxEdge(int mesh_index);
