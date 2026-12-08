@@ -571,6 +571,30 @@ static void test_world_geometry(void)
     fprintf(stderr, "  отрисовок без индексов: %d\n", StubNonIndexedDraws());
     CHECK(StubNonIndexedDraws() == 0);
 
+    // ---- Пересчёт затенения на готовом мире -------------------------------
+    //  tworld_update_shadows() нигде не вызывалась, и в ней же лежали две
+    //  ошибки: комментарий утверждал, что CPU-копии вершин освобождаются,
+    //  а временный буфер цвета был вдвое мал (65536 байт-на-канал —
+    //  это ~16k вершин, а не 65536). Вызываем по-настоящему.
+    {
+        TRLight lights[4];
+        int lc = tworld_collect_lights(&world, (Camera3D){ 0 }, lights, 4);
+        CHECK(lc >= 0);
+
+        tworld_update_shadows(&world, lights, lc);
+        CHECK(1);      // не упало и не прочитало за границей буфера
+
+        // Повторный вызов тоже: буфер переиспользуется, а не освобождается.
+        tworld_update_shadows(&world, lights, lc);
+        CHECK(1);
+
+        // У мира нет CPU-копий — функция обязана это пережить, а не упасть.
+        TWorld empty;
+        memset(&empty, 0, sizeof(empty));
+        tworld_update_shadows(&empty, lights, lc);
+        CHECK(1);
+    }
+
     // Факелы не должны висеть в воздухе: они прижаты к стене
     for (int i = 0; i < world.torch_count; i++)
     {

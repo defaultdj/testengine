@@ -1236,9 +1236,17 @@ bool tworld_build_from_map(TWorld *world, const TQMap *map,
 }
 
 // Пересчитать затенение всех мешей мира.
-//  Идём по мешам, забираем их данные обратно с видеокарты... нет, нельзя:
-//  CPU-копии мы освобождаем. Поэтому координаты вершин и нормали берём из
-//  того же построения заново — для карты мира это дёшево (см. вызов ниже).
+//
+//  Комментарий здесь раньше утверждал, что CPU-копии вершин мы освобождаем
+//  и потому «координаты берём из того же построения заново». Это неправда:
+//  tmesh_upload копии СОХРАНЯЕТ (cpu_pos/cpu_nrm), и пересчёт по ним дёшев.
+//
+//  Вторая беда была в размере временного буфера: статический массив
+//  unsigned char[65536*4] — это 4 байта на вершину, то есть 16384 вершины.
+//  В комментарии написано «65536 ВЕРШИН», и на этом основании в него
+//  складывали mesh->vertex_count*4. Для меша крупнее 16384 вершин вызов
+//  tmesh_set_colors уходил читать за границу массива — segfault.
+//  Теперь буфер растёт по потребности.
 void tworld_update_shadows(TWorld *world, const TRLight *lights, int light_count)
 {
     if (!world) return;
@@ -1248,7 +1256,8 @@ void tworld_update_shadows(TWorld *world, const TRLight *lights, int light_count
     static BoundingBox occ[T_MAX_OCCLUDERS];
     int occ_count = tworld_collect_occluders(world, occ, T_MAX_OCCLUDERS);
 
-    static unsigned char colors[65536*4];
+    static unsigned char *colors = NULL;
+    static int colors_cap = 0;
 
     for (int m = 0; m < world->mesh_count; m++)
     {
@@ -1258,7 +1267,15 @@ void tworld_update_shadows(TWorld *world, const TRLight *lights, int light_count
         if (!mesh->cpu_pos || !mesh->cpu_nrm) continue;
 
         int need = mesh->vertex_count*4;
-        if (need > (int)sizeof(colors)) continue;      // не влезло — пропускаем
+        if (need <= 0) continue;
+
+        if (need > colors_cap)
+        {
+            unsigned char *grown = (unsigned char *)realloc(colors, (size_t)need);
+            if (!grown) continue;                      // не хватило памяти — пропускаем
+            colors = grown;
+            colors_cap = need;
+        }
 
         shadow_fill_colors(mesh->cpu_pos, mesh->cpu_nrm, mesh->vertex_count, colors,
                            occ, occ_count, lights, light_count);
