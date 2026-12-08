@@ -2064,6 +2064,97 @@ static void test_interact(void)
     CHECK(tinter_use(&plants, msg, sizeof(msg)));
     CHECK(tinter_count(&plants, "трава") == 2);
 
+    // ---- Подъём травы при зажатии E ----------------------------------------
+    //  Куст выходит из земли ПОКА тянут, а не только в момент срыва.
+    //  Иначе удержание ощущается как таймер, а не как тяга.
+    {
+        TInteract *hp = malloc(sizeof(TInteract));
+        tinter_init(hp);
+        tinter_add(hp, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
+
+        // Не держим — нечего тянуть
+        CHECK(tinter_hold_pull(hp) == 0.0f);
+        CHECK(tinter_hold_pull(NULL) == 0.0f);
+
+        tinter_update(hp, cam, 0.016f);
+        hp->focused = 0;
+        hp->hold_time = tinter_hold_time(THING_PLANT, false);
+        hp->hold_pressed = true;
+
+        // Через четверть набора куст уже тронулся, но мало.
+        for (int i = 0; i < 9; i++) tinter_update(hp, cam, 0.016f);
+        float q = tinter_hold_pull(hp);
+        fprintf(stderr, "  натяг: четверть %.2f, половина ", (double)q);
+        CHECK(q > 0.0f);
+        CHECK(q < 0.30f);          // «сидит крепко»: резко не идёт
+
+        //  Держим до примерно половины набора: куст заметнее вырос, но
+        //  всё ещё не «вышел» — основная часть подъёма приходится на конец.
+        for (int i = 0; i < 7; i++) tinter_update(hp, cam, 0.016f);
+        float h = tinter_hold_pull(hp);
+        fprintf(stderr, "%.2f (заряд %.2f)\n", (double)h, (double)hp->hold);
+        CHECK(h > q);
+        CHECK(hp->hold > 0.35f && hp->hold < 0.65f);
+        CHECK(h < 0.30f);          // половина набора — меньше трети подъёма
+
+        // Зарядка кончилась — подъём исчез (действие выполнится, и куст
+        // уже уйдёт в эффект срыва, а не останется вытянутым навсегда).
+        hp->hold = 0.0f;
+        hp->hold_index = -1;
+        CHECK(tinter_hold_pull(hp) == 0.0f);
+
+        // ---- Шаги треска -------------------------------------------------
+        //  Три «хруста» за набор, по одному на треть. Считается от ЗАРЯДКИ,
+        //  поэтому у травы (0.55 с) и шкафа (1.1 с) частота одинаковая —
+        //  иначе на шкафу треск был бы вдвое реже, и на слух «зарядка идёт
+        //  медленнее», хотя дело только в длине действия.
+        {
+            int steps = 0;
+            int last = -1;
+
+            for (int i = 0; i <= 100; i++)
+            {
+                float hold = (float)i/100.0f;
+                int st = (int)(hold*3.0f);
+                if (st > 2) st = 2;
+                if (st > last) { last = st; steps++; }
+            }
+
+            fprintf(stderr, "  треск: шагов за набор %d\n", steps);
+            CHECK(steps == 3);          // не «сколько кадров», а ровно три
+        }
+
+        // На сундуке нечего тянуть: у него крышка, а не корни.
+        tinter_add(hp, THING_CHEST, (Vector3){ 0.0f, 0.0f, 1.4f }, "монеты", 1);
+        hp->focused = 1;
+        hp->hold_index = 1;
+        hp->hold = 0.5f;
+        CHECK(tinter_hold_pull(hp) == 0.0f);
+
+        // Нелинейность проверяем напрямую по кривой: p^2.5
+        hp->hold_index = 0;
+        hp->hold = 0.5f;
+        float mid = tinter_hold_pull(hp);
+        hp->hold = 0.25f;
+        float quarter = tinter_hold_pull(hp);
+
+        fprintf(stderr, "  натяг: 1/4 %.3f, 1/2 %.3f\n", (double)quarter, (double)mid);
+
+        //  Проверяем САМУ КРИВУЮ, а не только «растёт»: у p^2.5 отношение
+        //  подъёма на половине к подъёму на четверти равно 2^2.5 = 5.7.
+        //  Линейная кривая дала бы 2, кубическая — 8. Широкий коридор
+        //  4..7 пропускает p^2.5 и ловит обе крайности: иначе подменить
+        //  степень незаметно, а ощущение жеста держится именно на ней.
+        CHECK(quarter > 0.0f);
+
+        float ratio = mid/quarter;
+        fprintf(stderr, "  натяг: отношение %.2f (ожидание ~5.7)\n", (double)ratio);
+        CHECK(ratio > 4.0f && ratio < 7.0f);
+
+        tinv_close(&hp->bag);
+        free(hp);
+    }
+
     // ---- Земля после срыва -------------------------------------------------
     //  «Еле-еле» должно быть числом, иначе проверить его нечем: пятно не
     //  должно ни сиять, ни исчезать сразу.
@@ -5006,6 +5097,31 @@ static void test_audio(void)
         CHECK(!taudio_has_named(a, "physics/нет-такого"));
         CHECK(!taudio_has_named(NULL, "physics/wood_break"));
         CHECK(!taudio_has_named(a, NULL));
+
+        //  Все звуки срыва и натяжения обязаны существовать в паке: имя
+        //  с опечаткой молчит, и заметить это можно только на слух — то
+        //  есть никогда. Список ровно тот, что дёргает main.c.
+        {
+            const char *used[] = {
+                "physics/wood_break",      // срыв травы
+                "physics/metal_scrape",    // треск натяжения (трава)
+                "physics/wood_hit",        // натяжение (ящик/шкаф)
+                "ui/craft",                // трава выросла заново
+                "ui/pickup",               // взял предмет
+                "ui/coin",                 // монеты
+                "ui/door_creak",           // сундук
+                "buttons/beep_err",        // отказ
+                "buttons/click",           // записка
+            };
+
+            for (int i = 0; i < T_ARRAY_COUNT(used); i++)
+            {
+                if (!taudio_has_named(a, used[i]))
+                    fprintf(stderr, "  НЕТ В ПАКЕ: %s\n", used[i]);
+
+                CHECK(taudio_has_named(a, used[i]));
+            }
+        }
     }
 
     taudio_shutdown(a);

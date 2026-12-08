@@ -77,7 +77,8 @@ void tinter_init(TInteract *in)
     in->hold_index = -1;       // и держать пока нечего
     in->pluck_index = -1;
     in->day = 1;
-    in->day_time = 0.0f;      // и срывать нечего
+    in->day_time = 0.0f;
+    in->hold_creaks = 0;      // и срывать нечего
     tinv_init(&in->bag);
     in->bag.ui_state_path[0] = '\0';   // тесты и «без файлов» — не пишем
 }
@@ -148,6 +149,29 @@ float tinter_scar_alpha(const TInterObject *o)
     if (s > 1.0f) s = 1.0f;
 
     return 0.45f*s*s;      // гаснет не линейно: сначала чуть видно, потом нет
+}
+
+//  Насколько куст уже вытянут из земли за время удержания.
+//
+//  Кривая не линейная: в начале трава сидит крепко и почти не идёт, к концу
+//  сдаётся и выходит быстро. Так нажатие ощущается как «тяну, тяну — поддалось»,
+//  а не как «полоска заполнилась». Степень 2.5 подобрана по ощущению:
+//  на середине прохождения видно примерно шестую часть подъёма, и именно
+//  поэтому последний рывок читается как «поддалось».
+float tinter_hold_pull(const TInteract *in)
+{
+    if (!in) return 0.0f;
+    if (in->hold_index < 0 || in->hold <= 0.0f) return 0.0f;
+
+    if (in->hold_index >= in->object_count) return 0.0f;
+
+    const TInterObject *o = &in->objects[in->hold_index];
+    if (o->kind != THING_PLANT) return 0.0f;      // у сундука нечего тянуть
+
+    float p = in->hold;
+    if (p > 1.0f) p = 1.0f;
+
+    return p*p*sqrtf(p);          // p^2.5 без powf: корень уже есть в math.h
 }
 
 // Строка действия на рамке: «[E] сорвать», «[E] поговорить» и т.д.
@@ -647,6 +671,7 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             if (in->hold > 0.0f) in->hold_aborts++;
             in->hold = 0.0f;
             in->hold_index = -1;
+            in->hold_creaks = 0;
         }
         else if (in->hold_index >= 0 && target < 0)
         {
@@ -654,6 +679,7 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             if (in->hold > 0.0f) in->hold_aborts++;
             in->hold = 0.0f;
             in->hold_index = -1;
+            in->hold_creaks = 0;
         }
 
         if (in->hold_pressed && target >= 0 && in->hold_time > 0.0f)
@@ -662,6 +688,7 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             {
                 in->hold_index = target;
                 in->hold = 0.0f;
+                in->hold_creaks = 0;
             }
 
             in->hold += dt/in->hold_time;

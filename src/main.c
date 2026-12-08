@@ -91,6 +91,8 @@ typedef struct TEngine {
     float       play_time;
     int         weekday;          // день недели в игре: 1 = Пн … 7 = Вс
     int         weekday_seen;     // какой день уже обработали (привоз)
+    int         grew_quiet;       // сколько дней подряд не звучал рост травы
+                                  // (чтобы шорох не повторялся каждую минуту)
 
     char        root_dir[1024];     // где лежат config.ini и assets/
     char        level_path[1200];
@@ -1206,6 +1208,48 @@ static void handle_input(TEngine *e)
 
         e->interact.hold_pressed = can_hold && IsKeyDown(KEY_E);
 
+        // ---- Звук натяжения ---------------------------------------------
+        //  Пока держишь E на траве, слышно, как она идёт из земли: три
+        //  коротких «хруста», по одному на каждую треть набора. Это не
+        //  украшение — звук говорит «идёт», не заставляя смотреть на
+        //  полоску под рамкой.
+        //
+        //  Шаг привязан к НАБРАННОЙ зарядке, а не к секундам: у травы
+        //  (0.55 с) и шкафа (1.10 с) треск идёт с одинаковой частотой
+        //  «на треть», иначе на шкафу он был бы вдвое реже.
+        if (e->interact.hold_index >= 0 && e->interact.hold > 0.0f)
+        {
+            int step = (int)(e->interact.hold*3.0f);      // 0,1,2
+            if (step > 2) step = 2;
+
+            if (step > e->interact.hold_creaks)
+            {
+                e->interact.hold_creaks = step;
+
+                //  Тон ползёт вверх: чем ближе к срыву, тем выше и звонче.
+                //  Так на слух понятно, что осталось немного, — без шкалы.
+                float rise = 1.0f + 0.10f*(float)step;
+
+                const TInterObject *ho = &e->interact.objects[e->interact.hold_index];
+
+                if (ho->kind == THING_PLANT)
+                {
+                    if (!taudio_play_named(&e->audio, "physics/metal_scrape", 1.6f*rise, 0.14f))
+                        taudio_play(&e->audio, TSND_PICKUP, 1.4f*rise);
+                }
+                else
+                {
+                    //  Ящик/шкаф: глухой скрип дерева, а не «трава».
+                    if (!taudio_play_named(&e->audio, "physics/wood_hit", 0.72f*rise, 0.13f))
+                        taudio_play(&e->audio, TSND_PICKUP, 0.8f*rise);
+                }
+            }
+        }
+        else
+        {
+            e->interact.hold_creaks = 0;
+        }
+
         // Время набора зависит от того, на что смотрим. Считаем ДО
         // tinter_update (в main.c он выше), поэтому ставим прямо здесь:
         // на следующем кадре зарядка уже пойдёт с правильной скоростью.
@@ -1664,7 +1708,51 @@ static void engine_frame(TEngine *e)
                 float in_day = fmodf(e->play_time, day_len);
                 if (in_day < 0.0f) in_day += day_len;
 
+                //  Звук роста: трава выросла заново — значит, пока мы не
+                //  смотрели, что-то изменилось. Тихий шорох в первый день
+                //  после смены, и не чаще раза в день: иначе он превращается
+                //  в будильник, который слышно с другого конца двора.
+                int before_used = 0;
+                for (int i = 0; i < e->interact.object_count; i++)
+                {
+                    const TInterObject *o = &e->interact.objects[i];
+                    if (o->kind == THING_PLANT && o->used) before_used++;
+                }
+
                 tinter_set_day(&e->interact, e->weekday, in_day);
+
+                int after_used = 0;
+                for (int i = 0; i < e->interact.object_count; i++)
+                {
+                    const TInterObject *o = &e->interact.objects[i];
+                    if (o->kind == THING_PLANT && o->used) after_used++;
+                }
+
+                if (after_used < before_used)
+                {
+                    //  Рост слышно, только если рядом с игроком — шорох из
+                    //  другого зала был бы подсказкой из ниоткуда.
+                    bool near = false;
+
+                    for (int i = 0; i < e->interact.object_count; i++)
+                    {
+                        const TInterObject *o = &e->interact.objects[i];
+                        if (o->kind != THING_PLANT || o->used) continue;
+
+                        if (Vector3Distance(o->position, e->player.position) < 9.0f)
+                        { near = true; break; }
+                    }
+
+                    if (near && e->grew_quiet <= 0)
+                    {
+                        if (!taudio_play_named(&e->audio, "ui/craft", 0.55f, 0.16f))
+                            taudio_play(&e->audio, TSND_PICKUP, 0.6f);
+
+                        e->grew_quiet = 1;      // не чаще раза в день
+                    }
+                }
+
+                if (e->weekday != e->weekday_seen) e->grew_quiet = 0;
             }
         }
 

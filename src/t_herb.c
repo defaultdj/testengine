@@ -408,7 +408,10 @@ TPluckLook therb_pluck_look(float t)
 //
 //  pluck — прогресс эффекта срыва (0..1) или отрицательное, если этот куст
 //  сейчас не срывают.
-static void herb_draw_one(const TInterObject *o, float time, float pluck)
+//
+//  pull — насколько куст вытянут ЗАРЯДКОЙ (0..1, пока держат E): трава
+//  выходит из земли постепенно, ещё до того, как её вырвали.
+static void herb_draw_one(const TInterObject *o, float time, float pluck, float pull)
 {
     if (!g_herb_mesh_ready || !g_herb_shader_ready) return;
 
@@ -431,6 +434,16 @@ static void herb_draw_one(const TInterObject *o, float time, float pluck)
     // Эффект срыва поверх обычного покачивания.
     Vector3 base = o->base;
     float alpha = 1.0f;
+
+    //  ЗАРЯДКА (держат E): куст выходит из земли, а не стоит и ждёт таймер.
+    //  Растягиваем по высоте и приподнимаем — как будто его тянут вверх.
+    //  Дрожь растёт вместе с натяжением: перед рывком трава «ходит ходуном».
+    if (pull > 0.0f && !o->used)
+    {
+        h    *= 1.0f + 0.10f*pull;             // чуть вытянулся
+        base.y += 0.16f*h0*pull;               // и вышел из земли
+        sway += 0.05f*pull*sinf(time*34.0f);    // дрожь натяжения
+    }
 
     if (pluck > 0.0f)
     {
@@ -669,7 +682,10 @@ void therb_draw(const TInteract *in, float time)
 
         float pluck = (tinter_pluck_index(in) == i) ? tinter_pluck_progress(in) : -1.0f;
 
-        herb_draw_one(o, time, pluck);
+        //  Подъём от зарядки — только на том кусте, который заряжают.
+        float pull = (in->hold_index == i) ? tinter_hold_pull(in) : 0.0f;
+
+        herb_draw_one(o, time, pluck, pull);
     }
 
     rlEnableBackfaceCulling();
