@@ -74,8 +74,115 @@ void tinter_init(TInteract *in)
     in->last_action = -1;
     in->frame_index = -1;
     in->frame_ghost = -1;      // «последней цели» ещё не было: уходить нечему
+    in->hold_index = -1;       // и держать пока нечего
     tinv_init(&in->bag);
     in->bag.ui_state_path[0] = '\0';   // тесты и «без файлов» — не пишем
+}
+
+// Сколько секунд надо держать E на объекте этого вида (0 — не надо держать).
+//
+//  Записка и дверь удержания не требуют: читать и открывать — мгновенно.
+//  Человек тоже: разговор начинается по нажатию, а не по нажатию с нажимом.
+float tinter_hold_time(TThingKind kind, bool used)
+{
+    // Уже пустой/сорванный объект держать незачем: это отказ, он должен
+    // щёлкнуть сразу, а не заставлять игрока ждать секунду ради «пусто».
+    if (used) return 0.0f;
+
+    switch (kind)
+    {
+        case THING_PLANT:   return TINTER_HOLD_PLANT;
+        case THING_CHEST:   return TINTER_HOLD_CHEST;
+        case THING_CABINET: return TINTER_HOLD_CABINET;
+        default:            return 0.0f;
+    }
+}
+
+// Строка действия на рамке: «[E] сорвать», «[E] поговорить» и т.д.
+//
+//  Вынесено из отрисовки, чтобы это можно было ПРОВЕРИТЬ: пока строка
+//  собиралась внутри tinter_draw_focus_frame, ни один тест не замечал,
+//  что причина недоступности перестала выводиться — ровно так же, как
+//  раньше не замечалось решение «рисовать ли рамку вообще».
+void tinter_frame_action_text(const TInterObject *o, char *out, int cap)
+{
+    if (!out || cap <= 0) return;
+
+    out[0] = '\0';
+    if (!o) return;
+
+    // Недоступно — на рамке ПРИЧИНА, а не обещание нажать.
+    char deny[48];
+
+    if (tinter_unavailable_reason(o, deny, sizeof(deny)))
+    {
+        snprintf(out, cap, "%s", deny);
+        return;
+    }
+
+    if (o->kind == THING_PLANT)
+        snprintf(out, cap, "[E] сорвать");
+    else if (o->kind == THING_CHEST)
+        snprintf(out, cap, "[E] открыть");
+    else if (o->kind == THING_CABINET)
+        snprintf(out, cap, "[E] обыскать");
+    else if (o->kind == THING_NOTE)
+        snprintf(out, cap, "[E] прочитать");
+    else if (o->kind == THING_DOOR)
+        snprintf(out, cap, "[E] дверь");
+    else if (o->kind == THING_NPC)
+        snprintf(out, cap, o->shop[0] ? "[E] торговать" : "[E] поговорить");
+}
+
+// Почему объект сейчас недоступен. Пусто — доступен.
+//
+//  Раньше «нельзя» показывалось ТОЛЬКО после нажатия: игрок жал E, получал
+//  «пусто» и шёл дальше. Теперь причина видна ДО нажатия, прямо на рамке:
+//  приглушённый контур + строка вместо действия. Это тот же принцип, что
+//  с подсказкой у торговца: текст обязан называть то, что произойдёт.
+bool tinter_unavailable_reason(const TInterObject *o, char *out, int cap)
+{
+    // out может быть NULL (рамке иногда нужен только ответ «да/нет») —
+    // писать в него нельзя, но ответ вернуть обязаны.
+    if (out && cap > 0) out[0] = '\0';
+    if (!o) return false;
+
+    const char *why = NULL;
+
+    switch (o->kind)
+    {
+        case THING_PLANT:
+            if (o->used) why = o->regrow_timer > 1.0f
+                             ? "ещё растёт"
+                             : "уже сорвано";
+            break;
+
+        case THING_CHEST:
+            if (o->used) why = "пусто";
+            break;
+
+        case THING_CABINET:
+            if (o->used) why = "уже обыскано";
+            break;
+
+        //  Дверь СЮДА не попадает намеренно: в этом движке она открывается
+        //  и закрывается по нажатию (см. tinter_use, THING_DOOR), и
+        //  объявлять её «запертой» значило бы соврать в подсказке. Первая
+        //  версия этой функции так и делала — поймал тест.
+
+
+        case THING_NPC:
+            if (!o->dialog[0]) why = "молчит";
+            break;
+
+        default: break;
+    }
+
+    if (!why) return false;
+
+    if (out && cap > 0) snprintf(out, cap, "%s", why);
+
+    return true;
 }
 
 const char *tinter_kind_name(TThingKind kind)
@@ -449,6 +556,64 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
         if (in->frame_morph > 1.0f) in->frame_morph = 1.0f;
     }
 
+    // ---- Удержание ---------------------------------------------------------
+    //
+    //  Зарядка набирается, пока клавиша держится (in->hold_pressed выставляет
+    //  main.c), и выдыхается, когда её отпустили. Всё состояние — на объекте,
+    //  где зарядка началась: сменил цель — заряд обнулился.
+    //
+    //  Почему не таймером в main.c: тогда «отпустил», «сменил цель» и
+    //  «объект изменился» пришлось бы ловить в трёх местах, и одно из них
+    //  забылось бы.
+    {
+        const TInterObject *foc = tinter_focused(in);
+        int target = foc ? in->focused : -1;
+
+        if (in->hold_index >= 0 &&
+            (target != in->hold_index || in->frame_timer > 0.0f))
+        {
+            // Ушли с объекта или действие уже случилось — зарядка в ноль.
+            if (in->hold > 0.0f) in->hold_aborts++;
+            in->hold = 0.0f;
+            in->hold_index = -1;
+        }
+        else if (in->hold_index >= 0 && target < 0)
+        {
+            // Смотрим в пустоту — держать нечего.
+            if (in->hold > 0.0f) in->hold_aborts++;
+            in->hold = 0.0f;
+            in->hold_index = -1;
+        }
+
+        if (in->hold_pressed && target >= 0 && in->hold_time > 0.0f)
+        {
+            if (in->hold_index != target)
+            {
+                in->hold_index = target;
+                in->hold = 0.0f;
+            }
+
+            in->hold += dt/in->hold_time;
+
+            if (in->hold >= 1.0f)
+            {
+                in->hold = 1.0f;
+                in->hold_full = true;      // main.c выполнит действие и сбросит
+            }
+        }
+        else if (!in->hold_pressed && in->hold_index >= 0)
+        {
+            in->hold -= dt*TINTER_HOLD_RELEASE;
+
+            if (in->hold <= 0.0f)
+            {
+                in->hold = 0.0f;
+                in->hold_index = -1;
+                in->hold_aborts++;
+            }
+        }
+    }
+
     // Микроанимации затухают сами: нажатие — 120 мс, вспышка — 180 мс,
     // дрожь — 60 мс. Ни одно из этих чисел не должно остаться на экране:
     // «застывшая» реакция читается как поломка.
@@ -689,10 +854,11 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             default: break;
         }
 
-        if (o->kind == THING_CHEST && !o->used)
-            snprintf(in->prompt, sizeof(in->prompt), "[E] открыть сундук");
-        else if (o->kind == THING_PLANT)
-            snprintf(in->prompt, sizeof(in->prompt), "[E] %s", verb);
+        //  Если действие требует удержания — так и пишем. «[E] сорвать» и
+        //  «[E] держать — сорвать» — разные обещания, и второе не даёт
+        //  игроку щёлкнуть и удивиться, почему ничего не вышло.
+        if (tinter_hold_time(o->kind, o->used) > 0.0f)
+            snprintf(in->prompt, sizeof(in->prompt), "[E] держать — %s", verb);
         else
             snprintf(in->prompt, sizeof(in->prompt), "[E] %s", verb);
     }
@@ -1589,18 +1755,15 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
     char action[96];
     action[0] = '\0';
 
-    if (o->kind == THING_PLANT)
-    {
-        if (o->used) snprintf(action, sizeof(action), "ещё растёт");
-        else         snprintf(action, sizeof(action), "[E] сорвать");
-    }
-    else if (o->kind == THING_CHEST)
-        snprintf(action, sizeof(action), o->used ? "пусто" : "[E] открыть");
-    else if (o->kind == THING_CABINET)
-        snprintf(action, sizeof(action), o->used ? "пусто" : "[E] обыскать");
-    else if (o->kind == THING_NOTE) snprintf(action, sizeof(action), "[E] прочитать");
-    else if (o->kind == THING_DOOR) snprintf(action, sizeof(action), "[E] дверь");
-    else if (o->kind == THING_NPC)  snprintf(action, sizeof(action), o->shop[0] ? "[E] торговать" : "[E] поговорить");
+    // ---- Статус «недоступно» -----------------------------------------------
+    //
+    //  Раньше «нельзя» игрок узнавал ТОЛЬКО после нажатия: жал E, получал
+    //  «пусто». Теперь причина видна до нажатия, вместо строки действия.
+    //  Рамка при этом гаснет, а не горит обещанием.
+    char deny[48];
+    bool unavailable = tinter_unavailable_reason(o, deny, sizeof(deny));
+
+    tinter_frame_action_text(o, action, sizeof(action));
 
     const char *title = o->title[0] ? o->title : o->name;
 
@@ -1667,7 +1830,13 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
         caption.y += (1.0f - ta)*6.0f*ui*(above ? 1.0f : -1.0f);
     }
 
-    float arm   = (8.0f + 8.0f*(ap > 1.0f ? 1.0f : ap))*ui;
+    // Зарядка действия: рамка «напрягается» — уголки подрастают на треть,
+    // пока идёт удержание. Скачок маленький, но вместе с полоской читается
+    // как «сейчас что-то будет».
+    float hold = (in->hold_index >= 0) ? in->hold : 0.0f;
+    if (hold > 1.0f) hold = 1.0f;
+
+    float arm   = (8.0f + 8.0f*(ap > 1.0f ? 1.0f : ap))*ui*(1.0f + 0.30f*hold);
     // Толщина от высоты экрана: 720p → 1, 1080p → 2, 1440p → 3.
     float thick = fmaxf(1.0f, roundf(ui));
 
@@ -1681,7 +1850,21 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
 
     frame_col.a = (unsigned char)(frame_col.a*fade);
 
+    // Недоступное — приглушённый контур: не «светится», но и не исчезает.
+    // Без этого игрок не понимал, что рамка вообще что-то нашла.
+    if (unavailable)
+    {
+        frame_col = (Color){ (unsigned char)(frame_col.r*0.62f),
+                             (unsigned char)(frame_col.g*0.62f),
+                             (unsigned char)(frame_col.b*0.66f),
+                             (unsigned char)(frame_col.a*0.72f) };
+    }
+
     thud_draw_corner_frame(r, frame_col, thick, arm);
+
+    // Полоска заряда — ПОСЛЕ рамки, но ДО подписи: она часть рамки, а не
+    // отдельное окно.
+    thud_draw_hold_progress(r, hold, frame_col, ui);
 
     // Подпись рисуется ровно там, где её уже посчитали. Каскад (название
     // раньше действий) остаётся: альфы разные.

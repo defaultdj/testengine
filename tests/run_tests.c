@@ -1593,6 +1593,222 @@ static void test_interact(void)
     CHECK(tinter_prompt(&in)[0] != '\0');
     fprintf(stderr, "  подсказка: '%s'\n", tinter_prompt(&in));
 
+    // ---- Удержание E: действие набирается, а не щёлкает --------------------
+    //  Числа берём из tinter_hold_time (боевая функция), а не из литералов:
+    //  поменяются времена — тест поедет за ними, а не начнёт врать.
+    {
+        CHECK(fabsf(tinter_hold_time(THING_PLANT, false) - 0.55f) < 1e-4f);
+        CHECK(fabsf(tinter_hold_time(THING_CHEST, false) - 0.45f) < 1e-4f);
+        CHECK(fabsf(tinter_hold_time(THING_CABINET, false) - 1.10f) < 1e-4f);
+
+        // Мгновенные: записка, дверь, человек и всё, что уже пусто.
+        CHECK(tinter_hold_time(THING_NOTE, false) == 0.0f);
+        CHECK(tinter_hold_time(THING_DOOR, false) == 0.0f);
+        CHECK(tinter_hold_time(THING_NPC, false) == 0.0f);
+        CHECK(tinter_hold_time(THING_PLANT, true) == 0.0f);   // отказ — сразу
+        CHECK(tinter_hold_time(THING_CHEST, true) == 0.0f);
+
+        // Шкаф держится дольше сундука: «порыться» — это не «открыть».
+        CHECK(tinter_hold_time(THING_CABINET, false) >
+              tinter_hold_time(THING_CHEST, false));
+    }
+
+    //  Причина недоступности: игрок должен узнать «нельзя» ДО нажатия,
+    //  а не после. Проверяем боевую функцию, которой рисуется рамка.
+    {
+        TInteract *u = malloc(sizeof(TInteract));
+        tinter_init(u);
+
+        char why[48];
+
+        // Свежая трава доступна — причины нет.
+        tinter_add(u, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
+        CHECK(!tinter_unavailable_reason(&u->objects[0], why, sizeof(why)));
+        CHECK(why[0] == '\0');
+
+        // Сорвали — причина есть, и она про рост, а не «пусто».
+        tinter_update(u, cam, 0.016f);
+        u->focused = 0;
+        char msg[192];
+        CHECK(tinter_use(u, msg, sizeof(msg)));
+        CHECK(tinter_unavailable_reason(&u->objects[0], why, sizeof(why)));
+        CHECK(strstr(why, "растёт") != NULL || strstr(why, "сорвано") != NULL);
+        fprintf(stderr, "  причина: '%s'\n", why);
+
+        // И на РАМКЕ тоже причина, а не «[E] сорвать»: строка действия
+        // собирается отдельной функцией именно для того, чтобы это
+        // проверялось — внутри отрисовки такой тест был невозможен.
+        char act[96];
+        tinter_frame_action_text(&u->objects[0], act, sizeof(act));
+        fprintf(stderr, "  на рамке: '%s'\n", act);
+        CHECK(strstr(act, "растёт") != NULL || strstr(act, "сорвано") != NULL);
+        CHECK(strstr(act, "[E]") == NULL);        // не обещаем нажатие
+
+        // Для доступного — обычное обещание с клавишей.
+        TInteract *ok = malloc(sizeof(TInteract));
+        tinter_init(ok);
+        tinter_add(ok, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
+        tinter_frame_action_text(&ok->objects[0], act, sizeof(act));
+        CHECK(!strcmp(act, "[E] сорвать"));
+        tinv_close(&ok->bag);
+        free(ok);
+
+        // Пустой сундук — «пусто».
+        tinter_add(u, THING_CHEST, (Vector3){ 0.0f, 0.0f, 1.4f }, "монеты", 2);
+        u->objects[1].used = true;
+        CHECK(tinter_unavailable_reason(&u->objects[1], why, sizeof(why)));
+        CHECK(!strcmp(why, "пусто"));
+
+        //  Дверь в этом движке открывается — объявлять её «запертой»
+        //  значило бы соврать. Первая версия функции так и делала.
+        tinter_add(u, THING_DOOR, (Vector3){ 0.0f, 0.0f, 2.4f }, "", 0);
+        CHECK(!tinter_unavailable_reason(&u->objects[2], why, sizeof(why)));
+
+        // Человек без разговора — «молчит», с разговором — доступен.
+        tinter_add(u, THING_NPC, (Vector3){ 0.0f, 0.0f, 3.0f }, "", 0);
+        CHECK(tinter_unavailable_reason(&u->objects[3], why, sizeof(why)));
+        CHECK(!strcmp(why, "молчит"));
+        snprintf(u->objects[3].dialog, sizeof(u->objects[3].dialog), "торговец");
+        CHECK(!tinter_unavailable_reason(&u->objects[3], why, sizeof(why)));
+
+        // NULL не роняет: рамка зовёт это каждый кадр.
+        CHECK(!tinter_unavailable_reason(NULL, why, sizeof(why)));
+
+        // И без буфера причины (out = NULL) ответ обязан возвращаться:
+        // в первой версии функция писала в NULL-проверку и врала «доступен».
+        CHECK(tinter_unavailable_reason(&u->objects[0], NULL, 0));
+
+        tinv_close(&u->bag);
+        free(u);
+    }
+
+    //  Подсказка обязана предупредить, что действие надо ДЕРЖАТЬ.
+    {
+        TInteract *p = malloc(sizeof(TInteract));
+        tinter_init(p);
+
+        tinter_add(p, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
+        tinter_update(p, cam, 0.016f);
+
+        fprintf(stderr, "  подсказка у травы: '%s'\n", tinter_prompt(p));
+        CHECK(strstr(tinter_prompt(p), "держать") != NULL);
+
+        // У записки удержания нет — и слова «держать» быть не должно.
+        TInteract *n = malloc(sizeof(TInteract));
+        tinter_init(n);
+        tinter_add(n, THING_NOTE, (Vector3){ 0.0f, 0.0f, -1.1f }, "", 0);
+        tinter_update(n, cam, 0.016f);
+        CHECK(strstr(tinter_prompt(n), "держать") == NULL);
+
+        tinv_close(&p->bag); free(p);
+        tinv_close(&n->bag); free(n);
+    }
+
+    //  Набор зарядки: 0.55 с травы должны набраться за 0.55 с, а не за
+    //  один кадр. Проверяем время по кадрам, как в жизни.
+    {
+        TInteract *h = malloc(sizeof(TInteract));
+        tinter_init(h);
+
+        int grass = tinter_add(h, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
+        CHECK(grass == 0);
+
+        tinter_update(h, cam, 0.016f);
+        CHECK(h->focused == grass);
+
+        h->hold_time = tinter_hold_time(THING_PLANT, false);
+        h->hold_pressed = true;
+
+        // 0.2 с — зарядка ещё не дошла, действие НЕ случилось.
+        for (int i = 0; i < 12; i++) tinter_update(h, cam, 0.016f);
+        CHECK(h->hold > 0.2f && h->hold < 0.55f);
+        CHECK(!h->hold_full);
+        CHECK(!h->objects[grass].used);
+
+        // Добрали до конца — ровно один раз выставляется hold_full.
+        int full_frames = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            tinter_update(h, cam, 0.016f);
+            if (h->hold_full) { full_frames++; h->hold_full = false; h->hold = 0.0f; }
+        }
+
+        fprintf(stderr, "  зарядка травы: %.2f с, срабатываний: %d\n",
+                (double)h->hold_time, full_frames);
+
+        // Зарядка не «дребезжит»: дойдя до 1.0, она больше не выставляет
+        // флаг каждый кадр — иначе одно нажатие сорвало бы всю грядку.
+        CHECK(full_frames >= 1 && full_frames <= 2);
+
+        tinv_close(&h->bag);
+        free(h);
+    }
+
+    //  Отпустил раньше — ничего не произошло, заряд выдохся.
+    {
+        TInteract *h = malloc(sizeof(TInteract));
+        tinter_init(h);
+
+        int grass = tinter_add(h, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
+        tinter_update(h, cam, 0.016f);
+
+        h->hold_time = tinter_hold_time(THING_PLANT, false);
+        h->hold_pressed = true;
+
+        for (int i = 0; i < 20; i++) tinter_update(h, cam, 0.016f);
+        CHECK(h->hold > 0.5f);                  // почти набрали
+
+        h->hold_pressed = false;
+
+        int aborts_before = h->hold_aborts;
+        for (int i = 0; i < 30; i++) tinter_update(h, cam, 0.016f);
+
+        CHECK(h->hold == 0.0f);
+        CHECK(h->hold_index == -1);
+        CHECK(!h->objects[grass].used);          // трава на месте
+        CHECK(h->hold_aborts > aborts_before);   // «выдох» посчитан
+
+        tinv_close(&h->bag);
+        free(h);
+    }
+
+    //  Сменил цель на половине — заряд НЕ переносится на новую траву.
+    //  Без этого можно было «зарядить» шкаф и сорвать траву одним кадром.
+    {
+        TInteract *h = malloc(sizeof(TInteract));
+        tinter_init(h);
+
+        // Камера в (0,1.6,0) смотрит в -Z (yaw = 0), как игрок с карты.
+        Camera3D base = cam;
+
+        tinter_add(h, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.2f }, "трава", 1);
+        tinter_add(h, THING_PLANT, (Vector3){ 1.0f, 0.0f, -1.6f }, "полынь", 1);
+
+        tinter_update(h, base, 0.016f);
+        CHECK(h->focused == 0);
+
+        h->hold_time = tinter_hold_time(THING_PLANT, false);
+        h->hold_pressed = true;
+
+        for (int i = 0; i < 20; i++) tinter_update(h, base, 0.016f);
+        CHECK(h->hold > 0.5f);
+
+        // Повернулись ко второй грядке: она почти справа (+X), 6 м вбок.
+        Camera3D right = base;
+        right.target = (Vector3){ 1.0f, 0.0f, -1.6f };
+        for (int i = 0; i < 3; i++) tinter_update(h, right, 0.016f);
+
+        fprintf(stderr, "  после поворота: focused %d, distance? hold %.2f\n",
+                h->focused, (double)h->hold);
+        CHECK(h->focused == 1);
+        CHECK(h->hold < 0.5f);                   // заряд сброшен, а не перенесён
+        CHECK(!h->objects[0].used);
+        CHECK(!h->objects[1].used);
+
+        tinv_close(&h->bag);
+        free(h);
+    }
+
     // 1b. Подсказка у торговца зовёт «поговорить», а не «торговать (Q…)».
     //     Полки открываются ИЗ разговора (want_trade), отдельной клавиши нет:
     //     раньше подсказка обещала Q, а прилавок висел на E — враньё в двух

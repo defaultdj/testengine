@@ -1192,12 +1192,60 @@ static void handle_input(TEngine *e)
     //  Торговец больше НЕ открывает полки прямо по E. Сначала человек
     //  здоровается, потом сам предлагает товар: шаг «торговать» в его
     //  диалоге ставит флаг want_trade, и уже он открывает прилавок
-    //  (см. блок разговора выше). Отдельной клавиши Q тоже нет — на экране
-    //  висела подсказка про Q, которой в голове игрока не должно быть.
+    // ---- Удержание E ------------------------------------------------------
+    //  E теперь не «нажатие», а «нажал и держишь»: действие набирается.
+    //  Решение «сколько держать» — в t_interact (по типу объекта), здесь
+    //  только две роли: сказать ему, держат ли клавишу, и выполнить
+    //  действие ровно один раз, когда зарядка дошла до конца.
     //
-    //  ГРАБЛИ: раньше E сразу звал ttrade_open() с return — разговор был
-    //  недостижим, хотя подсказка его обещала; а после переезда разговора
-    //  в Q подсказка снова врала. Теперь путь один и он же виден в тексте.
+    //  Почему флаг, а не прямой вызов из tinter_update: взаимодействие не
+    //  должно знать про сумку, задания и сообщения — это дело main.c.
+    {
+        bool can_hold = !e->freelook && !e->paused && !e->dialog.open &&
+                        !e->trade.open && !e->interact.bag.open && !e->dead;
+
+        e->interact.hold_pressed = can_hold && IsKeyDown(KEY_E);
+
+        // Время набора зависит от того, на что смотрим. Считаем ДО
+        // tinter_update (в main.c он выше), поэтому ставим прямо здесь:
+        // на следующем кадре зарядка уже пойдёт с правильной скоростью.
+        const TInterObject *aim0 = tinter_focused(&e->interact);
+
+        if (aim0 && aim0->kind != THING_NPC)
+            e->interact.hold_time = tinter_hold_time(aim0->kind, aim0->used);
+        else
+            e->interact.hold_time = 0.0f;
+    }
+
+    if (e->interact.hold_full && !e->freelook && !e->paused && !e->dead)
+    {
+        e->interact.hold_full = false;
+        e->interact.hold = 0.0f;      // зарядка израсходована
+
+        const TInterObject *aim = tinter_focused(&e->interact);
+
+        if (aim && aim->kind != THING_NPC)
+        {
+            TThingKind kind = aim ? aim->kind : THING_KIND_COUNT;
+            bool had_money = (e->interact.bag.money > 0);
+
+            char msg[192];
+            if (tinter_use(&e->interact, msg, sizeof(msg)) && msg[0])
+            {
+                tinter_set_frame_message(&e->interact, msg);
+                if (kind == THING_NOTE || kind == THING_DOOR)
+                    thud_message(&e->hud, "%s", msg);
+
+                if (kind == THING_CHEST && e->interact.bag.money > had_money)
+                    taudio_play(&e->audio, TSND_COIN, 0.8f);
+            }
+            else if (msg[0])
+            {
+                tinter_set_frame_message(&e->interact, msg);
+            }
+        }
+    }
+
     if (IsKeyPressed(KEY_E) && !e->freelook && !e->paused)
     {
         const TInterObject *aim = tinter_focused(&e->interact);
@@ -1213,8 +1261,12 @@ static void handle_input(TEngine *e)
                                   aim->name, first))
                 thud_message(&e->hud, "%s молчит", aim->name);
         }
-        else
+        else if (aim && tinter_hold_time(aim->kind, aim->used) <= 0.0f)
         {
+            // Мгновенные действия (пустой сундук, записка, дверь, отказ)
+            // остаются по нажатию: заставлять держать клавишу ради «пусто»
+            // — издевательство. Долгие — только через удержание выше.
+            //
             // Запоминаем, что было в прицеле: по виду объекта выбираем звук
             TThingKind kind = aim ? aim->kind : THING_KIND_COUNT;
             bool had_money = (e->interact.bag.money > 0);

@@ -611,6 +611,60 @@ void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
     draw_brackets(x, y, w, h, arm, t, color);
 }
 
+// Зарядка действия под рамкой.
+//
+//  Три сигнала сразу, потому что одним цветом «набирается» не читается:
+//   1) ПОЛОСКА под нижней гранью — заполняется слева направо, видно точно;
+//   2) УГОЛКИ чуть растут — рамка «напрягается»;
+//   3) цвет уходит в тёплый — к концу заряда рамка почти янтарная.
+//
+//  Полоска живёт ВНУТРИ рамки, а не под ней: подпись стоит снаружи, и
+//  лишняя линия под рамкой начала бы с ней драться за место.
+void thud_draw_hold_progress(Rectangle r, float progress, Color color, float ui)
+{
+    if (progress <= 0.001f) return;
+
+    if (progress > 1.0f) progress = 1.0f;
+
+    float pad = 5.0f*ui;
+    float h   = 3.0f*ui;
+
+    float x = r.x + pad;
+    float w = r.width - pad*2.0f;
+
+    if (w < 4.0f) return;
+
+    float y = r.y + r.height - h - pad*0.6f;
+
+    // Тёмная дорожка: без неё на светлом полу полоска «плывёт».
+    DrawRectangle((int)roundf(x), (int)roundf(y), (int)roundf(w), (int)roundf(h),
+                  (Color){ 0, 0, 0, (unsigned char)(color.a*0.35f) });
+
+    // Заливка. К концу она светлее: «вот-вот сработает».
+    unsigned char a = (unsigned char)(color.a*(0.55f + 0.45f*progress));
+
+    Color fill = {
+        (unsigned char)(color.r + (255 - color.r)*progress*0.65f),
+        (unsigned char)(color.g + (196 - color.g)*progress*0.65f),
+        (unsigned char)(color.b + (92  - color.b)*progress*0.65f),
+        a
+    };
+
+    float fw = w*progress;
+    if (fw >= 1.0f)
+        DrawRectangle((int)roundf(x), (int)roundf(y), (int)roundf(fw), (int)roundf(h), fill);
+
+    // «Голова» заливки — короткий яркий штрих. Глаз ловит движение даже
+    // боковым зрением, а без него полоска читается как статичная.
+    if (progress > 0.02f && progress < 0.999f)
+    {
+        float hx = x + fw - 1.5f*ui;
+        DrawRectangle((int)roundf(hx), (int)roundf(y - ui),
+                      (int)roundf(1.5f*ui), (int)roundf(h + 2.0f*ui),
+                      (Color){ 255, 232, 170, a });
+    }
+}
+
 // Вспомогательное: размеры всех строк подписи.
 static void caption_metrics(const char *title, const char *action, const char *message,
                             float title_alpha, float action_alpha, float msg_alpha,

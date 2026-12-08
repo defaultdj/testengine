@@ -56,6 +56,14 @@ void thud_draw_action_prompt(const char *text);
 // Так выглядела подсветка в играх 2000-х, и она не мешает смотреть на мир.
 void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm);
 
+// «Напряжение» рамки: сколько уже набрано (0..1). Уголки подрастают и
+// наливаются цветом, под ними — тонкая полоска заряда.
+//
+//  Зачем отдельная функция, а не «нарисовать полоску в t_interact»: у HUD
+//  уже есть шрифт, цвета и тени, а взаимодействие не должно знать про
+//  вёрстку. Здесь же и единственное место, где заданы цвет и толщина.
+void thud_draw_hold_progress(Rectangle r, float progress, Color color, float ui);
+
 // Прямоугольник тайла в атласе спрайтов (общий для полёта предмета, сумки).
 Rectangle thud_atlas_tile(Texture2D atlas, int segment);
 
