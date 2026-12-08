@@ -9,6 +9,84 @@
 #include "t_herb.h"
 #include "rlgl.h"
 
+// -----------------------------------------------------------------------------
+//  Мир и «за укрытием»
+// -----------------------------------------------------------------------------
+//  Указатель на карту ставит main.c один раз (tinter_set_level). Живёт
+//  указатель, а не копия: копия карты — 9 КБ × TINTER_MAX_OBJECTS в копиях
+//  структур, и они разъедутся при первом же изменении уровня.
+static const TLevel *G_level = NULL;
+
+void tinter_set_level(const TLevel *lvl)
+{
+    G_level = lvl;
+}
+
+bool tinter_los_blocked(Vector3 eye, Vector3 target, const TLevel *lvl)
+{
+    if (!lvl) return false;
+
+    Vector3 d = { target.x - eye.x, target.y - eye.y, target.z - eye.z };
+    float len = sqrtf(d.x*d.x + d.y*d.y + d.z*d.z);
+
+    if (len < 0.05f) return false;                 // мы уже внутри объекта
+
+    //  Шаг мелкий, но не бесконечный: 2.2 м вытянутой руки дают 5 проб,
+    //  дальний предмет — до сотни. Этого достаточно и стоит копейки.
+    int steps = (int)(len/TINTER_LOS_STEP) + 1;
+    if (steps > 256) steps = 256;
+
+    for (int i = 1; i < steps; i++)
+    {
+        float t = (float)i/(float)steps;
+        int cx, cy;
+        tlevel_world_to_cell((Vector3){ eye.x + d.x*t, eye.y + d.y*t, eye.z + d.z*t },
+                             &cx, &cy);
+        if (!tlevel_is_walkable(lvl, cx, cy)) return true;
+    }
+
+    return false;
+}
+
+float tinter_visible_fraction(Vector3 eye, Vector3 base, Vector3 target_v,
+                              const TLevel *lvl)
+{
+    const float hx = target_v.x*0.5f;
+    const float hz = target_v.z*0.5f;
+    const float hy = target_v.y;
+
+    //  8 углов + центр. Центр обязателен: он отвечает на вопрос «смотрю ли я
+    //  в предмет или в стену ПЕРЕД предметом» — углы могут быть видны через
+    //  щель, пока сама середина закрыта.
+    Vector3 probes[9] = {
+        { base.x - hx, base.y,        base.z - hz },
+        { base.x + hx, base.y,        base.z - hz },
+        { base.x - hx, base.y,        base.z + hz },
+        { base.x + hx, base.y,        base.z + hz },
+        { base.x - hx, base.y + hy,   base.z - hz },
+        { base.x + hx, base.y + hy,   base.z - hz },
+        { base.x - hx, base.y + hy,   base.z + hz },
+        { base.x + hx, base.y + hy,   base.z + hz },
+        { base.x,      base.y + hy*0.5f, base.z },
+    };
+
+    int seen = 0;
+
+    for (int i = 0; i < 9; i++)
+        if (!tinter_los_blocked(eye, probes[i], lvl)) seen++;
+
+    return (float)seen/9.0f;
+}
+
+TInterCover tinter_cover_of(float visible)
+{
+    if (visible <= 0.001f) return TINTER_COVER_HIDDEN;
+    if (visible < TINTER_COVER_MIN_VISIBLE) return TINTER_COVER_HIDDEN;
+    if (visible < 0.999f) return TINTER_COVER_PARTIAL;
+
+    return TINTER_COVER_NONE;
+}
+
 static bool same_word(const char *a, const char *b)
 {
     return strcmp(a, b) == 0;
@@ -219,6 +297,124 @@ void tinter_frame_action_text(const TInterObject *o, char *out, int cap)
         snprintf(out, cap, "[E] дверь");
     else if (o->kind == THING_NPC)
         snprintf(out, cap, o->shop[0] ? "[E] торговать" : "[E] поговорить");
+}
+
+// ---- Слой данных ------------------------------------------------------------
+//
+//  Строка состояния — это то, чего раньше не было вовсе: рамка показывала
+//  ЧТО можно сделать, но не говорила, В КАКОМ СОСТОЯНИИ цель. Из-за этого
+//  игрок читал «[E] открыть» на уже открытом сундуке и жал E, чтобы узнать
+//  «пусто». Deus Ex говорил состояние сразу.
+void tinter_status_text(const TInterObject *o, TInterCover cover, char *out, int cap)
+{
+    if (!out || cap <= 0) return;
+
+    out[0] = '\0';
+    if (!o) return;
+
+    //  Перекрытое важнее всего остального: если игрок не видит предмет, то
+    //  «пусто» — знание, которого у него быть не может. Прибор честно
+    //  говорит «нет сигнала», а не пересказывает содержимое.
+    if (cover == TINTER_COVER_HIDDEN)
+    {
+        snprintf(out, cap, "НЕТ СИГНАЛА");
+        return;
+    }
+
+    if (cover == TINTER_COVER_PARTIAL)
+    {
+        snprintf(out, cap, "ПЕРЕКРЫТО");
+        return;
+    }
+
+    //  Дальше — состояние самого объекта. Слова короткие: панель узкая, а
+    //  игрок читает её на ходу.
+    switch (o->kind)
+    {
+        case THING_PLANT:
+            if (o->used)
+                snprintf(out, cap, "РАСТЁТ ЗАНОВО");
+            else if (o->regrow_grow < 1.0f)
+                //  Процент, а не «ещё не выросло»: видно, что рост идёт, и
+                //  видно, сколько ждать. Разница между «через секунду» и
+                //  «никогда» — это разница между ожиданием и уходом.
+                snprintf(out, cap, "РАСТЁТ %d%%", (int)(o->regrow_grow*100.0f + 0.5f));
+            else
+                snprintf(out, cap, "ГОТОВО");
+            break;
+
+        case THING_CHEST:   snprintf(out, cap, o->used ? "ПУСТО" : "ЗАКРЫТО"); break;
+        case THING_CABINET: snprintf(out, cap, o->used ? "ОБЫСКАНО" : "ЗАКРЫТО"); break;
+        case THING_DOOR:    snprintf(out, cap, o->used ? "ОТКРЫТА" : "ЗАКРЫТА"); break;
+        case THING_NOTE:    snprintf(out, cap, "ТЕКСТ"); break;
+
+        case THING_NPC:
+            //  «Молчит» — не пустая строка, а честное состояние: с человеком
+            //  без разговора взаимодействия нет, и это надо узнать ДО E.
+            if (!o->dialog[0]) snprintf(out, cap, "МОЛЧИТ");
+            else if (o->shop[0]) snprintf(out, cap, "ТОРГОВЕЦ");
+            else snprintf(out, cap, "ЧЕЛОВЕК");
+            break;
+
+        default: snprintf(out, cap, "—"); break;
+    }
+}
+
+Color tinter_status_color(TInterCover cover, const TInterObject *o)
+{
+    //  Палитра намеренно скупая: прибор не раскрашивает мир в светофор.
+    //  Красный — только отказ, зелёный — только «можно брать».
+    if (cover == TINTER_COVER_HIDDEN)  return (Color){ 120, 122, 118, 255 };
+    if (cover == TINTER_COVER_PARTIAL) return (Color){ 176, 150, 96, 255 };
+
+    if (!o) return (Color){ 150, 146, 136, 255 };
+
+    if (tinter_unavailable_reason(o, NULL, 0)) return (Color){ 176, 96, 76, 255 };
+
+    if (o->kind == THING_PLANT && o->regrow_grow < 1.0f)
+        return (Color){ 176, 150, 96, 255 };     // ещё растёт — не отказ, а ожидание
+
+    return (Color){ 158, 190, 132, 255 };        // спокойный зелёный «доступно»
+}
+
+void tinter_distance_text(float meters, char *out, int cap)
+{
+    if (!out || cap <= 0) return;
+
+    if (meters < 0.0f) meters = 0.0f;
+
+    //  До 10 м — с десятыми: на вытянутой руке разница между 0.6 и 0.9 м
+    //  читается. Дальше десятые — шум, и они только мешают схватить число.
+    if (meters < 10.0f) snprintf(out, cap, "%.1f м", (double)meters);
+    else                snprintf(out, cap, "%d м", (int)(meters + 0.5f));
+}
+
+//  Отношение человека — из репутации, но словами. Число «+12» игрок не
+//  переводит в чувство, а «насторожен» — понимает сразу.
+static const char *mood_word(float reputation)
+{
+    if (reputation >=  60.0f) return "СВОЙ";
+    if (reputation >=  20.0f) return "ДРУЖЕЛЮБЕН";
+    if (reputation >  -20.0f) return "НАСТОРОЖЕН";
+    if (reputation >  -60.0f) return "НЕДОВЕРЧИВ";
+    return "ВРАГ";
+}
+
+const char *tinter_mood_word(float reputation)
+{
+    return mood_word(reputation);
+}
+
+void tinter_set_npc_mood(TInteract *in, const char *text)
+{
+    if (!in) return;
+    snprintf(in->npc_mood, sizeof(in->npc_mood), "%s", text ? text : "");
+}
+
+void tinter_set_npc_line(TInteract *in, const char *text)
+{
+    if (!in) return;
+    snprintf(in->npc_line, sizeof(in->npc_line), "%s", text ? text : "");
 }
 
 // Почему объект сейчас недоступен. Пусто — доступен.
@@ -934,14 +1130,114 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
         // Не попали даже с запасом — не наш объект
         if (dx > half_w || dy > half_h) continue;
 
+        //  ---- СКВОЗЬ СТЕНУ НЕ ЦЕПЛЯЕМСЯ ------------------------------------
+        //
+        //  Найденная здесь дыра: прицел ловил объект ЧЕРЕЗ стену. Игрок стоял
+        //  в коридоре, смотрел в стену, а рамка обводила сундук в соседней
+        //  комнате и E его открывал. Это не «мелкий баг»: мир переставал
+        //  быть препятствием, а Deus Ex держится именно на том, что стена —
+        //  это стена.
+        //
+        //  Проверяем ДО выбора цели и пропускаем полностью скрытое: висящая
+        //  рамка на невидимом предмете хуже, чем её отсутствие. Полностью
+        //  перекрытым объект считается, когда видно меньше четверти опорных
+        //  точек габарита (см. TINTER_COVER_MIN_VISIBLE).
+        //
+        //  Считаем только для реального кандидата: луч по карте — не
+        //  бесплатный, а кандидатов на экране обычно один-два.
+        float score = 0.0f;
+
+        if (G_level)
+        {
+            float vis = tinter_visible_fraction(cam.position, o->base, o->size, G_level);
+
+            if (vis < TINTER_COVER_MIN_VISIBLE) continue;
+
+            //  Чем хуже видно — тем ниже приоритет при равном прицеливании:
+            //  иначе полускрытый предмет у края перебивал бы тот, на который
+            //  игрок смотрит прямо.
+            score += (1.0f - vis)*2.0f;
+        }
+
         // Чем ближе прицел к центру объекта и чем ближе сам объект — тем лучше
         float norm = (dx/half_w)*(dx/half_w) + (dy/half_h)*(dy/half_h);
-        float score = norm*10.0f + dist*0.05f;
+        score += norm*10.0f + dist*0.05f;
 
         if (score < best_score)
         {
             best_score = score;
             in->focused = i;
+        }
+    }
+
+    // ---- Укрытие выбранной цели -------------------------------------------
+    //  Считаем ещё раз, уже для итоговой цели: при выборе мы только отсеивали
+    //  полностью скрытые, а панели нужна точная доля («ПЕРЕКРЫТО» против
+    //  «видно»). Повторный расчёт для одного объекта — дешевле, чем хранить
+    //  видимость по всем 128 объектам каждый кадр.
+    {
+        in->visible = 1.0f;
+        in->cover   = TINTER_COVER_NONE;
+
+        if (in->focused >= 0)
+        {
+            const TInterObject *fo = &in->objects[in->focused];
+
+            if (G_level)
+                in->visible = tinter_visible_fraction(cam.position, fo->base,
+                                                      fo->size, G_level);
+
+            in->cover = tinter_cover_of(in->visible);
+        }
+    }
+
+    // ---- Каскад панели, «печать» и помеха ---------------------------------
+    //
+    //  Панель раскрывается СВОИМ ходом, медленнее уголков: если всё
+    //  появляется одновременно, глаз не знает, куда смотреть первым.
+    //  reveal — скорость печати состояния; flow — бегущая строка. Всё трое
+    //  живут в структуре, а не в static: static внутри функции уже подводил
+    //  тесты (два мира в одном процессе делили одно состояние).
+    {
+        float want = (in->focused >= 0) ? 1.0f : 0.0f;
+
+        //  Вход ~0.18 с, выход ~0.22 с. Разница маленькая и намеренная: на
+        //  выходе панель не должна «успевать исчезнуть» раньше, чем игрок
+        //  дочитает последнюю строку.
+        float rate = want/0.18f;
+        if (want < 0.5f) rate = -1.0f/0.22f;
+
+        in->panel += rate*dt;
+        if (in->panel < 0.0f) in->panel = 0.0f;
+        if (in->panel > 1.0f) in->panel = 1.0f;
+
+        if (in->focused >= 0)
+        {
+            in->reveal += dt/1.4f;                 // строка дочитывается за 1.4 с
+            if (in->reveal > 1.0f) in->reveal = 1.0f;
+        }
+        else
+        {
+            in->reveal = 0.0f;
+        }
+
+        in->flow += dt*0.55f;
+        if (in->flow > 1.0f) in->flow -= 1.0f;
+
+        //  Помеха: раз в 2-5 секунд, на 0.08 с. Период меняется, иначе шум
+        //  становится метрономом, а метроном перестаёт читаться как сбой.
+        in->glitch_next -= dt;
+
+        if (in->glitch_next <= 0.0f)
+        {
+            in->glitch = 0.08f;
+            in->glitch_next = 2.0f + (float)((in->object_count*37 + in->focused*11) % 30)*0.1f;
+        }
+
+        if (in->glitch > 0.0f)
+        {
+            in->glitch -= dt;
+            if (in->glitch < 0.0f) in->glitch = 0.0f;
         }
     }
 
@@ -1719,10 +2015,10 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
 
     // ЧЕЛОВЕК: рамка по ГОЛОВЕ И ПЛЕЧАМ, а не по всему габариту.
     //
-    //  Габарит человека — 1.75 м цилиндра: рамка выше роста, подпись над ней
-    //  висит над шляпой и перекрывает её, а при разговоре вплотную — половину
-    //  экрана. Голова и плечи — это то, на что мы смотрим, и рамка там
-    //  читается как «вот собеседник».
+        //  Габарит человека — 1.75 м цилиндра: рамка выше роста, подпись над ней
+        //  висит над шляпой и перекрывает её, а при разговоре вплотную — половину
+        //  экрана. Голова и плечи — это то, на что мы смотрим, и рамка там
+        //  читается как «вот собеседник».
     float top_limit = 1e9f;
 
     if (o->kind == THING_NPC)
