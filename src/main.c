@@ -23,6 +23,7 @@
 #include "t_props.h"
 #include "t_qmap.h"
 #include "t_interact.h"
+#include "t_herb.h"
 #include "t_cctv.h"
 #include "t_npc.h"
 #include "t_dialog.h"
@@ -324,10 +325,10 @@ static bool engine_init(TEngine *e)
             "полынь", "крапива", "белладонна", "трава", "мухомор", "полынь"
         };
 
-        tinter_set_herb_names(herb_item_names, 6);
-        tinter_set_herb_texture(herb, first_herb_seg);
-        tinter_set_herb_variants(loaded);
-        tinter_set_herb_lighting(e->cfg.ambient);
+        therb_set_names(herb_item_names, 6);
+        therb_set_texture(herb, first_herb_seg);
+        therb_set_variants(loaded);
+        therb_set_lighting(e->cfg.ambient);
 
         // Монета: свой тайл в том же атласе.
         //
@@ -345,7 +346,7 @@ static bool engine_init(TEngine *e)
 
         int coin_seg = tsprite_segment_by_name(&e->sprites, "sprite_coin_1");
 
-        tinter_set_item_sprites(e->sprites.atlas, first_herb_seg, coin_seg);
+        therb_set_item_sprites(e->sprites.atlas, first_herb_seg, coin_seg);
 
         // ---- Иконки предметов -------------------------------------------------
         //  У КАЖДОГО предмета своя картинка: бинт, хлеб, железо и трава не
@@ -1589,7 +1590,7 @@ static void engine_frame(TEngine *e)
     // Трава — свой проход: свой шейдер (альфа != тень), отключённая запись
     // глубины и discard прозрачных пикселей. Рисуем ПОСЛЕ мира, иначе трава
     // за стеной проступит сквозь неё.
-    tinter_draw_plants(&e->interact, cam, e->play_time);
+    therb_draw(&e->interact, e->play_time);
 
     tinter_draw(&e->interact, e->player.position);
 

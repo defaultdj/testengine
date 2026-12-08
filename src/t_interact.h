@@ -246,46 +246,9 @@ struct TNpcSet;
 void tinter_draw_people(const TInteract *in, struct TNpcSet *set,
                         Vector3 player_pos, float dt, Camera3D cam);
 
-// Текстура для травы (рисуется двумя плейнами крест-накрест).
-// Вызывается один раз при загрузке: tinter_set_herb_texture(tsprite_get(...)).
-void tinter_set_herb_texture(Texture2D tex, int segment);
-
-// Состояние сетки травы — нужно автотесту: если сетка не создалась,
-// трава нарисуется мусором.
-bool tinter_herb_mesh_ready(void);
-int  tinter_herb_mesh_triangles(void);
-
-// Крест травы: сколько плоскостей и под каким углом. Должно быть 2 и 90°.
-// Три плоскости через 60° читались как «звёздочка» — с этого и началось
-// «трава стоит коряво».
-int   tinter_herb_planes(void);
-float tinter_herb_plane_angle(void);
-float tinter_herb_plane_yaw(void);
-
-// Матрица размещения куста (низ — в base, верх — над ним).
-Matrix tinter_herb_matrix(Vector3 base, float w, float h, float sway_rad);
-
-// Спрайты предметов для полёта: атлас, тайл травы, тайл монеты (-1 — нет).
-void tinter_set_item_sprites(Texture2D atlas, int herb_segment, int coin_segment);
-Texture2D tinter_item_texture(void);
-int tinter_item_segment(const char *item);
-
-// Сколько разных спрайтов травы загружено (тайлы атласа 0..N-1).
-void tinter_set_herb_variants(int count);
-
-// Таблица «название травы -> её картинка»: names[i] выглядит как
-// sprite_herb_(i+1). Без неё трава выбирается по хешу и виды слипаются.
-void tinter_set_herb_names(const char **names, int count);
-
-// Номер картинки травы по названию (для автотеста и для отладки).
-int tinter_herb_variant_of_name(const char *name);
-
-// Яркость травы (обычно то же значение, что render.ambient из конфига).
-void tinter_set_herb_lighting(float ambient);
-
-// Отдельный проход отрисовки травы: внутри BeginMode3D, после мешей мира.
-// time — секунды с начала игры (для покачивания на ветру).
-void tinter_draw_plants(const TInteract *in, Camera3D cam, float time);
+// Трава рисуется отдельным модулем (t_herb.h): ей нужен свой шейдер и
+// свой проход. Здесь остался только комментарий, чтобы не искать зря.
+//   therb_set_texture / therb_draw / therb_item_segment — там.
 
 // Прицел + подсказка "[E] …". Вызывать ВНЕ BeginMode3D (в конце кадра).
 void tinter_draw_hud(const TInteract *in);

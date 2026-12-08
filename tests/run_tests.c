@@ -23,6 +23,7 @@
 #include "t_world.h"
 #include "t_cctv.h"
 #include "t_interact.h"
+#include "t_herb.h"
 #include "t_quest.h"
 #include "t_dialog.h"
 #include "t_inventory.h"
@@ -2274,14 +2275,14 @@ static void test_audio(void)
             "полынь", "крапива", "белладонна", "трава", "мухомор", "полынь"
         };
 
-        tinter_set_herb_names(names, 6);
-        tinter_set_herb_variants(6);
+        therb_set_names(names, 6);
+        therb_set_variants(6);
 
-        int a = tinter_herb_variant_of_name("полынь");
-        int b = tinter_herb_variant_of_name("крапива");
-        int c = tinter_herb_variant_of_name("белладонна");
-        int d = tinter_herb_variant_of_name("мухомор");
-        int e = tinter_herb_variant_of_name("трава");
+        int a = therb_variant_of_name("полынь");
+        int b = therb_variant_of_name("крапива");
+        int c = therb_variant_of_name("белладонна");
+        int d = therb_variant_of_name("мухомор");
+        int e = therb_variant_of_name("трава");
 
         CHECK(a == 0);                       // номер картинки = номер файла - 1
         CHECK(b == 1);
@@ -2295,15 +2296,15 @@ static void test_audio(void)
         CHECK(c != d && c != e && d != e);
 
         // Незнакомая трава всё равно получает какой-то тайл в пределах видов
-        int x = tinter_herb_variant_of_name("невиданная трава");
+        int x = therb_variant_of_name("невиданная трава");
         CHECK(x >= 0 && x < 6);
 
         // Сетка атласа обязана вмещать все спрайты: 6 трав + 21 иконка + монета
         CHECK(TSPRITE_SEGMENTS >= 28);
         CHECK(TSPRITE_TILE >= 128);          // мелкий тайл = мыльная трава
 
-        tinter_set_herb_names(NULL, 0);
-        tinter_set_herb_variants(1);
+        therb_set_names(NULL, 0);
+        therb_set_variants(1);
     }
 
     // ---- Иконки: файлов хватает на все предметы ------------------------------
@@ -3312,7 +3313,7 @@ static void test_audio(void)
         // ровно поэтому эту проверку и добавили.
         // ГДЕ СТОИТ КУСТ. Ошибка в порядке умножения матриц уже увела всю
         // траву гулять по карте: поворот применялся в мировых координатах.
-        Matrix m = tinter_herb_matrix((Vector3){ 2.0f, 0.0f, 3.0f }, 1.0f, 2.0f, 1.0f);
+        Matrix m = therb_matrix((Vector3){ 2.0f, 0.0f, 3.0f }, 1.0f, 2.0f, 1.0f);
         Vector3 lo = Vector3Transform((Vector3){ 0, 0, 0 }, m);
         Vector3 hi = Vector3Transform((Vector3){ 0, 1, 0 }, m);
 
@@ -3322,18 +3323,18 @@ static void test_audio(void)
         CHECK(fabsf(hi.x - 2.0f) < 0.001f);      // и НЕ уехал в сторону
 
         // Поворот не должен сдвигать куст: он только крутит его на месте
-        Matrix m2 = tinter_herb_matrix((Vector3){ 2.0f, 0.0f, 3.0f }, 1.0f, 2.0f, 3.0f);
+        Matrix m2 = therb_matrix((Vector3){ 2.0f, 0.0f, 3.0f }, 1.0f, 2.0f, 3.0f);
         Vector3 lo2 = Vector3Transform((Vector3){ 0, 0, 0 }, m2);
         CHECK(fabsf(lo2.x - 2.0f) < 0.001f);
         CHECK(fabsf(lo2.z - 3.0f) < 0.001f);
         Vector3 hi2 = Vector3Transform((Vector3){ 0, 1, 0 }, m2);
         CHECK(fabsf(hi2.x - 2.0f) < 0.001f);
 
-        tinter_set_herb_texture(bank.atlas, 0);
-        CHECK(tinter_herb_mesh_ready());
+        therb_set_texture(bank.atlas, 0);
+        CHECK(therb_mesh_ready());
         // 3 плоскости через 60° x 2 стороны. Две плоскости под 90° давали
         // «одну плоскую карточку»: их силуэты совпадали с любого ракурса.
-        CHECK(tinter_herb_mesh_triangles() == 8);   // крест: 2 плоскости x 2 стороны
+        CHECK(therb_mesh_triangles() == 8);   // крест: 2 плоскости x 2 стороны
 
         // ГЛАВНОЕ: плоскости стоят ВЕРТИКАЛЬНО. Обе нижние вершины каждой
         // плоскости на одной высоте (y = 0), и верхние тоже (y = 1).
@@ -3407,13 +3408,13 @@ static void test_audio(void)
         }
 
         // Крест, а не «звёздочка»: ровно две плоскости строго под 90°.
-        CHECK(tinter_herb_planes() == 2);
-        CHECK(fabsf(tinter_herb_plane_angle() - 90.0f) < 0.001f);
+        CHECK(therb_planes() == 2);
+        CHECK(fabsf(therb_plane_angle() - 90.0f) < 0.001f);
 
         // Плоскости выровнены по осям мира (0° и 90°), а НЕ повёрнуты на 45°:
         // поворот на 45° раньше наклонял куст к полу, а не крутил вокруг
         // вертикали. Начальный угол 0°, между плоскостями ровно 90°.
-        CHECK(fabsf(tinter_herb_plane_yaw() - 0.0f) < 0.001f);
+        CHECK(fabsf(therb_plane_yaw() - 0.0f) < 0.001f);
 
         tsprite_shutdown(&bank);
         CHECK(bank.count == 0);
