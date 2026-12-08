@@ -1088,6 +1088,73 @@ static void test_qmap(void)
                 CHECK(with_shade > 0);
             }
 
+            // Настройка render.tex_tile_meters действует и на карту .map.
+            // Раньше размер повтора был зашит константой 1.0/TQMAP_SCALE
+            // и config.ini на уровень из TrenchBroom не влиял.
+            {
+                // мир уже собран: ищем «самый длинный» размах UV (пол — 20 м)
+                float span_before = 0.0f;
+
+                for (int m = 0; m < world.mesh_count; m++)
+                {
+                    const float *uv = StubMeshUVs(m);
+                    int v = StubMeshVertCount(m);
+                    if (!uv || v <= 0) continue;
+
+                    float lo = uv[0], hi = uv[0];
+                    for (int k = 1; k < v; k++)
+                    {
+                        if (uv[k*2] < lo) lo = uv[k*2];
+                        if (uv[k*2] > hi) hi = uv[k*2];
+                    }
+                    if (hi - lo > span_before) span_before = hi - lo;
+                }
+
+                // По умолчанию 1 повтор на метр: пол 20.6 м даёт ~20 повторов.
+                CHECK(span_before > 5.0f);
+
+                // Тот же мир при повторе в 2 метра: UV должны вдвое уменьшиться.
+                TQMap real2;
+                if (tqmap_load(&real2, path, err, sizeof(err)))
+                {
+                    TWorld world2;
+                    memset(&world2, 0, sizeof(world2));
+                    StubResetWinding();
+
+                    tworld_set_texture_scale(2.0f);
+
+                    Vector3 start2;
+                    float yaw2;
+                    CHECK(tworld_build_from_map(&world2, &real2, &bank, &rs, "assets",
+                                                false, &start2, &yaw2));
+
+                    float span_after = 0.0f;
+                    for (int m = 0; m < world2.mesh_count; m++)
+                    {
+                        const float *uv = StubMeshUVs(m);
+                        int v = StubMeshVertCount(m);
+                        if (!uv || v <= 0) continue;
+
+                        float lo = uv[0], hi = uv[0];
+                        for (int k = 1; k < v; k++)
+                        {
+                            if (uv[k*2] < lo) lo = uv[k*2];
+                            if (uv[k*2] > hi) hi = uv[k*2];
+                        }
+                        if (hi - lo > span_after) span_after = hi - lo;
+                    }
+
+                    fprintf(stderr, "  повтор текстуры: 1 м -> %.1f, 2 м -> %.1f\n",
+                            span_before, span_after);
+                    CHECK(span_after > 0.0f);
+                    CHECK(fabsf(span_after*2.0f - span_before) < 0.6f);
+
+                    tworld_set_texture_scale(1.0f);
+                    tworld_shutdown(&world2);
+                    tqmap_free(&real2);
+                }
+            }
+
             tworld_shutdown(&world);
             tqmap_free(&real);
         }

@@ -1027,9 +1027,15 @@ bool tworld_build_from_map(TWorld *world, const TQMap *map,
     //  маленький временный: так индексы всегда считаются от нуля, и не надо
     //  ничего сдвигать вручную (на этом легко ошибиться).
     //  UV считаем сразу в мировых метрах: tqmap_brush_build делит на
-    //  "сколько единиц карты в одном повторе текстуры", а одна единица
-    //  TrenchBroom = TQMAP_SCALE метров, значит повтор = 1/TQMAP_SCALE единиц.
-    const float tex_tile_in_map_units = 1.0f/TQMAP_SCALE;
+    //  "сколько единиц карты в одном повторе текстуры". Одна единица
+    //  TrenchBroom = TQMAP_SCALE метров, поэтому повтор в g_tex_tile метров
+    //  — это g_tex_tile/TQMAP_SCALE единиц карты.
+    //
+    //  Раньше здесь стояла константа 1.0f/TQMAP_SCALE: настройка
+    //  render.tex_tile_meters (config.ini) на уровне из TrenchBroom не
+    //  действовала вообще — работала только на старой текстовой карте.
+    const float tex_tile_in_map_units =
+        (g_tex_tile > 0.05f ? g_tex_tile : 0.05f)/TQMAP_SCALE;
 
     float *tmp_pos = (float *)malloc(max_verts*3*sizeof(float));
     float *tmp_nrm = (float *)malloc(max_verts*3*sizeof(float));

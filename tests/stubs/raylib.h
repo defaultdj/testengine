@@ -529,6 +529,9 @@ double StubTriangleMaxEdge(int mesh_index);
 int    StubMeshVertCount(int mesh_index);
 int    StubMeshTriCount(int mesh_index);
 const float *StubMeshVerts(int mesh_index);
+
+// UV сохранённого меша (2 float на вершину) или NULL.
+const float *StubMeshUVs(int mesh_index);
 const unsigned short *StubMeshIndices(int mesh_index);
 
 // Для теста: счётчик кадров, чтобы main() сам завершился

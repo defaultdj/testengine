@@ -501,7 +501,8 @@ Mesh GenMeshPlane(float width, float length, int resX, int resZ)
 // (а баг может быть в любом — например, только в стенах).
 #define STUB_MAX_MESHES 16
 typedef struct { float *verts; float *normals; unsigned short *indices; int vcount; int icount;
-                 unsigned char *colors; int colors_bytes; } KeepMesh;
+                 unsigned char *colors; int colors_bytes;
+                 float *uvs; int uvs_bytes; } KeepMesh;
 static KeepMesh g_keep[STUB_MAX_MESHES];
 static int g_keep_count = 0;
 
@@ -524,6 +525,14 @@ static void stub_commit_pending(void)
     // Цвета/затенение: если их не сохранить, тест не отличит «тени посчитаны»
     // от «в шейдер ушёл NULL и всё освещено одинаково» — ровно эту ошибку
     // (sizeof от указателя) и надо ловить.
+    k->uvs = NULL;
+    k->uvs_bytes = 0;
+    if (g_pending_uv && g_pending_uv_bytes > 0)
+    {
+        k->uvs = (float *)malloc((size_t)g_pending_uv_bytes);
+        if (k->uvs) { memcpy(k->uvs, g_pending_uv, (size_t)g_pending_uv_bytes); k->uvs_bytes = g_pending_uv_bytes; }
+    }
+
     k->colors = NULL;
     k->colors_bytes = 0;
     if (g_pending_col && g_pending_col_bytes > 0)
@@ -611,6 +620,13 @@ double StubTriangleMaxEdge(int mesh_index)
         }
     }
     return worst;
+}
+
+// UV сохранённого меша: по ним видно, во сколько раз повторяется текстура.
+const float *StubMeshUVs(int mesh_index)
+{
+    if (mesh_index < 0 || mesh_index >= g_keep_count) return NULL;
+    return g_keep[mesh_index].uvs;
 }
 
 const float *StubMeshVerts(int mesh_index)
