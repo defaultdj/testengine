@@ -53,8 +53,12 @@ if left:
     print("остались метки: %s" % ", ".join(left))
     sys.exit(1)
 
-open("build/verify-task.md", "w", encoding="utf-8").write(tpl)
-print("готово: build/verify-task.md (копировать целиком в другую ИИ)")
+# Кладём в корень, а не в build/: build/ не сохраняется между сессиями,
+# а письмо нужно открыть и скопировать. Файл в .gitignore и в списке
+# исключений архива — у него внутри ссылка на сам архив, так что внутрь
+# архива он попадать не должен.
+open("verify-task.md", "w", encoding="utf-8").write(tpl)
+print("готово: verify-task.md (копировать целиком в другую ИИ)")
 print("ссылка:   %s" % link)
 print("скачать:  %s" % download)
 print("sha256:   %s" % sha)

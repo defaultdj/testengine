@@ -278,7 +278,8 @@ pack:
 	@mkdir -p build
 	@rm -f build/testengine.zip
 	@zip -qr build/testengine.zip . \
-	     -x 'build/*' 'logs/*' 'shots/*' '*.o' '*__pycache__*' '.git/*'
+	     -x 'build/*' 'logs/*' 'shots/*' '*.o' '*__pycache__*' '.git/*' \
+	     -x 'verify-task.md'
 	@echo "готово: build/testengine.zip ($$(du -h build/testengine.zip | cut -f1))"
 	@sha256sum build/testengine.zip
 
