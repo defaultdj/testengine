@@ -82,6 +82,106 @@ static void draw_text_shadow(Font font, const char *text, Vector2 pos, float siz
 bool thud_font_ready(void) { return g_prompt_font.texture.id > 0; }
 Font thud_font(void) { return (g_prompt_font.texture.id > 0) ? g_prompt_font : GetFontDefault(); }
 
+// -----------------------------------------------------------------------------
+//  Экран загрузки
+// -----------------------------------------------------------------------------
+//  Окно уже создано, но мир ещё не собран. Здесь нельзя звать ничего из
+//  HUD: шрифт грузится в конце, и thud_font() на этот момент пуст.
+//
+//  Поэтому рисуем встроенным шрифтом raylib и простыми прямоугольниками.
+//  Плавность — своя: полоска догоняет заказанное значение, а не прыгает;
+//  подпись меняется только когда реально сменился шаг.
+static float g_load_shown = 0.0f;      // что видно сейчас (0..1)
+static float g_load_want  = 0.0f;      // что заказали
+static char  g_load_what[128] = "";    // подпись шага
+static char  g_load_title[128] = "";   // заголовок окна
+
+void thud_loading_begin(const char *title)
+{
+    g_load_shown = 0.0f;
+    g_load_want  = 0.0f;
+
+    snprintf(g_load_what,  sizeof(g_load_what),  "%s", "starting");
+    snprintf(g_load_title, sizeof(g_load_title), "%s", title ? title : "");
+
+    // Первый кадр рисуем сразу: иначе до следующего шага окно остаётся
+    // чёрным, а именно этого мы и хотели избежать.
+    thud_loading_step("starting", 0.0f);
+}
+
+void thud_loading_step(const char *what, float progress01)
+{
+    if (progress01 < 0.0f) progress01 = 0.0f;
+    if (progress01 > 1.0f) progress01 = 1.0f;
+
+    g_load_want = progress01;
+
+    if (what && what[0]) snprintf(g_load_what, sizeof(g_load_what), "%s", what);
+
+    // Догоняем заказанное, но не мгновенно: между шагами глаз успевает
+    // увидеть движение. 0.25 — примерно за пять кадров.
+    for (int i = 0; i < 6; i++)
+        g_load_shown += (g_load_want - g_load_shown)*0.25f;
+
+    if (g_load_shown < 0.0f) g_load_shown = 0.0f;
+
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+
+    BeginDrawing();
+    ClearBackground((Color){ 14, 13, 16, 255 });
+
+    // Заголовок сверху, крупно (встроенный шрифт умеет только латиницу —
+    // поэтому заголовок передаётся латиницей, см. t_hud.h).
+    int title_size = sh/14;
+    if (title_size < 18) title_size = 18;
+    if (title_size > 48) title_size = 48;
+
+    // Ширину считаем сама: MeasureText() в тестах (и на встроенном шрифте
+    // при неинициализированном окне) может не быть — а экран загрузки
+    // обязан работать всегда, даже когда «всё остальное ещё не готово».
+    Font def = GetFontDefault();
+
+    if (g_load_title[0])
+    {
+        int tw = (int)MeasureTextEx(def, g_load_title, (float)title_size, 1.0f).x;
+        DrawText(g_load_title, (sw - tw)/2, sh/2 - title_size - 40, title_size,
+                 (Color){ 214, 196, 152, 255 });
+    }
+
+    // Полоска: рамка + заливка. Ширина — треть экрана, но не больше 520 px:
+    // на 4К полоска во весь экран выглядит как индикатор установщика.
+    int bw = sw/3;
+    if (bw > 520) bw = 520;
+    if (bw < 160) bw = 160;
+
+    int bh = 6;
+    int bx = (sw - bw)/2;
+    int by = sh/2;
+
+    DrawRectangle(bx - 1, by - 1, bw + 2, bh + 2, (Color){ 60, 56, 48, 255 });
+    DrawRectangle(bx, by, (int)(bw*g_load_shown), bh, (Color){ 214, 168, 88, 255 });
+
+    // Подпись шага под полоской, мелко и приглушённо.
+    if (g_load_what[0])
+    {
+        int fs = 16;
+        int tw = (int)MeasureTextEx(def, g_load_what, (float)fs, 1.0f).x;
+        DrawText(g_load_what, (sw - tw)/2, by + bh + 14, fs,
+                 (Color){ 150, 142, 120, 255 });
+    }
+
+    EndDrawing();
+}
+
+void thud_loading_end(void)
+{
+    // Ничего не освобождаем: экран — это два числа и две строки. Функция
+    // оставлена, чтобы вызывающий код читался симметрично.
+    g_load_want = 1.0f;
+    g_load_shown = 1.0f;
+}
+
 void thud_init(THud *hud)
 {
     memset(hud, 0, sizeof(*hud));

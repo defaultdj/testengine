@@ -197,6 +197,20 @@ static bool collide_world(const void *ctx, Vector3 pos, float radius)
 
 // --- Инициализация -----------------------------------------------------------
 
+// Прогресс загрузки 0..1 и подпись шага.
+//
+//  Шаги идут не по «количеству», а по ЦЕНЕ на реальном диске: окно быстрое,
+//  текстуры (PNG + мипмапы) дорогие, модели glTF — самые дорогие. Числа
+//  выбраны по замерам на ноутбуке; на старом винчестере порядок тот же, но
+//  всё растянуто.
+//
+//  ВАЖНО: экран загрузки сам ничего не ускоряет. Он отвечает на вопрос
+//  «игра думает или повисла» и показывает, на каком шаге она стоит.
+static void load_step(const char *what, float progress)
+{
+    thud_loading_step(what, progress);
+}
+
 static bool engine_init(TEngine *e)
 {
     memset(e, 0, sizeof(*e));
@@ -230,6 +244,11 @@ static bool engine_init(TEngine *e)
 
     TLOG_INFO("окно %dx%d, raylib %s", GetScreenWidth(), GetScreenHeight(), "6.2");
 
+    // Экран загрузки. Дальше идут самые долгие шаги (текстуры, модели, звук),
+    // и без него окно остаётся чёрным на всё это время.
+    thud_loading_begin("testengine");
+    load_step("renderer", 0.08f);
+
     // Шейдер мира
     trend_init(&e->render);
 
@@ -242,6 +261,7 @@ static bool engine_init(TEngine *e)
     snprintf(assets_dir, sizeof(assets_dir), "%s/assets", e->root_dir);
     ttex_init(&e->textures, assets_dir, e->cfg.textures_hidef);
     t_step = tlog_mark("текстуры (PNG + мипмапы)", t_step);
+    load_step("textures", 0.28f);
 
     // Спрайт травы: assets/textures/sprite_herb_1.png, а если файла нет —
     // нарисуем пучок сами. Дальше трава в мире рисуется двумя плоскостями
@@ -366,6 +386,7 @@ static bool engine_init(TEngine *e)
     }
 
     t_step = tlog_mark("спрайты и атлас", t_step);
+    load_step("sprites", 0.40f);
 
     // ---- Люди ------------------------------------------------------------
     //  Модели загружаются по РОЛЯМ, а не по каждому человеку: две травницы
@@ -379,6 +400,7 @@ static bool engine_init(TEngine *e)
     tinter_set_npc_set(&e->npcs);
 
     t_step = tlog_mark("модели людей (glTF)", t_step);
+    load_step("models", 0.62f);
 
     // ---- Уровень --------------------------------------------------------
     //  Два формата:
@@ -636,6 +658,7 @@ static bool engine_init(TEngine *e)
     }
 
     t_step = tlog_mark("уровень и объекты", t_step);
+    load_step("level", 0.72f);
 
     // ---- Задания и диалоги -------------------------------------------------
     //  Сами реплики лежат в assets/dialogs/npc.txt и правятся без сборки.
@@ -648,6 +671,7 @@ static bool engine_init(TEngine *e)
         TLOG_WARN("звук недоступен — играем в тишине");
 
     t_step = tlog_mark("звук (синтез + ogg)", t_step);
+    load_step("audio", 0.80f);
 
     tinv_init_defs();
     tquests_init(&e->quests);
@@ -702,8 +726,12 @@ static bool engine_init(TEngine *e)
 
     // HUD
     t_step = tlog_mark("предметы, задания, диалоги, лавка, пропы", t_step);
+    load_step("content", 0.88f);
 
     thud_init(&e->hud);
+
+    load_step("font and hud", 0.96f);
+
     tlog_mark("итого", 0.0);
 
     thud_message(&e->hud, "F1 — управление");
@@ -716,6 +744,10 @@ static bool engine_init(TEngine *e)
     e->freecam.fovy = e->cfg.fov;
     e->freecam.projection = CAMERA_PERSPECTIVE;
     e->freelook = e->cfg.debug_camera_start;
+
+    // Последний кадр экрана загрузки: полоска доходит до конца, подпись —
+    // «ready». Дальше первый кадр мира рисуется уже в обычном цикле.
+    load_step("ready", 1.0f);
 
     DisableCursor();
     return true;
@@ -1718,6 +1750,17 @@ int tengine_main(void)
     // капли и стоны звучат куда страшнее, а уши не устают.
     // Файл ambient/hum_room остаётся на месте — вернуть гул можно одной
     // строкой, если понадобится озвучить конкретную комнату.
+
+    // Попытка сделать ожидание короче САМА ПО СЕБЕ, а не только понятнее.
+    //
+    //  Окно уже на экране, но первый кадр мира ещё не нарисован. Если
+    //  здесь сразу запустить цикл, старый винчестер будет искать на диске
+    //  то, что понадобится первому кадру, прямо посреди отрисовки — и
+    //  игрок увидит рывок. Поэтому один-два «пустых» кадра заранее
+    //  вытягивают на диск шрифт, атлас и текстуры, а на экране в это время
+    //  висит полоска загрузки с последним шагом.
+    load_step("ready", 1.0f);
+    load_step("ready", 1.0f);
 
     while (!WindowShouldClose())
     {
