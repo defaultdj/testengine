@@ -522,7 +522,16 @@ static bool engine_init(TEngine *e)
     // Куда складывать снимки экрана: <корень>/shots. Путь абсолютный —
     // TakeScreenshot пишет от текущего каталога, а игра может быть запущена
     // откуда угодно (см. find_root).
-    snprintf(e->shots_dir, sizeof(e->shots_dir), "%s/shots", e->root_dir);
+    //  Явная проверка длины вместо «snprintf обрежет»: gcc предупреждает
+    //  -Wformat-truncation, потому что корень до 1024 символов плюс "/shots"
+    //  уже не влезает. Молча обрезанный путь хуже: снимки уедут в чужую
+    //  папку с похожим именем.
+    if (snprintf(e->shots_dir, sizeof(e->shots_dir), "%s/shots", e->root_dir)
+            >= (int)sizeof(e->shots_dir))
+    {
+        TLOG_WARN("путь к снимкам слишком длинный — пишу в текущий каталог");
+        snprintf(e->shots_dir, sizeof(e->shots_dir), "shots");
+    }
     e->eye_open    = false;
     e->time_scale  = 1.0f;
     e->camera_hold = false;

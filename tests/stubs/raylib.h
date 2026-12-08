@@ -305,7 +305,12 @@ void rlVertex3f(float x, float y, float z);
 void rlTexCoord2f(float x, float y);
 void rlColor4ub(unsigned char r, unsigned char g, unsigned char b, unsigned char a);
 void rlNormal3f(float x, float y, float z);
-#define RL_QUADS 7
+// RL_QUADS здесь НЕ объявляем. Настоящий rlgl.h подключается в тех же
+// единицах трансляции (t_cctv.c, t_herb.c и др.) и определяет его сам,
+// а порядок включения разный: где первым шёл rlgl.h, где заглушка — и
+// любая наша копия давала 14 предупреждений «RL_QUADS redefined» за сборку.
+// Ни одна строка движка эту константу через заглушку не использует,
+// поэтому определение просто убрано.
 
 // rlgl: загрузка мешей (используется в t_mesh.c).
 // ЗАЧЕМ СВОЙ СПИСОК: подключать настоящую rlgl.h в заглушку нельзя — она

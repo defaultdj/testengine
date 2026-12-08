@@ -1120,6 +1120,11 @@ float tnpc_head_turn(float head_yaw, float body_yaw)
     return d;
 }
 
+// Обе функции ниже нужны ТОЛЬКО настоящему GL (ветка без TENGINE_STUB_GL):
+// в тестовой сборке ручной отрисовки нет, и без этого #if компилятор
+// честно ругался «defined but not used».
+#if !defined(TENGINE_STUB_GL)
+
 // Общая подготовка меша к ручной отрисовке: шейдер, матрицы, текстура.
 // Возвращает материал, которым будем рисовать (для выключения текстуры).
 static Material tnpc_begin_mesh(const TNpcModel *role, int k,
@@ -1170,6 +1175,8 @@ static void tnpc_end_mesh(Material material)
     rlDisableVertexArray();
     rlDisableShader();
 }
+
+#endif // !TENGINE_STUB_GL
 
 void tnpc_draw_ex(TNpcSet *set, const TNpcModel *role,
                   Vector3 position, float yaw, Color cloth, Color skin,

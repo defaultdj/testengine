@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **17382** строк кода (`src/*.c`), **3118** строк в заголовках, **4149** строк тестов.
+Объём: **17401** строк кода (`src/*.c`), **3118** строк в заголовках, **4149** строк тестов.
 
 ---
 
@@ -16,13 +16,13 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2151 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
+| `main` | 2160 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
 | `t_asset` | 294 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 698 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
 | `t_cctv` | 220 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
 | `t_dialog` | 705 | диалоги с NPC | `t_hud`, `t_log` |
-| `t_eye` | 291 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
+| `t_eye` | 294 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
 | `t_health` | 431 | здоровье, раны и заражение | `t_hud`, `t_log` |
 | `t_herb` | 457 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
 | `t_hud` | 850 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
@@ -33,7 +33,7 @@
 | `t_log` | 171 | маленький логгер | — |
 | `t_math` | 123 | мелкая математика: сглаживание, шум, ГСЧ | — |
 | `t_mesh` | 211 | свой загрузчик статических мешей в GPU | `t_log` |
-| `t_npc` | 1443 | люди в мире: травница, торговец | `t_log`, `t_math`, `t_render` |
+| `t_npc` | 1450 | люди в мире: травница, торговец | `t_log`, `t_math`, `t_render` |
 | `t_player` | 218 | игрок от первого лица: движение, столкновения, покачивание | `t_math` |
 | `t_props` | 105 | чтение assets/level1.props (список моделей в сцене) | `t_log`, `t_math` |
 | `t_qmap` | 693 | чтение карт TrenchBroom (формат Quake .map) | `t_log` |

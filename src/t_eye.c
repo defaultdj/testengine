@@ -101,7 +101,10 @@ void teye_capture(TEyeFrame *f,
             if (role && role->loaded)
             {
                 f->npc_has_model  = true;
-                snprintf(f->npc_role, sizeof(f->npc_role), "%s", role->role_name);
+                //  Ограничиваем длину явно: role_name — 40 байт, npc_role —
+                //  24, и gcc честно ругался на возможное обрезание.
+                snprintf(f->npc_role, sizeof(f->npc_role), "%.*s",
+                         (int)sizeof(f->npc_role) - 1, role->role_name);
 
                 f->npc_meshes     = role->model.meshCount;
                 f->npc_bones      = (int)role->model.skeleton.boneCount;
