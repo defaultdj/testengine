@@ -52,4 +52,9 @@ int   tdemo_object_count(TDemo *d);
 // Снимок экрана (raylib пишет файл после конца кадра).
 void tdemo_screenshot(TDemo *d, const char *path);
 
+// Можно ли вообще снимать кадры. В сборке с заглушкой raylib (make check)
+// нельзя: TakeScreenshot там ничего не делает. Отчёт автопрогона пишет
+// это прямо, чтобы отсутствие PNG в shots/ не искали как поломку.
+bool tdemo_can_screenshot(void);
+
 #endif // T_DEMO_H

@@ -178,9 +178,17 @@ check: | dirs
 	@echo "==> автопрогон сценария (без окна: проверяется, что он работает)"
 	@./build/shots/demo_linkcheck > /dev/null 2>&1 \
 	    || { echo "АВТОПРОГОН УПАЛ (смотри shots/demo_report.txt)"; exit 1; }
+	@if [ ! -f shots/demo_report.txt ]; then \
+	    echo "АВТОПРОГОН: отчёта нет — сценарий не писал shots/demo_report.txt"; \
+	    exit 1; \
+	fi
 	@if grep -q "ЦЕЛЬ НЕ НАЙДЕНА" shots/demo_report.txt; then \
 	    echo "АВТОПРОГОН: цель не найдена — мир разошёлся со сценарием:"; \
 	    grep -B2 "ЦЕЛЬ НЕ НАЙДЕНА" shots/demo_report.txt; exit 1; \
+	fi
+	@if grep -q "снимок:" shots/demo_report.txt && \
+	    ! grep -q "в тестах кадры не пишутся" shots/demo_report.txt; then \
+	    echo "АВТОПРОГОН: отчёт есть"; \
 	fi
 
 # То же, но с проверкой памяти (нужен gcc/clang с ASan)

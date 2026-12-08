@@ -86,6 +86,14 @@ static const TDemoStep g_steps[] = {
 // -----------------------------------------------------------------------------
 static FILE *g_report;
 
+// Сколько шагов нашли свою цель. Если цель пропала — в отчёте есть строка
+// «ЦЕЛЬ НЕ НАЙДЕНА», и make check на ней падает. Раньше этого было мало:
+// сценарий мог тихо НЕ ЗАПУСТИТЬСЯ (нет папки shots, упал движок), отчёта
+// не было вовсе, а grep по отсутствующему файлу ругался в пустоту и цель
+// всё равно оставалась зелёной. Теперь отчёт начинается с числа шагов,
+// и его отсутствие — ошибка.
+static int g_steps_ok;
+
 static void report(const char *fmt, ...)
 {
     if (!g_report) return;
@@ -111,6 +119,8 @@ static void run_step(const TDemoStep *s, TDemo *e)
         report("   ЦЕЛЬ НЕ НАЙДЕНА — шаг пропущен (мир изменился?)");
         return;
     }
+
+    g_steps_ok++;
 
     for (int i = 0; i < s->frames; i++)
     {
@@ -143,6 +153,15 @@ static void run_step(const TDemoStep *s, TDemo *e)
     tdemo_screenshot(e, path);
 }
 
+// mkdir -p, только для той одной папки, что нам нужна. Отдельной
+// рекурсивной версии не надо: путь всегда "shots".
+static void make_dir(const char *path)
+{
+    char cmd[256];
+    snprintf(cmd, sizeof(cmd), "mkdir -p '%s'", path);
+    if (system(cmd) != 0) fprintf(stderr, "demo: не смог создать %s\n", path);
+}
+
 int main(void)
 {
     TDemo *e = tdemo_create();
@@ -153,19 +172,30 @@ int main(void)
         return 1;
     }
 
-    if (!DirectoryExists("shots")) MakeDirectory("shots");
+    // Папку создаём СВОИМ кодом, а не через raylib: в песочнице без X11
+    // и в заглушке DirectoryExists() отвечает «всё есть», MakeDirectory()
+    // ничего не делает, и отчёт молча не появлялся — а make check при этом
+    // зелёный (проверял отсутствующий файл через grep). Лучше сделать
+    // каталог самим: mkdir есть везде, где вообще есть cc.
+    make_dir("shots");
 
     g_report = fopen("shots/demo_report.txt", "w");
 
     report("Автопрогон визуальных проверок");
     report("Сгенерировано игрой, не руками. Кадры лежат рядом, в shots/.");
     report("Как читать: картинка должна совпадать с тем, что написано в строке.");
+    report("шагов: %d", DEMO_STEPS);
+
+    // Без окна кадры не пишутся (заглушка raylib), и это нормально для
+    // make check. Строка ниже говорит об этом прямо, чтобы никто не искал
+    // отсутствующие PNG в папке shots.
+    report("кадры: %s", tdemo_can_screenshot() ? "пишутся" : "в тестах кадры не пишутся");
 
     for (int i = 0; i < DEMO_STEPS; i++)
         run_step(&g_steps[i], e);
 
-    report("\nвсё. людей с моделями: %d, объектов: %d",
-           tdemo_npc_loaded(e), tdemo_object_count(e));
+    report("\nвсё. шагов найдено: %d из %d, людей с моделями: %d, объектов: %d",
+           g_steps_ok, DEMO_STEPS, tdemo_npc_loaded(e), tdemo_object_count(e));
 
     if (g_report) fclose(g_report);
 

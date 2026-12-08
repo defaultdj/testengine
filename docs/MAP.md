@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **17062** строк кода (`src/*.c`), **3071** строк в заголовках, **3761** строк тестов.
+Объём: **17073** строк кода (`src/*.c`), **3076** строк в заголовках, **3761** строк тестов.
 
 ---
 
@@ -16,7 +16,7 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2064 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
+| `main` | 2075 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
 | `t_asset` | 266 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 698 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
 | `t_cctv` | 220 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
@@ -124,6 +124,7 @@ float tdemo_frame_spring(TDemo *d);   // t_demo.h:48
 int tdemo_npc_loaded(TDemo *d);   // t_demo.h:49
 int tdemo_object_count(TDemo *d);   // t_demo.h:50
 void tdemo_screenshot(TDemo *d, const char *path);   // t_demo.h:53
+bool tdemo_can_screenshot(void);   // t_demo.h:58
 ```
 
 ### `t_dialog.h` — диалоги с NPC

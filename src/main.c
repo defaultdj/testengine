@@ -2060,4 +2060,15 @@ void tdemo_screenshot(TDemo *d, const char *path)
     if (path && path[0]) TakeScreenshot(path);
 }
 
+// Отличаем настоящую сборку от прогона с заглушкой. Признак TENGINE_STUB_GL
+// объявляет уже сам tests/stubs/raylib.h — второй макрос заводить незачем.
+bool tdemo_can_screenshot(void)
+{
+#if defined(TENGINE_STUB_GL)
+    return false;
+#else
+    return true;
+#endif
+}
+
 #endif // TENGINE_DEMO
