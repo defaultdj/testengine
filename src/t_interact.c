@@ -131,10 +131,6 @@ int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *ite
     }
 
     // Габариты по умолчанию — по виду объекта
-    if (kind == THING_PLANT)
-    {
-        o->regrow_time = 60.0f;     // сорванная грядка зарастает за минуту
-    }
 
     switch (kind)
     {
@@ -147,10 +143,15 @@ int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *ite
         default:            o->size = (Vector3){ 0.5f, 0.5f, 0.5f };  break;
     }
 
-    // Растения отрастают заново — это и есть «сбор трав»
+    // Растения отрастают заново — это и есть «сбор трав».
+    //
+    //  Время одно и то же в одном месте: раньше выше стояло 60 с, а здесь
+    //  перезаписывалось на 25 — в коде жили два разных ответа на вопрос
+    //  «через сколько», и документация разъезжалась с игрой (в README и
+    //  docs было и 25, и 40, и 60 секунд).
     if (kind == THING_PLANT)
     {
-        o->regrow_time = 25.0f;
+        o->regrow_time = TINTER_REGROW_SECONDS;
         o->regrow_timer = 0.0f;
     }
 

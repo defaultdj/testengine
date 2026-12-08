@@ -2,7 +2,7 @@
 
 Короткая записка, чтобы завтра не собирать контекст заново.
 Состояние на конец дня: ветка `arena/830b1c23-testengine`,
-`make check` → 1803/0, `make check-asan` → 0, `make syntax` → чисто,
+`make check` → 1825/0, `make check-asan` → 0, `make syntax` → чисто,
 `make assets` → «проблем нет».
 
 ## 1. Что сделано за эту сессию (и больше не трогать)
