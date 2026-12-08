@@ -391,6 +391,27 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
         if (in->frame_morph > 1.0f) in->frame_morph = 1.0f;
     }
 
+    // Микроанимации затухают сами: нажатие — 120 мс, вспышка — 180 мс,
+    // дрожь — 60 мс. Ни одно из этих чисел не должно остаться на экране:
+    // «застывшая» реакция читается как поломка.
+    if (in->frame_press > 0.0f)
+    {
+        in->frame_press -= dt/0.12f;
+        if (in->frame_press < 0.0f) in->frame_press = 0.0f;
+    }
+
+    if (in->frame_flash > 0.0f)
+    {
+        in->frame_flash -= dt/0.18f;
+        if (in->frame_flash < 0.0f) in->frame_flash = 0.0f;
+    }
+
+    if (in->frame_shake > 0.0f)
+    {
+        in->frame_shake -= dt;
+        if (in->frame_shake < 0.0f) in->frame_shake = 0.0f;
+    }
+
     // «в сундуке: монеты ×5» — отдельная всплывающая строка, чтобы игрок
     // успел прочитать добычу, даже если слайдер уже уехал.
     if (in->box_toast_timer > 0.0f)
@@ -621,10 +642,46 @@ const char *tinter_prompt(const TInteract *in)
 // -----------------------------------------------------------------------------
 //  Действие по E
 // -----------------------------------------------------------------------------
+// Действие по E. Возвращает индекс объекта, на который оно подействовало
+// (-1 — ничего), и заодно сообщает, удалось ли.
+//
+//  Разделение нужно для микроанимаций: «сработало» и «не сработало» должны
+//  выглядеть по-разному (вспышка и дрожь против тёплой вспышки), а по
+//  одному тексту сообщения это из bool не достать.
+int tinter_use_ex(TInteract *in, char *out_message, int cap, bool *out_ok, bool *out_deny);
+
 bool tinter_use(TInteract *in, char *out_message, int cap)
 {
+    bool ok = false, deny = false;
+
+    int idx = tinter_use_ex(in, out_message, cap, &ok, &deny);
+
+    if (idx >= 0)
+    {
+        // Рамка отзывается на КАЖДОЕ нажатие: успех — тёплой вспышкой,
+        // отказ («пусто», «ещё не выросло») — красной и короткой дрожью.
+        tinter_feedback(in, !deny);
+    }
+
+    return idx >= 0;
+}
+
+int tinter_use_ex(TInteract *in, char *out_message, int cap, bool *out_ok, bool *out_deny)
+{
+    if (out_ok)   *out_ok = false;
+    if (out_deny) *out_deny = false;
+
     if (out_message && cap > 0) out_message[0] = '\0';
-    if (!in || in->focused < 0) return false;
+    if (!in || in->focused < 0) return -1;
+
+    // Сжатие рамки — сразу, до всякого результата: нажатие должно
+    // отзываться мгновенно, даже если действие длинное.
+    tinter_press(in);
+
+    int acted = in->focused;
+
+    // Всё, что делает действие, — в одном месте, с одной точкой выхода
+    // ниже. Так микроанимации не приходится вставлять в каждый case.
 
     // Действие случилось — рамка должна остаться на объекте, даже если он
     // сразу «изменился» (трава сорвана). Иначе подпись некуда вешать.
@@ -636,6 +693,8 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
     in->action_count++;
     in->last_action = in->focused;
 
+    bool result = false;
+
     switch (o->kind)
     {
         case THING_CHEST:
@@ -643,8 +702,9 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
             if (o->used)
             {
                 if (out_message) snprintf(out_message, cap, "сундук пуст");
-                o->used = true;
-                return true;
+                if (out_deny) *out_deny = true;
+                result = false;
+                break;
             }
 
             o->used = true;
@@ -667,7 +727,8 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
             TLOG_INFO("сундук открыт в (%.1f %.1f %.1f): %s ×%d",
                       o->position.x, o->position.y, o->position.z,
                       o->item[0] ? o->item : "ничего", o->item_count);
-            return true;
+            result = true;
+            break;
         }
 
         case THING_CABINET:
@@ -675,7 +736,9 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
             if (o->used)
             {
                 if (out_message) snprintf(out_message, cap, "в шкафу больше ничего нет");
-                return true;
+                if (out_deny) *out_deny = true;
+                result = false;
+                break;
             }
 
             o->used = true;
@@ -692,7 +755,8 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
             }
             else if (out_message) snprintf(out_message, cap, "пусто");
 
-            return true;
+            result = true;
+            break;
         }
 
         case THING_PLANT:
@@ -700,7 +764,9 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
             if (o->used)
             {
                 if (out_message) snprintf(out_message, cap, "ещё не выросло");
-                return true;
+                if (out_deny) *out_deny = true;
+                result = false;
+                break;
             }
 
             o->used = true;
@@ -718,35 +784,44 @@ bool tinter_use(TInteract *in, char *out_message, int cap)
 
             TLOG_INFO("растение сорвано в (%.1f %.1f %.1f), вырастет снова",
                       o->position.x, o->position.y, o->position.z);
-            return true;
+            result = true;
+            break;
         }
 
         case THING_DOOR:
         {
             o->used = !o->used;
             if (out_message) snprintf(out_message, cap, o->used ? "дверь открыта" : "дверь закрыта");
-            return true;
+            result = true;
+            break;
         }
 
         case THING_NOTE:
         {
             if (out_message) snprintf(out_message, cap, "%s", o->text[0] ? o->text : "...");
-            return true;
+            result = true;
+            break;
         }
 
         case THING_NPC:
         {
+            // С человеком не «взаимодействуем», а начинаем разговор: это
+            // всегда успех, даже если у него нет ни одной реплики.
+
             // Саму беседу ведёт main.c: здесь только сообщаем «это человек»,
             // чтобы наружу пошёл его разговор (o->dialog).
             if (out_message) snprintf(out_message, cap, "%s", o->name);
-            return true;
+            result = true;
+            break;
         }
 
         default:
             break;
     }
 
-    return false;
+    if (out_ok) *out_ok = result;
+
+    return acted;
 }
 
 // Запомнить, что написать под рамкой после действия.
@@ -758,6 +833,31 @@ void tinter_set_frame_message(TInteract *in, const char *text)
     in->frame_msg_chars = 0;                       // печатаем с нуля
     in->frame_msg_alpha = (in->frame_message[0]) ? 1.0f : 0.0f;
     if (in->frame_message[0]) in->frame_timer = 2.2f;
+}
+
+// Нажали E: рамка на 2-3% сжимается к центру. Лёгкое движение руки —
+// так интерфейс подтверждает, что нажатие дошло, ещё до результата.
+void tinter_press(TInteract *in)
+{
+    if (!in) return;
+
+    in->frame_press = 1.0f;
+}
+
+// Чем кончилось дело.
+//
+//  Успех: контур вспыхивает тёплым и расходится — «сделано».
+//  Провал: красная вспышка и дрожь 40-60 мс — «нельзя, но я тебя услышал».
+//  Цвет дублируется ФОРМОЙ (дрожь), поэтому читается и без цвета.
+void tinter_feedback(TInteract *in, bool success)
+{
+    if (!in) return;
+
+    in->frame_flash = 1.0f;
+    in->frame_flash_deny = !success;
+
+    if (!success) in->frame_shake = 0.05f;
+    else          in->frame_shake = 0.0f;
 }
 
 const char *tinter_frame_message(const TInteract *in)
@@ -1641,6 +1741,56 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
     bool held = (in->frame_timer > 0.0f);
     Color frame_col = held ? (Color){ 176, 168, 140, 200 }
                            : (Color){ 232, 208, 150, 235 };
+
+    // ---- Микроанимации -----------------------------------------------------
+    //
+    //  1) Нажатие: рамка сжимается на 2-3% к центру и отпускает. Движение
+    //     маленькое, но глаз его ловит — «кнопка под пальцем».
+    //  2) Успех: контур на миг становится теплее и чуть расходится.
+    //  3) Провал: 40-60 мс дрожи влево-вправо и красный оттенок. Дрожь —
+    //     это ФОРМА, поэтому отказ читается и без цвета.
+    if (in->frame_press > 0.0f)
+    {
+        float k = 1.0f - 0.028f*in->frame_press;
+
+        r.x = cx0 + (r.x - cx0)*k;
+        r.y = cy0 + (r.y - cy0)*k;
+        r.width  *= k;
+        r.height *= k;
+    }
+
+    if (in->frame_shake > 0.0f)
+    {
+        // Дрожь в 50 Гц не нужна: на 60 кадрах достаточно чередования знака
+        // от кадра к кадру. Амплитуда — 2 px, больше выглядит как поломка.
+        static int shake_sign = 1;
+        shake_sign = -shake_sign;
+
+        r.x += (float)(shake_sign*2);
+    }
+
+    if (in->frame_flash > 0.0f)
+    {
+        float f = in->frame_flash;
+
+        if (in->frame_flash_deny)
+        {
+            frame_col = (Color){ (unsigned char)(232 + 20*f), (unsigned char)(110*f + 60*(1.0f - f)),
+                                 (unsigned char)(80*(1.0f - f) + 40*f), frame_col.a };
+        }
+        else
+        {
+            frame_col = (Color){ 255, (unsigned char)(224 + 30*f),
+                                 (unsigned char)(160 + 60*f), frame_col.a };
+        }
+
+        // Успех «расходится»: контур на эти 180 мс чуть больше.
+        float g = 1.0f + 0.035f*f;
+        r.x = r.x - r.width *(g - 1.0f)*0.5f;
+        r.y = r.y - r.height*(g - 1.0f)*0.5f;
+        r.width  *= g;
+        r.height *= g;
+    }
 
     // Уголки чуть отрастают вместе с появлением.
     float arm = (10.0f + 6.0f*(ap > 1.0f ? 1.0f : ap));

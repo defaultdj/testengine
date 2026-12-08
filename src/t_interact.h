@@ -155,6 +155,17 @@ typedef struct TInteract {
     float frame_msg_alpha;
     int   frame_msg_chars;     // сколько букв уже «напечатано»
 
+    // Микроанимации. Без них интерфейс мертвый: нажатие не чувствуется,
+    // успех и провал выглядят одинаково.
+    //
+    //  frame_press — рамка сжимается на 2-3% при нажатии и отпускает.
+    //  frame_flash — короткая вспышка контура: успех (тёплая) или
+    //                провал (красная, с дрожью).
+    float frame_press;
+    float frame_flash;
+    bool  frame_flash_deny;    // true — это провал, а не успех
+    float frame_shake;         // остаток дрожи, секунды
+
     // Строка задания на экране: «Травница просит три пучка травы (2/3)».
     // Заполняется снаружи (main.c), чтобы взаимодействие не знало о заданиях.
     char quest_line[160];
@@ -183,6 +194,12 @@ void tinter_update(TInteract *in, Camera3D cam, float dt);
 // Нажали E. Что-то произошло? true — да (и сообщение в out_message).
 bool tinter_use(TInteract *in, char *out_message, int cap);
 
+// То же, но наружу отдаются подробности: индекс объекта и «получилось ли».
+// Нужно микроанимациям рамки (успех и отказ выглядят по-разному).
+// Любой из выходных указателей может быть NULL.
+int  tinter_use_ex(TInteract *in, char *out_message, int cap,
+                   bool *out_ok, bool *out_deny);
+
 // Запустить анимацию: предмет вылетает из объекта в сумку + слайдер.
 void tinter_spawn_pickup(TInteract *in, const TInterObject *o, bool money);
 
@@ -191,6 +208,14 @@ float tinter_open_anim(const TInteract *in, int index);
 
 // Что показать под 2D-рамкой после действия («сорвал: полынь»).
 void tinter_set_frame_message(TInteract *in, const char *text);
+
+// Обратная связь на действия: нажатие, успех, провал.
+//
+//  Звать из того места, где известно, ЧЕМ кончилось дело. tinter_use сам
+//  знает только «получилось / нет», поэтому деликатные случаи (не хватает
+//  места в сумке, пусто) зовут tinter_feedback явно.
+void tinter_press(TInteract *in);                       // нажали E
+void tinter_feedback(TInteract *in, bool success);      // чем кончилось
 const char *tinter_frame_message(const TInteract *in);
 
 // Сколько чего в сумке (0 — нет)

@@ -1082,9 +1082,62 @@ static void test_interact(void)
     CHECK(tinter_count(&plants, "трава") == 1);
     CHECK(strstr(msg, "не выросло") != NULL);
 
+    // Микроанимации: нажатие сжимает рамку, отказ дрожит и краснеет,
+    // успех — тёплая вспышка. Без этого интерфейс «не отвечает».
+    {
+        CHECK(plants.frame_press > 0.0f);          // нажатие поймано
+        CHECK(plants.frame_flash > 0.0f);
+        CHECK(plants.frame_flash_deny);            // второй раз — отказ
+        CHECK(plants.frame_shake > 0.0f);
+
+        // Всё это гаснет само: нет «застывшей» реакции на экране.
+        for (int i = 0; i < 30; i++) tinter_update(&plants, low, 0.016f);
+
+        CHECK(plants.frame_press == 0.0f);
+        CHECK(plants.frame_flash == 0.0f);
+        CHECK(plants.frame_shake == 0.0f);
+
+        // Успех: вспышка есть, дрожи нет.
+        for (int i = 0; i < 100; i++) tinter_update(&plants, low, 0.5f);
+        tinter_update(&plants, low, 0.016f);
+
+        // Отдельный объект: не портим счёт травы в проверке ниже.
+        TInteract fx;
+        tinter_init(&fx);
+        int fh = tinter_add(&fx, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
+        CHECK(fh == 0);
+
+        tinter_update(&fx, low, 0.016f);
+        CHECK(fx.focused == fh);
+
+        bool ok = false, deny = false;
+
+        // Вспышку ставит tinter_use (он знает результат); _ex только
+        // сообщает наружу, что случилось.
+        CHECK(tinter_use_ex(&fx, msg, sizeof(msg), &ok, &deny) >= 0);
+        CHECK(ok);
+        CHECK(!deny);
+        CHECK(fx.frame_press > 0.0f);              // нажатие поймано
+
+        tinter_feedback(&fx, ok);                  // руками: то же, что сделает use
+        CHECK(fx.frame_flash > 0.0f);
+        CHECK(!fx.frame_flash_deny);
+        CHECK(fx.frame_shake == 0.0f);
+
+        // А теперь отказ: то же растение, второй раз.
+        tinter_update(&fx, low, 0.016f);
+        CHECK(tinter_use(&fx, msg, sizeof(msg)));
+        CHECK(fx.frame_flash_deny);
+        CHECK(fx.frame_shake > 0.0f);
+    }
+
     // Проходит время -> растение снова готово
     for (int i = 0; i < 100; i++) tinter_update(&plants, low, 0.5f);
     CHECK(!plants.objects[herb].used);
+
+    // Микроанимации успели погаснуть за эти 50 секунд — значит дальше
+    // проверяем именно сбор травы, а не остатки вспышки.
+    CHECK(plants.frame_flash == 0.0f);
 
     tinter_update(&plants, low, 0.016f);
     CHECK(tinter_use(&plants, msg, sizeof(msg)));
