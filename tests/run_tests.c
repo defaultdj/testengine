@@ -6034,6 +6034,124 @@ static void test_frame_panel(void)
         CHECK(n == 4);
     }
 
+    // ---- Люди живут своей жизнью: работа, жест, циклы не в такт -----------
+    //
+    //  Deus Ex держится не на графике, а на том, что человек занят делом,
+    //  пока к нему не подошли. Проверяем ФАЗЫ, а не картинку: клипов в
+    //  тестовой сборке нет (заглушка raylib модели не читает), но ритм
+    //  считается числами и от GPU не зависит.
+    {
+        // --- соседи НЕ работают синхронно
+        {
+            int both_busy = 0, both_idle = 0, mixed = 0;
+
+            for (int step = 0; step < 200; step++)
+            {
+                float t = (float)step*0.05f*10.0f;      // 0..100 с
+
+                bool a = tinter_npc_is_busy(0, t);
+                bool b = tinter_npc_is_busy(1, t);
+
+                if (a && b) both_busy++;
+                else if (!a && !b) both_idle++;
+                else mixed++;
+            }
+
+            fprintf(stderr, "  ритм двух людей: вместе заняты %d, вместе свободны %d, вразнобой %d\n",
+                    both_busy, both_idle, mixed);
+
+            //  Главное: вразнобой ДОЛЖНО быть часто. Если сдвиг фаз убрать,
+            //  mixed станет нулём — зал работает в такт, как автомат.
+            CHECK(mixed > 20);
+
+            //  И при этом каждый человек и работает, и отдыхает: цикл есть,
+            //  а не «всегда занят» и не «всегда стоит».
+            int busy0 = 0;
+            for (int step = 0; step < 200; step++)
+                if (tinter_npc_is_busy(0, (float)step*0.5f)) busy0++;
+
+            CHECK(busy0 > 20);
+            CHECK(busy0 < 180);
+        }
+
+        // --- цикл соответствует объявленным секундам
+        {
+            //  В момент 0 человек с индексом 0 занят (сдвиг 0), а спустя
+            //  TINTER_WORK_SECONDS — уже отдыхает. Это и есть «своё дело».
+            CHECK(tinter_npc_is_busy(0, 0.0f));
+            CHECK(!tinter_npc_is_busy(0, TINTER_WORK_SECONDS + 0.05f));
+
+            //  Отрицательное время (до первого кадра) — не мусор, а та же
+            //  фаза: -1 с и 9 с в цикле 10 с — одно и то же состояние.
+            //  Раньше здесь стояло «должен быть занят», и это было моей
+            //  ошибкой: -1 с = фаза 9 с = ОТДЫХ (работа длится 6 с из 10).
+            CHECK(tinter_npc_is_busy(0, -1.0f) == tinter_npc_is_busy(0, 9.0f));
+            CHECK(tinter_npc_is_busy(0, -1.0f) == tinter_npc_is_busy(0, 19.0f));
+        }
+
+        // --- заниматься должен только человек с моделью
+        //     (у кубика клипов нет, и «работать» ему нечем)
+        {
+            TNpcSet set;
+            Shader sh = { 0 };
+
+            tnpc_init(&set, "assets", &sh);
+
+            const TNpcModel *role = tnpc_role_model(&set, "herbalist");
+
+            // В тестовой сборке модели не читаются — клипов нет. Проверяем
+            // именно ЭТО: отсутствие клипа не ломает поведение, а честно
+            // возвращает TNPC_CLIP_NONE.
+            if (role)
+            {
+                TNpcModel *m = (TNpcModel *)role;
+
+                if (!m->loaded)
+                {
+                    CHECK(tnpc_play_activity(m, TNPC_ACT_WORK) == TNPC_CLIP_NONE);
+                    CHECK(tnpc_play_activity(m, TNPC_ACT_GREET) == TNPC_CLIP_NONE);
+                }
+            }
+        }
+
+        // --- жест: один раз, потом нет
+        {
+            TInteract *in = &shared_inter_storage;
+            tinter_init(in);
+
+            tinter_add(in, THING_NPC, (Vector3){ 0, 0, 1.5f }, "травница", 0);
+
+            TNpcSet set;
+            Shader sh = { 0 };
+            tnpc_init(&set, "assets", &sh);
+
+            Vector3 near_player = { 0.0f, 0.0f, 0.0f };   // вплотную
+
+            tinter_people_update(in, &set, near_player, 1.0f/60.0f);
+            CHECK(in->npc_greeted[0]);                      // заметил
+            CHECK(in->npc_greet_t[0] > 0.0f);
+            CHECK(in->npc_act[0] == (int)TNPC_ACT_GREET);
+
+            //  Через TINTER_GREET_SECONDS жест кончился — человек смотрит,
+            //  но уже не машет.
+            for (int i = 0; i < 120; i++)
+                tinter_people_update(in, &set, near_player, 1.0f/60.0f);
+
+            CHECK(in->npc_greet_t[0] == 0.0f);
+            CHECK(in->npc_act[0] == (int)TNPC_ACT_IDLE);
+
+            //  Отошёл далеко и вернулся — здоровается СНОВА (иначе человек
+            //  «здоровается» ровно один раз за всю игру).
+            Vector3 far_player = { 30.0f, 0.0f, 0.0f };
+            tinter_people_update(in, &set, far_player, 1.0f/60.0f);
+            CHECK(!in->npc_greeted[0]);
+
+            tinter_people_update(in, &set, near_player, 1.0f/60.0f);
+            CHECK(in->npc_greeted[0]);
+            CHECK(in->npc_greet_t[0] > 0.0f);
+        }
+    }
+
     // ---- Отклик как ощущение: пружина, знак, тряска ------------------------
     //
     //  Раньше нажатие было «alpha 1 -> 0 за 0.12 с» и линейным сжатием на

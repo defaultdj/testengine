@@ -87,6 +87,35 @@ TInterCover tinter_cover_of(float visible)
     return TINTER_COVER_NONE;
 }
 
+// ---- Занятие человека -------------------------------------------------------
+//
+//  Каждый человек живёт в своём ритме: длительность одна (иначе поведение
+//  непредсказуемо для тестов и для сохранения), а СДВИГ ФАЗЫ свой. Сдвиг —
+//  от индекса, поэтому он воспроизводим: повтор кадра и загрузка сохранения
+//  дают ту же картину.
+//
+//  Раньше в проекте на такое место ставили rand() — и получали «на глаз
+//  похоже», но невоспроизводимо. Здесь случайность не нужна: нужна разность.
+bool tinter_npc_is_busy(int index, float time)
+{
+    if (index < 0) return false;
+
+    const float cycle = TINTER_WORK_SECONDS + TINTER_REST_SECONDS;
+    if (cycle <= 0.0f) return false;
+
+    //  Сдвиг: 1.7 с на человека — не кратно циклу (10 с), поэтому два соседа
+    //  никогда не работают синхронно. Именно этого не хватало «живости»:
+    //  зал, где все возятся в такт, читается как автомат.
+    float t = time + (float)index*1.7f;
+
+    //  Отрицательное время (до первого кадра) не должно давать мусор.
+    while (t < 0.0f) t += cycle;
+
+    float phase = fmodf(t, cycle);
+
+    return phase < TINTER_WORK_SECONDS;
+}
+
 TInterCover tinter_cover_at(const TInteract *in, int index, Camera3D cam)
 {
     if (!in) return TINTER_COVER_NONE;
@@ -157,6 +186,7 @@ void tinter_init(TInteract *in)
         face[i] = 0.0f;
         body_face[i] = 0.0f;
         face_ready[i] = false;
+        in->npc_act[i] = TNPC_ACT_IDLE;
     }
 
     memset(in, 0, sizeof(*in));
@@ -1968,6 +1998,46 @@ void tinter_people_update(TInteract *in, TNpcSet *set, Vector3 player_pos, float
         // дёргалось бы рывком.
         float bd = want_body - body_face[i];
         body_face[i] += bd * (dt > 0.0f ? (dt*4.0f > 1.0f ? 1.0f : dt*4.0f) : 0.0f);
+
+        // ---- Чем человек занят -------------------------------------------------
+        //
+        //  Порядок старшинства простой и осмысленный:
+        //    1) рядом игрок и он ещё не здоровался — ЖЕСТ (Wave), один раз;
+        //    2) рядом игрок — смотрит на него, дело отложено;
+        //    3) никого — работает по своему циклу (см. tinter_npc_is_busy).
+        //
+        //  Игрок важнее дела, но дело важнее «просто стоит»: зал, где все
+        //  замерли лицом к двери, читается как витрина.
+        {
+            float dist2 = dx*dx + dz*dz;
+            const float near2 = 4.0f*4.0f;
+
+            if (dist2 < near2 && !in->npc_greeted[i])
+            {
+                in->npc_greeted[i] = true;
+                in->npc_greet_t[i] = TINTER_GREET_SECONDS;
+            }
+
+            if (in->npc_greet_t[i] > 0.0f)
+            {
+                in->npc_greet_t[i] -= dt;
+                if (in->npc_greet_t[i] < 0.0f) in->npc_greet_t[i] = 0.0f;
+            }
+
+            //  Ушли далеко — при следующем подходе пусть снова заметит. Порог
+            //  «далеко» шире порога «близко» намеренно: без этого игрок,
+            //  топчущийся на границе, заставлял человека махать бесконечно.
+            if (dist2 > 9.0f*9.0f) in->npc_greeted[i] = false;
+
+            if (in->npc_greet_t[i] > 0.0f)
+                in->npc_act[i] = TNPC_ACT_GREET;
+            else if (dist2 < near2)
+                in->npc_act[i] = TNPC_ACT_IDLE;
+            else if (tinter_npc_is_busy(i, in->clock))
+                in->npc_act[i] = TNPC_ACT_WORK;
+            else
+                in->npc_act[i] = TNPC_ACT_IDLE;
+        }
     }
 }
 
@@ -2003,6 +2073,20 @@ void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos,
         // закэшированную позу от первого. Один и тот же кадр — одна поза.
         // Тело — «как поставлено по карте» плюс доворот к игроку; голова —
         // внутри тела, на свой предел (см. tnpc_head_turn / tnpc_body_turn).
+        //  Клип по делу. Ставим ДО отрисовки: tnpc_draw_ex рисует то, что
+        //  сейчас в скелете, а скелет задаёт клип.
+        //
+        //  ГРАБЛИ (уже проходили): uniform'ы и позы надо ставить при
+        //  включённом состоянии — здесь это «до вызова рисования», а не
+        //  после. Иначе кадр рисуется в позе ПРОШЛОГО клипа, и переход
+        //  «работал -> заметил» не виден вовсе.
+        {
+            TNpcModel *m = (TNpcModel *)role;     // поза — не константные данные
+
+            if (m && m->loaded)
+                tnpc_play_activity(m, (TNpcActivity)in->npc_act[i]);
+        }
+
         tnpc_draw_ex(set, role, o->position, o->yaw + body_face[i],
                      cloth, skin, face[i], &cam, tnpc_frame_id());
     }
