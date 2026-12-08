@@ -138,6 +138,8 @@ typedef struct TInteract {
     char     box_toast[128];
 
     int   frame_index;         // -1 — рамки нет
+    int   frame_ghost;         // последняя валидная цель: нужна, чтобы рамка
+                               // красиво УШЛА, когда frame_index уже -1
     float frame_appear;        // 0..1 — рамка «проявляется» углами
 
     // Пружина появления: 0 — сложена в точку, 1 — своё место, дальше —
@@ -286,6 +288,13 @@ void tinter_draw_hud(const TInteract *in);
 //  Голова живёт в модели роли, поэтому нужен tnpc_set (можно NULL: тогда
 //  рамка снова по габариту, игра работает).
 void tinter_set_npc_set(const struct TNpcSet *set);
+// Какой объект обводит рамка в этом кадре (-1 — никакой).
+//
+//  Возвращает frame_index, а пока рамка УХОДИТ (frame_index = -1, пружина
+//  ещё не сдулась) — последнюю цель frame_ghost. Решение вынесено из
+//  отрисовки, чтобы его можно было проверить без GL.
+int  tinter_frame_target_index(const TInteract *in);
+
 void tinter_draw_focus_frame(const TInteract *in, Camera3D cam);
 
 // Летящие в сумку предметы (нужна камера: старт задан в мире).

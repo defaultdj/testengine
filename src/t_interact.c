@@ -73,6 +73,7 @@ void tinter_init(TInteract *in)
     in->focused = -1;
     in->last_action = -1;
     in->frame_index = -1;
+    in->frame_ghost = -1;      // «последней цели» ещё не было: уходить нечему
     tinv_init(&in->bag);
     in->bag.ui_state_path[0] = '\0';   // тесты и «без файлов» — не пишем
 }
@@ -401,22 +402,23 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
 
         float target = (in->frame_index >= 0) ? 1.0f : 0.0f;
 
-        // Жёсткость и затухание. k=260, c=26 — перелёт около 6%: заметно,
-        // но не «прыгает».
-        const float k = 260.0f;
-        const float c = 26.0f;
+        if (in->frame_index >= 0) in->frame_ghost = in->frame_index;
+
+        // Вход — быстрая пружина с перелётом ~6% (120-180 мс).
+        // Выход — почти критическое затухание, без перелёта: ~250 мс.
+        const bool  opening = (target > 0.5f);
+        const float k = opening ? 260.0f : 250.0f;
+        const float c = opening ?  26.0f :  32.0f;
 
         float acc = (target - in->frame_spring)*k - spring_vel*c;
 
         spring_vel += acc*dt;
         in->frame_spring += spring_vel*dt;
 
-        // Не улетаем в минус: рамка, «сложившаяся наизнанку», выглядит
-        // как артефакт.
         if (in->frame_spring < 0.0f) { in->frame_spring = 0.0f; spring_vel = 0.0f; }
         if (in->frame_spring > 1.25f) in->frame_spring = 1.25f;
 
-        if (target == 0.0f && in->frame_spring < 0.01f)
+        if (!opening && in->frame_spring < 0.01f)
         {
             in->frame_spring = 0.0f;
             spring_vel = 0.0f;
@@ -424,25 +426,25 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
 
         in->frame_appear = in->frame_spring > 1.0f ? 1.0f : in->frame_spring;
 
-        // Каскад: контур сразу, название через 0.12 с, действия ещё через
-        // 0.08 с. Это те самые «100-150 мс», после которых интерфейс
-        // читается как сканирующий, а не как вывалившийся весь разом.
+        // Каскад. Это «сырые» 0..1; задержки накладываются при отрисовке:
+        //   название: ждёт 0.12 с, потом проявляется ~0.16 с
+        //   действия: ждут 0.20 с, потом проявляются ~0.20 с
         if (in->frame_index >= 0)
         {
-            in->frame_info    += dt/0.12f;
-            in->frame_actions += dt/0.20f;
+            in->frame_info    += dt/0.28f;
+            in->frame_actions += dt/0.40f;
 
             if (in->frame_info    > 1.0f) in->frame_info    = 1.0f;
             if (in->frame_actions > 1.0f) in->frame_actions = 1.0f;
         }
-        else
+        else if (in->frame_spring <= 0.0f)
         {
+            // Обнуляем только когда рамка уже ушла: на выходе текст гаснет
+            // вместе с ней, а не пропадает раньше.
             in->frame_info    = 0.0f;
             in->frame_actions = 0.0f;
         }
 
-        // Морфинг: за 0.16 с рамка переезжает на новую цель. Мгновенный
-        // перенос читается как «мигнуло», переезд — как «фокус переехал».
         in->frame_morph += dt/0.16f;
         if (in->frame_morph > 1.0f) in->frame_morph = 1.0f;
     }
@@ -1314,12 +1316,42 @@ void tinter_set_npc_set(const struct TNpcSet *set)
     G_npc_set = set;
 }
 
+// Пересчёт «сырого» каскада в альфу с задержкой: пока v не дошло до lo,
+// строка не видна вовсе, дальше проявляется плавно (smoothstep).
+static float remap01(float v, float lo, float len)
+{
+    float t = (v - lo)/len;
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    return t*t*(3.0f - 2.0f*t);
+}
+
+int tinter_frame_target_index(const TInteract *in)
+{
+    if (!in) return -1;
+
+    //  УХОД РАМКИ. Раньше функция рисования выходила при frame_index < 0 —
+    //  то есть рамка гасла мгновенно, и выхода (200-300 мс) не было видно
+    //  вообще. Теперь помним последнюю цель (frame_ghost) и дорисовываем
+    //  её, пока пружина не сдуется в ноль.
+    //
+    //  Решение вынесено из отрисовки намеренно: внутри функции рисования
+    //  его нельзя проверить без GL, а именно здесь и был баг. Тест зовёт
+    //  эту функцию — и падает, если вернуть выход по одному frame_index.
+    int idx = (in->frame_index >= 0) ? in->frame_index : in->frame_ghost;
+
+    if (idx < 0 || idx >= in->object_count) return -1;
+    if (in->frame_spring < 0.01f) return -1;
+
+    return idx;
+}
+
 void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
 {
-    if (!in || in->frame_index < 0 || in->frame_index >= in->object_count) return;
-    if (in->frame_spring < 0.01f) return;
+    int idx = tinter_frame_target_index(in);
+    if (idx < 0) return;
 
-    const TInterObject *o = &in->objects[in->frame_index];
+    const TInterObject *o = &in->objects[idx];
 
     // Восемь углов коробки объекта: по ним получаем габарит на экране.
     float hx = o->size.x*0.5f, hz = o->size.z*0.5f;
@@ -1442,36 +1474,50 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
 
     float ap = in->frame_spring;
 
-    // Появление: уголки расходятся из центра. ap > 1 — перелёт пружины,
-    // рамка на миг оказывается чуть БОЛЬШЕ своего места. Именно это и
-    // читается как «раскрылось».
+    float H  = (float)GetScreenHeight();
+    float ui = H/720.0f;                       // масштаб UI от высоты, а не «пикселей»
+    if (ui < 1.0f) ui = 1.0f;
+    if (ui > 2.5f) ui = 2.5f;
+
+    // Общая прозрачность: на выходе рамка ГАСНЕТ, а не просто сжимается.
+    float fade = ap*2.0f;
+    if (fade > 1.0f) fade = 1.0f;
+
+    // Рождение: уголки расходятся из центра. ap > 1 — перелёт.
     {
-        float k = 0.35f + 0.65f*ap;
+        float k = 0.2f + 0.8f*ap;
         r.x = cx0 + (r.x - cx0)*k;
         r.y = cy0 + (r.y - cy0)*k;
         r.width  *= k;
         r.height *= k;
     }
 
-    // Дыхание: ±1.5 px, период 2.5 с. Только пока цель НЕ выбрана —
-    // в выбраном состоянии рамка замирает, и это различие видно.
-    // Время берём из счётчика обновлений, а не из GetTime: так «дыхание»
-    // не зависит от системных часов и одинаково считается в тестах.
+    // Дыхание только в hover. «calm» плавно уводит амплитуду к нулю, когда
+    // цель выбрана (идёт frame_timer): рамка замирает без щелчка.
     static float frame_clock = 0.0f;
-    frame_clock += GetFrameTime();
+    static float calm = 0.0f;
 
-    float breath = 0.0f;
+    float dt_f = GetFrameTime();
+    frame_clock += dt_f;
+
+    {
+        float calm_t = (in->frame_timer > 0.0f) ? 1.0f : 0.0f;
+        float a = dt_f*14.0f; if (a > 1.0f) a = 1.0f;
+        calm += (calm_t - calm)*a;
+    }
 
     if (!in->frame_from_valid || in->frame_morph >= 1.0f)
     {
-        breath = sinf(frame_clock*(6.28318531f/2.5f))*1.5f;
+        float breath = sinf(frame_clock*(6.28318531f/2.5f))*1.5f*(1.0f - calm);
         r.x -= breath; r.y -= breath;
         r.width += breath*2.0f; r.height += breath*2.0f;
     }
 
     bool held = (in->frame_timer > 0.0f);
-    Color frame_col = held ? (Color){ 176, 168, 140, 200 }
-                           : (Color){ 232, 208, 150, 235 };
+
+    // Контур нейтральный. Акцент (янтарь) — только на кнопке действия.
+    Color frame_col = held ? (Color){ 206, 206, 198, 215 }
+                           : (Color){ 236, 234, 226, 235 };
 
     // ---- Микроанимации -----------------------------------------------------
     //
@@ -1483,7 +1529,6 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
     if (in->frame_press > 0.0f)
     {
         float k = 1.0f - 0.028f*in->frame_press;
-
         r.x = cx0 + (r.x - cx0)*k;
         r.y = cy0 + (r.y - cy0)*k;
         r.width  *= k;
@@ -1523,12 +1568,24 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
         r.height *= g;
     }
 
+    // ---- У краёв экрана рамка ПРИЖИМАЕТСЯ, а не обрезается -------------------
+    {
+        const float safe = 6.0f*ui;
+        float sw = (float)GetScreenWidth();
+
+        if (r.x < safe)                 { r.width  -= safe - r.x; r.x = safe; }
+        if (r.y < safe)                 { r.height -= safe - r.y; r.y = safe; }
+        if (r.x + r.width  > sw - safe) r.width  = sw - safe - r.x;
+        if (r.y + r.height > H  - safe) r.height = H  - safe - r.y;
+
+        if (r.width  < 14.0f) r.width  = 14.0f;
+        if (r.height < 14.0f) r.height = 14.0f;
+    }
+
     // ---- Что писать: название, действие, сообщение --------------------------
     //
     //  Строки считаются ДО отрисовки: подпись — отдельная плашка рядом с
-    //  объектом, и она не должна наезжать ни на лицо, ни на шляпу. Раньше
-    //  текст рисовался поверх рамки вплотную к голове, и вблизи человека
-    //  плашка лежала прямо на нём.
+    //  объектом, и она не должна наезжать ни на лицо, ни на шляпу.
     char action[96];
     action[0] = '\0';
 
@@ -1563,19 +1620,22 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
         typed[n] = '\0';
     }
 
+    // Каскад: контур → (0.12 с) название → (ещё ~0.08 с) действия.
+    float ta = remap01(in->frame_info,    0.43f, 0.57f)*fade;
+    float aa = remap01(in->frame_actions, 0.50f, 0.50f)*fade;
+
+    // Размер плашки считаем с alpha=1: иначе она «прыгает» по высоте,
+    // когда проявляются строки. Видимость строк — только при отрисовке.
     Rectangle caption;
 
     thud_object_caption_rect(r, title, action, typed,
-                             in->frame_info, in->frame_actions, in->frame_msg_alpha,
-                             &caption);
+                             1.0f, 1.0f, in->frame_msg_alpha, &caption);
 
     // ---- Подпись не должна лежать на объекте -------------------------------
     //
-    //  Правило из документации: интерфейс не перекрывает то, на что смотрим.
     //  Сверху плашка встаёт над рамкой — там она уже не на объекте. А если
-    //  места сверху нет и она уехала ПОД рамку (объект у самого верха
-    //  экрана), то вблизи человека она ложится на его тело. Тогда уводим её
-    //  вбок: слева или справа от рамки, где свободно.
+    //  места сверху нет и она уехала ПОД рамку, вблизи человека она ложится
+    //  на его тело. Тогда уводим её вбок: слева или справа, где свободно.
     {
         float overlap_x = (caption.x < r.x + r.width) && (caption.x + caption.width > r.x);
         float overlap_y = (caption.y < r.y + r.height) && (caption.y + caption.height > r.y);
@@ -1594,19 +1654,22 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
             else
                 caption.x = (screen_w > caption.width) ? (screen_w - caption.width)*0.5f : 8.0f;
 
-            // По вертикали — на уровне верхней части рамки: так подпись
-            // «привязана» к объекту и не уезжает от него.
             caption.y = r.y + 6.0f;
 
-            float screen_h = (float)GetScreenHeight();
-            if (caption.y + caption.height > screen_h - 8.0f)
-                caption.y = screen_h - 8.0f - caption.height;
+            if (caption.y + caption.height > H - 8.0f) caption.y = H - 8.0f - caption.height;
             if (caption.y < 8.0f) caption.y = 8.0f;
         }
     }
 
-    // Уголки чуть отрастают вместе с появлением.
-    float arm = (10.0f + 6.0f*(ap > 1.0f ? 1.0f : ap));
+    // Плашка «выезжает» к рамке: ~6 px за время появления названия.
+    {
+        bool above = (caption.y + caption.height*0.5f) < (r.y + r.height*0.5f);
+        caption.y += (1.0f - ta)*6.0f*ui*(above ? 1.0f : -1.0f);
+    }
+
+    float arm   = (8.0f + 8.0f*(ap > 1.0f ? 1.0f : ap))*ui;
+    // Толщина от высоты экрана: 720p → 1, 1080p → 2, 1440p → 3.
+    float thick = fmaxf(1.0f, roundf(ui));
 
     // Альфа контура: при переезде рамка чуть прозрачнее — так переход
     // читается мягче.
@@ -1616,12 +1679,14 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
         frame_col.a = (unsigned char)(frame_col.a*a);
     }
 
-    thud_draw_corner_frame(r, frame_col, 1.0f, arm);
+    frame_col.a = (unsigned char)(frame_col.a*fade);
+
+    thud_draw_corner_frame(r, frame_col, thick, arm);
 
     // Подпись рисуется ровно там, где её уже посчитали. Каскад (название
     // раньше действий) остаётся: альфы разные.
     thud_draw_object_caption_at(caption, title, action, typed,
-                                in->frame_msg_alpha, in->frame_info, in->frame_actions);
+                                in->frame_msg_alpha, ta, aa);
 }
 
 // Летящие в сумку предметы и слайдеры «трава +1».

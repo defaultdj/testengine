@@ -2701,6 +2701,44 @@ static void test_audio(void)
     // Громкость в разумных пределах
     CHECK(a->volume > 0.0f && a->volume <= 1.0f);
 
+    // ---- Подпись: геометрия плашки ------------------------------------------
+    //  thud_object_caption_rect считает, ГДЕ встанет плашка, и ничего не
+    //  рисует — поэтому её можно проверить без GL. Именно тут ловятся
+    //  «прыжки» плашки по высоте и выезд за экран.
+    {
+        Rectangle frame = { 500.0f, 400.0f, 100.0f, 80.0f };
+        Rectangle cap;
+
+        //  Высоту меряем при alpha=1 и проверяем, что она НЕ зависит от
+        //  каскада: иначе плашка прыгает, пока проявляются строки. Ровно
+        //  поэтому в t_interact.c её считают с 1.0f, 1.0f.
+        thud_object_caption_rect(frame, "Сундук", "[E] открыть", "",
+                                 1.0f, 1.0f, 0.0f, &cap);
+        float h_full = cap.height;
+
+        thud_object_caption_rect(frame, "Сундук", "", "",
+                                 1.0f, 1.0f, 0.0f, &cap);
+        float h_title_only = cap.height;
+
+        fprintf(stderr, "  плашка: с действием %.1f px, только название %.1f px\n",
+                (double)h_full, (double)h_title_only);
+
+        CHECK(h_full > h_title_only + 10.0f);     // действие реально добавляет строку
+
+        // Плашка не выезжает за экран ни слева, ни справа — при объекте
+        // у самого края.
+        thud_object_caption_rect((Rectangle){ 0.0f, 300.0f, 20.0f, 20.0f },
+                                 "Очень длинное название предмета", "[E] открыть", "",
+                                 1.0f, 1.0f, 0.0f, &cap);
+        CHECK(cap.x >= 8.0f);
+        CHECK(cap.x + cap.width <= (float)GetScreenWidth() - 8.0f + 0.5f);
+
+        thud_object_caption_rect((Rectangle){ (float)GetScreenWidth() - 20.0f, 300.0f, 20.0f, 20.0f },
+                                 "Очень длинное название предмета", "[E] открыть", "",
+                                 1.0f, 1.0f, 0.0f, &cap);
+        CHECK(cap.x + cap.width <= (float)GetScreenWidth() - 8.0f + 0.5f);
+    }
+
     // ---- 2D-рамка и подписи ------------------------------------------------
     // Камера смотрит в +Z из нуля. Объект перед ней — рамка должна попасть
     // на экран; объект за спиной — нет.
@@ -4334,12 +4372,84 @@ static void test_audio(void)
         CHECK(in->frame_info >= 1.0f);
         CHECK(in->frame_actions > 0.5f);
 
+        //  И каскад должен реально РАЗЪЕЗЖАТЬСЯ, а не идти вровень.
+        //  Отдельный объект и 0.2 с: к этому времени название уже есть,
+        //  а действия ещё догоняют. Раньше оба считались dt/0.12 и dt/0.20,
+        //  и на глаз это было почти одновременно.
+        {
+            TInteract stair;
+            tinter_init(&stair);
+            tinter_add(&stair, THING_CHEST, (Vector3){ 0, 0, 1.2f }, "монеты", 1);
+
+            Camera3D sc = test_aim_camera(0, 0);
+            sc.position.y = 0.2f;
+
+            for (int i = 0; i < 13; i++) tinter_update(&stair, sc, 0.016f);   // ~0.21 с
+
+            fprintf(stderr, "  каскад: название %.2f, действия %.2f\n",
+                    (double)stair.frame_info, (double)stair.frame_actions);
+
+            // 0.69 против 0.48 при 0.21 с — это и есть задуманная ступень.
+            // В альфах разрыв ещё больше: remap01(info, 0.43, 0.57) даёт
+            // ~0.44, а remap01(actions, 0.50, 0.50) — ещё ровно 0.
+            CHECK(stair.frame_info > stair.frame_actions + 0.15f);
+
+            tinv_close(&stair.bag);
+        }
+
         // Ушли взглядом — рамки нет
         Camera3D away = test_aim_camera(0, 0);
         away.target = (Vector3){ 0, 1.6f, -10.0f };
         in->frame_timer = 0.0f;
+
+        //  УХОД РАМКИ. Раньше рамка при уходе исчезала мгновенно: в
+        //  tinter_draw_focus_frame стоял выход по frame_index < 0, и
+        //  задуманные 200-300 мс выхода были не видны вообще.
+        //
+        //  Теперь она помнит последнюю цель (frame_ghost) и гаснет. Причём
+        //  выход медленнее входа — это и проверяем числами.
         for (int i = 0; i < 5; i++) tinter_update(in, away, 0.016f);
+
+        CHECK(in->frame_index == -1);            // цели уже нет
+        CHECK(in->frame_ghost == 0);             // но рамка помнит, вокруг чего гаснуть
+        CHECK(in->frame_spring > 0.5f);          // и она ещё видна — уходит, а не щёлкает
+
+        //  ГЛАВНОЕ: рамка всё ещё РИСУЕТСЯ, причём вокруг прежней цели.
+        //  Раньше tinter_draw_focus_frame выходила по frame_index < 0, и
+        //  выхода не было видно. Решение вынесено в эту функцию именно
+        //  потому, что саму отрисовку без GL не проверить.
+        CHECK(tinter_frame_target_index(in) == 0);
+
+        // Полный уход — за ~250 мс. Через 0.6 с её нет: состояние не
+        // залипает (иначе «призрак» рамки висел бы вечно).
+        for (int i = 0; i < 40; i++) tinter_update(in, away, 0.016f);
+        CHECK(in->frame_spring == 0.0f);
+        CHECK(tinter_frame_target_index(in) == -1);   // погасла — больше не рисуем
+
+        // И снова появиться рамка обязана: «призрак» не мешает входу.
+        for (int i = 0; i < 30; i++) tinter_update(in, cam, 0.016f);
+        CHECK(in->frame_index == 0);
+        CHECK(in->frame_spring > 0.9f);
+    }
+
+    // ---- Уход рамки без цели: свежий TInteract не рисует «призрака» --------
+    {
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        // Сразу после инициализации последней цели нет. Если бы frame_ghost
+        // остался нулём, рамка на первом же кадре встала бы вокруг объекта 0.
+        CHECK(in->frame_ghost == -1);
+        CHECK(in->frame_spring == 0.0f);
+
+        Camera3D away = test_aim_camera(0, 0);
+        away.target = (Vector3){ 0, 1.6f, -10.0f };
+        for (int i = 0; i < 10; i++) tinter_update(in, away, 0.016f);
+
         CHECK(in->frame_index == -1);
+        CHECK(in->frame_ghost == -1);            // чужой объект в «призрака» не попал
+        CHECK(in->frame_spring == 0.0f);
+        CHECK(tinter_frame_target_index(in) == -1);
     }
 
     // ---- Прицел: объект за спиной не срабатывает ----------------------------

@@ -5,6 +5,7 @@
 #include "t_log.h"
 
 #include <stdarg.h>
+#include <string.h>
 
 // Цвета в духе старых игр: тёплый песок и болотная зелень
 #define HUD_TEXT   (Color){ 226, 214, 186, 255 }
@@ -568,24 +569,46 @@ Rectangle thud_atlas_tile(Texture2D atlas, int segment)
     return r;
 }
 
+// Четыре уголка одним местом: и подложка, и контур рисуются этой функцией.
+static void draw_brackets(float x, float y, float w, float h, float arm, float t, Color c)
+{
+    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)arm, (int)t, c);
+    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)t,   (int)arm, c);
+
+    DrawRectangle((int)roundf(x+w-arm),     (int)roundf(y),           (int)arm, (int)t, c);
+    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y),           (int)t,   (int)arm, c);
+
+    DrawRectangle((int)roundf(x),           (int)roundf(y+h-t),       (int)arm, (int)t, c);
+    DrawRectangle((int)roundf(x),           (int)roundf(y+h-arm),     (int)t,   (int)arm, c);
+
+    DrawRectangle((int)roundf(x+w-arm),     (int)roundf(y+h-t),       (int)arm, (int)t, c);
+    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y+h-arm),     (int)t,   (int)arm, c);
+}
+
 void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
 {
     if (r.width < 4.0f || r.height < 4.0f) return;
 
-    float x = r.x, y = r.y, w = r.width, h = r.height;
+    //  Координаты ОКРУГЛЯЮТСЯ, а не усекаются: при съезде рамки на доли
+    //  пикселя усечение «прилипало» к целому и контур дрожал на повороте
+    //  камеры. Округление делит разницу поровну между кадрами.
+    float t = fmaxf(1.0f, roundf(thick));
+    float x = roundf(r.x), y = roundf(r.y);
+    float w = roundf(r.width), h = roundf(r.height);
 
-    // Верхний левый
-    DrawRectangle((int)x, (int)y, (int)arm, (int)thick, color);
-    DrawRectangle((int)x, (int)y, (int)thick, (int)arm, color);
-    // Верхний правый
-    DrawRectangle((int)(x + w - arm), (int)y, (int)arm, (int)thick, color);
-    DrawRectangle((int)(x + w - thick), (int)y, (int)thick, (int)arm, color);
-    // Нижний левый
-    DrawRectangle((int)x, (int)(y + h - thick), (int)arm, (int)thick, color);
-    DrawRectangle((int)x, (int)(y + h - arm), (int)thick, (int)arm, color);
-    // Нижний правый
-    DrawRectangle((int)(x + w - arm), (int)(y + h - thick), (int)arm, (int)thick, color);
-    DrawRectangle((int)(x + w - thick), (int)(y + h - arm), (int)thick, (int)arm, color);
+    // Уголок не длиннее половины стороны: на мелкой рамке (трава вдали)
+    // иначе два соседних уголка наезжают друг на друга в «крестик».
+    float maxarm = fminf(w, h)*0.5f;
+    if (arm > maxarm) arm = maxarm;
+    arm = roundf(arm);
+    if (arm < t + 1.0f) arm = t + 1.0f;
+
+    // Тёмная подложка на 1 px шире: на пёстром фоне (трава, кирпич) светлый
+    // контур без неё терялся.
+    Color dark = { 0, 0, 0, (unsigned char)(color.a*0.45f) };
+    draw_brackets(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, arm + 2.0f, t + 2.0f, dark);
+
+    draw_brackets(x, y, w, h, arm, t, color);
 }
 
 // Вспомогательное: размеры всех строк подписи.
@@ -687,8 +710,13 @@ float thud_draw_object_caption_at(Rectangle box, const char *title,
     if (has_action) am = MeasureTextEx(font, action, act_size, 1.0f);
     if (has_msg)    mm = MeasureTextEx(font, message, msg_size, 1.0f);
 
-    DrawRectangle((int)x, (int)y, (int)bw, (int)h, (Color){ 12, 11, 13, 170 });
-    DrawRectangle((int)x, (int)y, (int)bw, 1, (Color){ 120, 110, 84, 200 });
+    // Подложка проявляется вместе с названием (title_alpha), а не выскакивает
+    // раньше текста: иначе на входе видна пустая плашка.
+    float pa = title_alpha > 1.0f ? 1.0f : title_alpha;
+    if (pa < 0.0f) pa = 0.0f;
+
+    DrawRectangle((int)x, (int)y, (int)bw, (int)h, (Color){ 12, 11, 13, (unsigned char)(170.0f*pa) });
+    DrawRectangle((int)x, (int)y, (int)bw, 1, (Color){ 120, 110, 84, (unsigned char)(200.0f*pa) });
 
     float ty = y + 2.0f;
 
@@ -708,9 +736,35 @@ float thud_draw_object_caption_at(Rectangle box, const char *title,
     if (has_action)
     {
         unsigned char a = (unsigned char)(235.0f*(action_alpha > 1.0f ? 1.0f : action_alpha));
+        float ax = x + pad + (wmax - am.x)*0.5f;
 
-        draw_text_shadow(font, action, (Vector2){ x + pad + (wmax - am.x)*0.5f, ty },
-                         act_size, (Color){ 176, 168, 140, a });
+        //  Янтарь — только на клавише: «[E] сорвать». Глагол приглушённый.
+        //  Раньше вся строка была одного цвета, и глаз не находил, чем
+        //  именно нажимать. Скобки печатаются вместе с клавишей, чтобы
+        //  кавычки не разъехались при смене шрифта.
+        const char *close = (action[0] == '[') ? strchr(action, ']') : NULL;
+
+        if (close)
+        {
+            char key[16];
+            int n = (int)(close - action) + 1;
+            if (n > (int)sizeof(key) - 1) n = (int)sizeof(key) - 1;
+            memcpy(key, action, (size_t)n);
+            key[n] = '\0';
+
+            Vector2 km = MeasureTextEx(font, key, act_size, 1.0f);
+
+            draw_text_shadow(font, key, (Vector2){ ax, ty }, act_size,
+                             (Color){ 255, 196, 92, a });
+            draw_text_shadow(font, close + 1, (Vector2){ ax + km.x + 1.0f, ty }, act_size,
+                             (Color){ 190, 186, 172, a });
+        }
+        else
+        {
+            draw_text_shadow(font, action, (Vector2){ ax, ty }, act_size,
+                             (Color){ 176, 168, 140, a });
+        }
+
         ty += act_size + 2.0f;
     }
 
