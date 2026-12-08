@@ -1460,6 +1460,75 @@ static void test_dialogs(void)
 }
 
 
+// --- Целостность файла диалогов -----------------------------------------------
+//  Файл диалогов — данные, которые правят без сборки. Поэтому ошибки в нём
+//  (ссылка на несуществующий шаг, шаг без текста, говорящий без «начать»)
+//  не должны доезжать до игрока: разговор просто обрывается, и это выглядит
+//  как «диалог сломался». Здесь читаем ТОТ ЖЕ файл, что и игра.
+static void test_dialogs_file(void)
+{
+    fprintf(stderr, "\n[файл диалогов]\n");
+
+    const char *path = "assets/dialogs/npc.txt";
+    if (!FileExists(path))
+    {
+        fprintf(stderr, "  пропуск: нет %s\n", path);
+        return;
+    }
+
+    TDialogBank *bank = malloc(sizeof(TDialogBank));
+    char err[256];
+    CHECK(tdialog_load(bank, path, err, sizeof(err)));
+
+    int broken = 0;
+
+    for (int i = 0; i < bank->page_count; i++)
+    {
+        const TDialogPage *p = &bank->pages[i];
+
+        // Шаг без текста и без перехода — тупик: игрок жмёт E, и ничего.
+        if (!p->text[0] && !p->next[0] && p->action_count == 0 && p->choice_count == 0)
+        {
+            fprintf(stderr, "  тупик: %s/%s\n", p->owner, p->page_id);
+            broken++;
+        }
+
+        bool found = !p->next[0];
+        for (int j = 0; j < bank->page_count && !found; j++)
+            if (!strcmp(bank->pages[j].owner, p->owner) &&
+                !strcmp(bank->pages[j].page_id, p->next)) found = true;
+
+        if (!found)
+        {
+            fprintf(stderr, "  «дальше» ведёт в никуда: %s/%s -> %s\n",
+                    p->owner, p->page_id, p->next);
+            broken++;
+        }
+    }
+
+    CHECK(broken == 0);
+
+    // У каждого говорящего есть точка входа «начать»: иначе E на нём
+    // открывает разговор, которого нет.
+    for (int n = 0; n < bank->npc_count; n++)
+    {
+        bool has_start = false;
+        for (int i = 0; i < bank->page_count && !has_start; i++)
+            if (!strcmp(bank->pages[i].owner, bank->npc_id[n]) &&
+                !strcmp(bank->pages[i].page_id, "начать")) has_start = true;
+
+        if (!has_start)
+            fprintf(stderr, "  у говорящего «%s» нет шага «начать»\n", bank->npc_id[n]);
+
+        CHECK(has_start);
+    }
+
+    fprintf(stderr, "  шагов %d, говорящих %d, ошибок %d\n",
+            bank->page_count, bank->npc_count, broken);
+
+    free(bank);
+}
+
 // --- Сумка --------------------------------------------------------------------
 static void test_inventory(void)
 {
@@ -3677,6 +3746,7 @@ int main(void)
     test_interact();
     test_quests();
     test_dialogs();
+    test_dialogs_file();
     test_inventory();
     test_health();
     test_craft();

@@ -5,13 +5,14 @@
 #      make run          — собрать и запустить демо
 #      make              — только собрать (build/testengine)
 #      make clean        — удалить артефакты сборки
-#      make check        — автотесты без окна и GPU (1755 проверок)
+#      make check        — автотесты без окна и GPU (1803 проверки)
 #      make syntax       — синтаксис против НАСТОЯЩИХ заголовков raylib
 #      make editor-setup — подключить уровень к TrenchBroom
 #      make check-asan   — то же с проверкой памяти
 #      make setup        — скачать исходники raylib, если системной нет
 #      make map          — пересобрать карту кода docs/MAP.md
 #      make demo         — автопрогон: сценарий + снимки кадров в shots/
+#      make assets       — аудит данных: иконки, спрайты, модели, звук
 #
 #  Вся сборка — ОДНА команда и ОДИН исполняемый файл.
 # =============================================================================
@@ -96,7 +97,7 @@ DEP := $(OBJ:.o=.d)
 
 TARGET := build/testengine
 
-.PHONY: all run clean check check-asan setup dirs syntax map map-check demo demo-linkcheck
+.PHONY: all run clean check check-asan setup dirs syntax map map-check demo demo-linkcheck assets
 
 all: $(TARGET)
 
@@ -230,6 +231,16 @@ demo: demo-linkcheck $(RAYLIB_OBJ) | dirs
 	@echo "==> прогон"
 	./$(DEMO_TARGET)
 	@echo "==> кадры: shots/  отчёт: shots/demo_report.txt"
+
+# --- Аудит данных -----------------------------------------------------------
+#  Проверяет то, что не проверяют тесты: совпадают ли имена файлов с
+#  таблицей предметов, не потерялись ли иконки, какого размера спрайты
+#  травы, есть ли модели на все роли, читаемы ли звуки.
+#
+#  Это «для художника»: сначала положил файл — потом одна команда сказала,
+#  подхватился ли он и как он выглядит в числах.
+assets:
+	@python3 tools/asset_audit.py
 
 # --- Карта кода -------------------------------------------------------------
 #  docs/MAP.md собирается ИЗ ИСХОДНИКОВ: модули, публичный API с номерами

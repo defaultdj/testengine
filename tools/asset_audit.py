@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+# =============================================================================
+#  tools/asset_audit.py — «что из данных не так» одной командой
+# =============================================================================
+#  Зачем: часть ошибок видно не в коде, а в данных — пропала картинка у
+#  предмета, не совпало имя файла с названием в таблице, у модели не тот
+#  рост, у спрайт-листа неверный размер тайла. Игрок это замечает как
+#  «иконка не такая», а искать приходится по всему репозиторию.
+#
+#  Скрипт читает ТОЛЬКО источники (таблицы в t_inventory.c, константы
+#  в t_textures.h, файлы в assets/) и печатает список проблем. Ничего
+#  не меняет.
+#
+#  Запуск:  make assets
+# =============================================================================
+import os
+import re
+import glob
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+        return f.read()
+
+
+def items():
+    """Названия и слаг-имена предметов из таблицы g_defs."""
+    text = read("src/t_inventory.c")
+    names = re.findall(r'^\s*\{ "([^"]+)",\s*TINV_CAT_', text, re.M)
+
+    slugs = {}
+    block = re.search(r"g_slugs\[\]\s*=\s*\{(.*?)\};", text, re.S)
+    if block:
+        for ru, slug in re.findall(r'\{ "([^"]+)",\s*"([^"]+)" \}', block.group(1)):
+            slugs[ru] = slug
+
+    return names, slugs
+
+
+def sprite_consts():
+    text = read("src/t_textures.h")
+
+    def num(name):
+        m = re.search(r"#define\s+" + name + r"\s+(\d+)", text)
+        return int(m.group(1)) if m else None
+
+    return {k: num(k) for k in
+            ("TSPRITE_TILE", "TSPRITE_ATLAS", "TSPRITE_PAD", "TSPRITE_COLS", "TSPRITE_ROWS")}
+
+
+def item_lookup():
+    """Русское имя -> (категория, «групповое» имя для заданий).
+
+    Нужно, чтобы проверить «item» из карты: такого предмета не существует —
+    он молча не подберётся, и сундук будет пустым при открытии.
+    """
+    text = read("src/t_inventory.c")
+    cats = {}
+    for ru, cat in re.findall(r'^\s*\{ "([^"]+)",\s*(TINV_CAT_[A-Z]+)', text, re.M):
+        cats[ru] = cat
+    groups = {}
+    for cat, group in re.findall(r'case (TINV_CAT_[A-Z]+):\s*return "([^"]+)"', text):
+        groups[cat] = group
+    return cats, groups
+
+
+def map_entities():
+    """Сущности из карты TrenchBroom: списком словарей свойств.
+
+    Разбор нарочно наивный: .map от TrenchBroom — плоский текст, где
+    сущность это { "ключ" "значение" ... }. Полноценный разбор не нужен.
+    """
+    path = os.path.join(ROOT, "assets", "levels", "level1.map")
+    if not os.path.exists(path):
+        return []
+
+    ents = []
+    cur = None
+    for line in read("assets/levels/level1.map").splitlines():
+        line = line.strip()
+        if line.startswith("//"):
+            continue
+        if line.startswith("{"):
+            cur = {}
+            continue
+        if line.startswith("}"):
+            if cur is not None:
+                ents.append(cur)
+            cur = None
+            continue
+        if cur is None:
+            continue
+        m = re.match(r'"([^"]+)"\s+"([^"]*)"', line)
+        if m:
+            cur[m.group(1)] = m.group(2)
+    return ents
+
+
+def dialog_data():
+    """Разговоры из assets/dialogs/npc.txt.
+
+    Возвращает (говорящие, шаги). Шаг — словарь с полями owner/id/text/
+    next/links. Ссылки важны: «дальше» и «действие переход» с опечаткой
+    дают разговор, который молча обрывается посреди реплики, и найти
+    это глазами в 143 строках текста почти нельзя.
+    """
+    npcs = []
+    pages = []
+    cur = None
+
+    path = os.path.join(ROOT, "assets", "dialogs", "npc.txt")
+    if not os.path.exists(path):
+        return npcs, pages
+
+    owner = ""
+    for raw in read("assets/dialogs/npc.txt").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+
+        word, _, rest = line.partition(" ")
+        rest = rest.strip()
+
+        if word == "говорящий":
+            parts = rest.split(None, 1)
+            owner = parts[0] if parts else ""
+            npcs.append(owner)
+            continue
+
+        if word == "шаг":
+            cur = {"owner": owner, "id": rest.split()[0] if rest else "",
+                   "next": "", "links": [], "has_text": False}
+            pages.append(cur)
+            continue
+
+        if cur is None:
+            continue
+
+        if word in ("текст", "реплика"):
+            cur["has_text"] = True
+        elif word == "дальше":
+            cur["next"] = rest.split()[0] if rest else ""
+        elif word == "действие":
+            parts = rest.split()
+            if len(parts) >= 2 and parts[0] == "переход":
+                cur["links"].append(parts[1])
+
+    return npcs, pages
+
+
+def png_size(path):
+    """Ширина/высота из заголовка PNG (IHDR) — без библиотек."""
+    with open(path, "rb") as f:
+        head = f.read(26)
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return (int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big"))
+
+
+def main():
+    problems = []
+    ok = []
+
+    names, slugs = items()
+    ok.append("предметов в таблице: %d" % len(names))
+
+
+    missing_slug = [n for n in names if n not in slugs]
+    if missing_slug:
+        problems.append("у предмета нет файлового имени (slug) — иконка не найдётся: "
+                        + ", ".join(missing_slug))
+
+    # 1. Иконки предметов: item_<slug>.png
+    item_dir = os.path.join(ROOT, "assets", "textures")
+    icons = 0
+    for name in names:
+        slug = slugs.get(name)
+        if not slug:
+            continue
+        path = os.path.join(item_dir, "item_%s.png" % slug)
+        if os.path.exists(path):
+            icons += 1
+            size = png_size(path)
+            if size and (size[0] < 16 or size[1] < 16):
+                problems.append("иконка слишком мелкая (%dx%d): item_%s.png" % (size[0], size[1], slug))
+        else:
+            problems.append("нет иконки: assets/textures/item_%s.png  (предмет «%s»)" % (slug, name))
+    ok.append("иконок найдено: %d из %d" % (icons, len([n for n in names if n in slugs])))
+
+    # 2. Спрайт-лист травы: размер и число тайлов
+    c = sprite_consts()
+    tile, atlas, pad = c["TSPRITE_TILE"], c["TSPRITE_ATLAS"], c["TSPRITE_PAD"]
+    cols, rows = c["TSPRITE_COLS"], c["TSPRITE_ROWS"]
+
+    if tile and pad and atlas and (cols * tile > atlas or rows * tile > atlas):
+        problems.append("сетка спрайт-листа не влезает: %d x %d тайлов по %d px при атласе %d"
+                        % (cols, rows, tile, atlas))
+
+    sprite_files = sorted(glob.glob(os.path.join(item_dir, "sprite_herb_*.png")))
+    # Источники травы СЕЙЧАС маленькие и не квадратные: это не ошибка, а
+    # состояние данных (их вписывают в тайл при загрузке). Поэтому в
+    # «проблемы» не идёт, но печатается — как только художник положит
+    # картинку в 170x170, строка исчезнет.
+    notes = []
+    for f in sprite_files:
+        size = png_size(f)
+        name = os.path.basename(f)
+
+        if not size:
+            problems.append("%s: не PNG" % name)
+        elif size[0] != size[1]:
+            notes.append("%s: %dx%d — не квадрат, при загрузке впишется в тайл"
+                         % (name, size[0], size[1]))
+        elif tile and size[0] < tile:
+            notes.append("%s: %d px меньше тайла %d — на экране будет мыло"
+                         % (name, size[0], tile))
+
+    ok.append("спрайтов травы: %d" % len(sprite_files))
+
+    # 3. Модели людей: имя файла = роль
+    roles = ["herbalist", "merchant"]
+    for role in roles:
+        path = os.path.join(ROOT, "assets", "models", "npc_%s.glb" % role)
+        if not os.path.exists(path):
+            problems.append("нет модели роли «%s»: assets/models/npc_%s.glb" % (role, role))
+    ok.append("моделей людей: %d из %d"
+              % (sum(os.path.exists(os.path.join(ROOT, "assets", "models", "npc_%s.glb" % r))
+                     for r in roles), len(roles)))
+
+    # 4. Звук: расширения, которые движок умеет читать
+    audio = []
+    for ext in ("*.wav", "*.ogg", "*.flac", "*.mp3"):
+        audio += glob.glob(os.path.join(ROOT, "assets", "audio", "**", ext), recursive=True)
+    others = [f for f in glob.glob(os.path.join(ROOT, "assets", "audio", "**", "*"), recursive=True)
+              if os.path.isfile(f) and not f.lower().endswith((".wav", ".ogg", ".flac", ".mp3"))]
+    # README/LICENSE рядом со звуками — это нормально, а не «битый звук».
+    ignored = (".md", ".txt")
+    others = [f for f in others if not f.lower().endswith(ignored)]
+    if others:
+        problems.append("звуковые файлы в неизвестном формате (движок их не сыграет): "
+                        + ", ".join(os.path.relpath(f, ROOT) for f in others[:5]))
+    ok.append("звуковых файлов: %d" % len(audio))
+
+    # 5. Карта: предметы и люди из сущностей TrenchBroom
+    #    Самая обидная ошибка — опечатка в «item»: предмет просто не появится,
+    #    и это выглядит как «сундук пустой», а не как ошибка данных.
+    cats, groups = item_lookup()
+    # «монеты» и «деньги» — не предмет, а счётчик: tinv_add_money, отдельная
+    # строка в сумке. Поэтому их нет в таблице, но в карте они законны.
+    money = {"монеты", "деньги"}
+    known = set(cats) | set(groups.values()) | money
+    ents = [e for e in map_entities() if "classname" in e]
+
+    used_items = set()
+    for e in ents:
+        for key in ("item", "reward"):
+            val = e.get(key, "")
+            if val and val not in known:
+                problems.append("в карте у «%s» %s «%s» — такого предмета нет"
+                                % (e["classname"], key, val))
+            if val:
+                used_items.add(val)
+
+        if e["classname"] == "npc_talker":
+            role = e.get("role", "")
+            if not role:
+                notes.append("человек «%s» без role — получит роль по умолчанию"
+                             % e.get("name", "?"))
+            elif role.replace("npc_", "") not in roles:
+                problems.append("в карте у человека «%s» роль «%s», а модели "
+                                "assets/models/npc_%s.glb нет"
+                                % (e.get("name", "?"), role, role.replace("npc_", "")))
+
+    ok.append("сущностей в карте: %d (предметов из таблицы: %d)"
+              % (len(ents), len(used_items)))
+
+    # 6. Имена файлов иконок: в списке g_slugs не должно быть строк, которых
+    #    нет в таблице g_defs. Это «мёртвое» имя: файл item_<slug>.png лежит,
+    #    но ни один предмет на него не ссылается — и предмет с таким именем
+    #    (например «основа») рисуется общим тайлом травы.
+    # Одно файловое имя может обслуживать два написания (верёвка/веревка),
+    # поэтому «осиротевшим» считается только имя, на которое не ссылается
+    # НИ ОДИН предмет из таблицы.
+    used_slugs = {slugs[n] for n in names if n in slugs}
+    # «монеты» — счётчик (см. выше), у него своя иконка, но строки в
+    # таблице предметов нет и не будет.
+    orphans = sorted(ru for ru in set(slugs) - set(names) - money
+                     if slugs[ru] not in used_slugs)
+    for ru in orphans:
+        icon = os.path.join(item_dir, "item_%s.png" % slugs[ru])
+        if os.path.exists(icon):
+            problems.append("есть иконка и файловое имя, но нет строки в таблице "
+                            "предметов: «%s» (item_%s.png)" % (ru, slugs[ru]))
+        else:
+            notes.append("файловое имя «%s» есть, а предмета в таблице нет — "
+                         "можно удалить строку или добавить предмет" % ru)
+
+    # 7. Диалоги: ссылки «дальше» и «действие переход» должны существовать
+    npcs, pages = dialog_data()
+    ids = {(p["owner"], p["id"]) for p in pages}
+
+    for p in pages:
+        owner, pid = p["owner"], p["id"]
+        if not p["has_text"] and not p["next"] and not p["links"]:
+            problems.append("шаг «%s/%s» пустой: ни текста, ни перехода" % (owner, pid))
+
+        for target in ([p["next"]] if p["next"] else []) + p["links"]:
+            if (owner, target) not in ids:
+                problems.append("диалог «%s»: шаг «%s» ведёт в «%s», а такого шага нет"
+                                % (owner, pid, target))
+
+    for owner in npcs:
+        if not any(p["owner"] == owner and p["id"] == "начать" for p in pages):
+            problems.append("у говорящего «%s» нет шага «начать» — разговор не начнётся"
+                            % owner)
+
+    ok.append("разговоров: %d (говорящих %d, шагов %d)" % (len(npcs), len(npcs), len(pages)))
+
+    # 7a. Каждый говорящий в файле должен стоять в карте: иначе разговор
+    #     есть, а человека с таким "dialog" нет — реплики никто не услышит.
+    dialog_in_map = {e.get("dialog", "") for e in ents if e.get("dialog")}
+    for owner in npcs:
+        if owner not in dialog_in_map:
+            problems.append("разговор «%s» есть в npc.txt, но в карте нет человека "
+                            "со свойством dialog «%s»" % (owner, owner))
+
+    # 7b. Звуки: что код просит по имени, должно лежать в паке.
+    #     Опечатка в имени звука — это просто тишина, без единой ошибки в логе,
+    #     поэтому проверяем списком.
+    asked = set()
+    for src_file in glob.glob(os.path.join(ROOT, "src", "*.c")):
+        text = open(src_file, encoding="utf-8").read()
+        asked |= set(re.findall(r'taudio_play_named(?:_loop)?\([^,]+,\s*"([^"]+)"', text))
+
+    have_sounds = set()
+    for f in audio:
+        rel = os.path.relpath(f, os.path.join(ROOT, "assets", "audio"))
+        parts = rel.split(os.sep)
+        have_sounds.add("/".join(parts[1:]).rsplit(".", 1)[0])
+
+    missing = sorted(asked - have_sounds)
+    for name in missing:
+        problems.append("код просит звук «%s», а в assets/audio его нет — будет тишина" % name)
+
+    ok.append("звуков просит код: %d, из них не найдено %d" % (len(asked), len(missing)))
+
+    # 8. Шрифт интерфейса: должен уметь кириллицу (проверяется по имени файла)
+    fonts = glob.glob(os.path.join(ROOT, "assets", "fonts", "*.ttf"))
+    if not fonts:
+        problems.append("нет ни одного .ttf в assets/fonts — интерфейс останется без кириллицы")
+    ok.append("шрифтов: %d" % len(fonts))
+
+    # ---- Вывод ---------------------------------------------------------------
+    print("АУДИТ ДАННЫХ (assets/ + таблицы в src/)")
+    for line in ok:
+        print("  . " + line)
+
+    if notes:
+        print("\nЗАМЕТКИ (%d) — не ошибки, но стоит знать:" % len(notes))
+        for n in notes:
+            print("  ~ " + n)
+
+    if problems:
+        print("\nПРОБЛЕМЫ (%d):" % len(problems))
+        for p in problems:
+            print("  ! " + p)
+        return 1
+
+    print("\nпроблем нет")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

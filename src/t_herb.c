@@ -261,6 +261,14 @@ void therb_set_texture(Texture2D tex, int segment)
     g_herb_segment = segment;
     g_herb_tex_ready = (tex.id > 0);
 
+    // Один раз в лог — что именно пришло. Художнику это нужно без запуска
+    // инструментов: «куст 44x44 на тайл 170» — значит исходник мелкий и на
+    // экране будет мыло. Не ошибка, поэтому INFO, а не WARN.
+    if (g_herb_tex_ready)
+        TLOG_INFO("трава: атлас %dx%d, тайл %d, первый тайл травы %d",
+                  (int)tex.width, (int)tex.height,
+                  (int)TSPRITE_TILE, segment);
+
     if (!g_herb_tex_ready) return;
 
     if (!g_herb_shader_ready)

@@ -631,6 +631,14 @@ Texture2D tsprite_get(TSpriteBank *bank, const char *name, const char *asset_dir
             src = LoadImage(path);
             from_file = IsImageValid(src);
             if (!from_file) TLOG_WARN("картинка '%s' не загрузилась", path);
+
+            // Файл подхватился, но мельче тайла — скажем в лог один раз.
+            // Аудит (make assets) говорит то же самое заранее, а это
+            // сообщение ловит случай «файл переименовали в игру уже после
+            // проверки». Не ошибка: растр растянется, но будет мягким.
+            if (from_file && (src.width < TSPRITE_TILE || src.height < TSPRITE_TILE))
+                TLOG_INFO("спрайт '%s' %dx%d меньше тайла %d — на экране будет мягким",
+                          name, (int)src.width, (int)src.height, (int)TSPRITE_TILE);
         }
     }
 
