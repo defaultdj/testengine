@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **17049** строк кода (`src/*.c`), **3071** строк в заголовках, **3761** строк тестов.
+Объём: **17051** строк кода (`src/*.c`), **3071** строк в заголовках, **3761** строк тестов.
 
 ---
 
@@ -16,13 +16,13 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2051 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
+| `main` | 2053 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_health`, `t_trade`, `t_audio` |
 | `t_asset` | 266 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 698 | звук: синтез в памяти, без чужих сэмплов | `t_log` |
 | `t_cctv` | 220 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
 | `t_dialog` | 705 | диалоги с NPC | `t_hud`, `t_log` |
-| `t_eye` | 291 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F9) | `t_hud` |
+| `t_eye` | 291 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
 | `t_health` | 397 | здоровье, раны и заражение | `t_hud`, `t_log` |
 | `t_herb` | 423 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
 | `t_hud` | 848 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
@@ -141,7 +141,7 @@ const char *tdialog_npc_display(const TDialogBank *bank, const char *id);   // t
 void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked);   // t_dialog.h:164
 ```
 
-### `t_eye.h` — что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F9)
+### `t_eye.h` — что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10)
 
 ```c
 void teye_init(void);   // t_eye.h:91

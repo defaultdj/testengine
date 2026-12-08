@@ -220,6 +220,45 @@ def main():
 
     ok.append("спрайтов травы: %d" % len(sprite_files))
 
+    # 2a. Какой файл какой траве достался. Это единственное место, где это
+    #     видно: порядок задаёт массив herb_item_names в main.c, а не имя
+    #     файла. Художнику нужно знать, что он рисует, — иначе «полынь»
+    #     окажется крапивой. Таблицы в документации устаревают, поэтому
+    #     печатаем её из кода.
+    herb_names = []
+    m = re.search(r"herb_item_names\[\]\s*=\s*\{(.*?)\};", read("src/main.c"), re.S)
+    if m:
+        herb_names = re.findall(r'"([^"]+)"', m.group(1))
+
+    defs_cats, _ = item_lookup()
+
+    for i, item in enumerate(herb_names):
+        if item not in defs_cats:
+            problems.append("трава: вид «%s» в herb_item_names отсутствует в таблице "
+                            "предметов — у него не будет ни описания, ни иконки" % item)
+
+    if herb_names and len(herb_names) > len(sprite_files):
+        problems.append("видов травы %d, а файлов sprite_herb_*.png всего %d — "
+                        "часть видов останется без своей картинки"
+                        % (len(herb_names), len(sprite_files)))
+
+    # Первое совпадение по имени выигрывает (см. therb_variant_of_name),
+    # поэтому «полынь» на втором месте — это не второй тайл полыни, а
+    # просто пустой слот: его картинку никто не увидит.
+    mapping = []
+    seen = set()
+    for i, item in enumerate(herb_names):
+        if i >= len(sprite_files):
+            break
+        if item in seen:
+            mapping.append("sprite_herb_%d.png -> (не используется, «%s» уже занята "
+                           "ранее)" % (i + 1, item))
+            notes.append("sprite_herb_%d.png не показывается: вид «%s» уже занял "
+                         "более ранний тайл" % (i + 1, item))
+            continue
+        seen.add(item)
+        mapping.append("sprite_herb_%d.png -> %s" % (i + 1, item))
+
     # 3. Модели людей: имя файла = роль
     roles = ["herbalist", "merchant"]
     for role in roles:
@@ -357,6 +396,11 @@ def main():
     print("АУДИТ ДАННЫХ (assets/ + таблицы в src/)")
     for line in ok:
         print("  . " + line)
+
+    if mapping:
+        print("\nКАКОЙ ФАЙЛ КАКОЙ ТРАВЕ (порядок задаёт main.c):")
+        for line in mapping:
+            print("  . " + line)
 
     if notes:
         print("\nЗАМЕТКИ (%d) — не ошибки, но стоит знать:" % len(notes))
