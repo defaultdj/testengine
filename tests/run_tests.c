@@ -5907,6 +5907,116 @@ static void test_frame_panel(void)
         CHECK(p.box.height > p2.box.height + 30.0f);
     }
 
+    // ---- Отклик как ощущение: пружина, знак, тряска ------------------------
+    //
+    //  Раньше нажатие было «alpha 1 -> 0 за 0.12 с» и линейным сжатием на
+    //  2.8 %. Линейно сжатый контур читается как «дёрнулось», а одинаковое
+    //  сжатие на успехе и отказе делает их неразличимыми на ощупь.
+    //  Здесь проверяется именно ФОРМА: знак, сила и затухание.
+    {
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        float sc = 0.0f, sh = 0.0f;
+
+        // В покое — ровно норма, без «шепота» пружины.
+        tinter_response(in, &sc, &sh);
+        CHECK(sc == 1.0f);
+        CHECK(sh == 0.0f);
+
+        // --- Нажатие: ВНУТРЬ
+        tinter_press(in);
+        CHECK(in->press_scale < 0.0f);          // скачок сжатия, а не разгон
+
+        // Через несколько кадров рамка должна быть МЕНЬШЕ нормы.
+        float min_scale = 1.0f;
+        for (int i = 0; i < 12; i++)
+        {
+            tinter_update(in, test_aim_camera(0, 0), 0.008f);
+            tinter_response(in, &sc, &sh);
+            if (sc < min_scale) min_scale = sc;
+        }
+
+        fprintf(stderr, "  нажатие: минимальный масштаб %.4f\n", (double)min_scale);
+        CHECK(min_scale < 0.995f);
+        CHECK(min_scale > 0.96f);               // и не «схлопнулась»
+
+        // --- Успех: НАРУЖУ (знак противоположный)
+        tinter_init(in);
+        tinter_feedback(in, true);
+        CHECK(in->press_scale > 0.0f);          // скачок наружу
+
+        float max_scale = 1.0f;
+        for (int i = 0; i < 12; i++)
+        {
+            tinter_update(in, test_aim_camera(0, 0), 0.008f);
+            tinter_response(in, &sc, &sh);
+            if (sc > max_scale) max_scale = sc;
+        }
+
+        fprintf(stderr, "  успех: максимальный масштаб %.4f\n", (double)max_scale);
+        CHECK(max_scale > 1.002f);
+
+        // --- Отказ: сильнее нажатия и с тряской
+        tinter_init(in);
+        tinter_press(in);
+        float press_min = 1.0f;
+        for (int i = 0; i < 12; i++)
+        {
+            tinter_update(in, test_aim_camera(0, 0), 0.008f);
+            tinter_response(in, &sc, &sh);
+            if (sc < press_min) press_min = sc;
+        }
+
+        tinter_init(in);
+        tinter_feedback(in, false);
+        CHECK(in->frame_shake > 0.0f);
+        CHECK(in->shake_amp > 0.0f);
+
+        float deny_min = 1.0f;
+        for (int i = 0; i < 12; i++)
+        {
+            tinter_update(in, test_aim_camera(0, 0), 0.008f);
+            tinter_response(in, &sc, &sh);
+            if (sc < deny_min) deny_min = sc;
+        }
+
+        //  Отказ вжимает СИЛЬНЕЕ нажатия — иначе «нельзя» и «нажал»
+        //  различаются только цветом, а цвет читают не все и не всегда.
+        CHECK(deny_min < press_min);
+        fprintf(stderr, "  отказ %.4f против нажатия %.4f\n",
+                (double)deny_min, (double)press_min);
+
+        // --- Тряска: чередование знака, а не дрейф в одну сторону
+        tinter_init(in);
+        tinter_feedback(in, false);
+
+        //  Шаг 1/60: тряска рассчитана на РЕАЛЬНЫЙ кадр игры (3 кадра за
+        //  0.05 с). На 125 к/с она не успевает перебросить знак — и тест
+        //  мерил бы не то, что видит игрок.
+        int plus = 0, minus = 0;
+        for (int i = 0; i < 3; i++)
+        {
+            tinter_update(in, test_aim_camera(0, 0), 1.0f/60.0f);
+            tinter_response(in, &sc, &sh);
+            if (sh > 0.0f) plus++; else if (sh < 0.0f) minus++;
+        }
+        CHECK(plus > 0);
+        CHECK(minus > 0);
+
+        //  Через 0.1 с (больше TINTER_SHAKE_SECONDS = 0.05) тряски быть не
+        //  должно: застывшая тряска читается как поломка прибора.
+        for (int i = 0; i < 20; i++) tinter_update(in, test_aim_camera(0, 0), 1.0f/60.0f);
+        tinter_response(in, &sc, &sh);
+        CHECK(sh == 0.0f);
+        CHECK(in->shake_amp == 0.0f);
+
+        // --- Пружина успокаивается и НЕ остаётся в покое дрожащей
+        for (int i = 0; i < 60; i++) tinter_update(in, test_aim_camera(0, 0), 0.016f);
+        tinter_response(in, &sc, &sh);
+        CHECK(sc == 1.0f);
+    }
+
     // ---- Каскад панели живёт в структуре, а не в static --------------------
     //  Раньше frame_clock/calm/shake_sign были static внутри функций: два
     //  мира в одном процессе (а именно так идут тесты) делили одно состояние.

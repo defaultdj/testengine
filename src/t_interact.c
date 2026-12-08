@@ -1025,6 +1025,30 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
     // Микроанимации затухают сами: нажатие — 120 мс, вспышка — 180 мс,
     // дрожь — 60 мс. Ни одно из этих чисел не должно остаться на экране:
     // «застывшая» реакция читается как поломка.
+    //  Пружина отклика: жёсткость 900, демпфирование 34. Пара подобрана так,
+    //  чтобы перелёт был заметен (пара процентов), но рамка не «звенела»:
+    //  при меньшем демпфировании нажатие читается как вибрация телефона.
+    {
+        const float k = 900.0f;
+        const float c = 34.0f;
+
+        float acc = -in->press_scale*k - in->press_vel*c;
+
+        in->press_vel  += acc*dt;
+        in->press_scale += in->press_vel*dt;
+
+        if (in->press_scale >  0.06f) { in->press_scale =  0.06f; in->press_vel = 0.0f; }
+        if (in->press_scale < -0.06f) { in->press_scale = -0.06f; in->press_vel = 0.0f; }
+
+        //  Отдых: без порога пружина «шепчет» бесконечно и рамка дрожит на
+        //  доли пикселя всё время.
+        if (fabsf(in->press_scale) < 0.0004f && fabsf(in->press_vel) < 0.004f)
+        {
+            in->press_scale = 0.0f;
+            in->press_vel   = 0.0f;
+        }
+    }
+
     if (in->frame_press > 0.0f)
     {
         in->frame_press -= dt/0.12f;
@@ -1041,6 +1065,16 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
     {
         in->frame_shake -= dt;
         if (in->frame_shake < 0.0f) in->frame_shake = 0.0f;
+
+        //  Фаза тряски крутится, пока она жива. 14 Гц — три «переброса» за
+        //  0.05 с: на глаз читается как короткий тычок, а не как вибрация.
+        in->shake_phase += dt;
+        if (in->shake_phase > 1.0f) in->shake_phase -= 1.0f;
+    }
+    else
+    {
+        in->shake_amp = 0.0f;
+        in->shake_phase = 0.0f;
     }
 
     // «в сундуке: монеты ×5» — отдельная всплывающая строка, чтобы игрок
@@ -1607,6 +1641,11 @@ void tinter_press(TInteract *in)
     if (!in) return;
 
     in->frame_press = 1.0f;
+
+    //  Скачок ВНУТРЬ, не разгон. Раньше здесь была скорость, и рамка
+    //  сжималась плавно — на глаз это читалось как задержка ответа. Теперь
+    //  смещение ставится сразу, а упругость даёт ПРУЖИНА на возврате.
+    in->press_scale -= TINTER_PULSE_PRESS;
 }
 
 // Чем кончилось дело.
@@ -1621,8 +1660,58 @@ void tinter_feedback(TInteract *in, bool success)
     in->frame_flash = 1.0f;
     in->frame_flash_deny = !success;
 
-    if (!success) in->frame_shake = 0.05f;
-    else          in->frame_shake = 0.0f;
+    if (!success)
+    {
+        in->frame_shake = TINTER_SHAKE_SECONDS;
+
+        //  Отказ вжимает сильнее нажатия: разница нужна, чтобы «нельзя»
+        //  чувствовалось даже когда игрок не смотрит на цвет.
+        in->press_scale -= TINTER_PULSE_DENY;
+        in->shake_amp  = 1.0f;
+    }
+    else
+    {
+        //  Успех — скачок НАРУЖУ: рамка «отпускает».
+        in->frame_shake = 0.0f;
+        in->press_scale += TINTER_PULSE_GRANT;
+        in->shake_amp  = 0.0f;
+    }
+}
+
+//  Отклик рамки: масштаб и сдвиг. Живёт здесь, а не в отрисовке, потому что
+//  отрисовку тестами не проверить, а ФОРМУ отклика — можно.
+void tinter_response(const TInteract *in, float *out_scale, float *out_shift)
+{
+    if (out_scale) *out_scale = 1.0f;
+    if (out_shift) *out_shift = 0.0f;
+
+    if (!in) return;
+
+    float scale = 1.0f + in->press_scale;
+
+    //  Защита от «улетело»: пружина без демпфера при большом dt может
+    //  разойтись. 12 % — предел, за которым рамка уже не рамка.
+    if (scale < 0.88f) scale = 0.88f;
+    if (scale > 1.06f) scale = 1.06f;
+
+    float shift = 0.0f;
+
+    if (in->frame_shake > 0.0f && in->shake_amp > 0.0f)
+    {
+        //  Знак от ФАЗЫ, а не от static: фазу гоняет tinter_update по dt,
+        //  поэтому два мира в одном процессе не мешают друг другу.
+        //
+        //  Частота 40 Гц, а не 14: тряска живёт 0.05 с, и на 14 Гц за это
+        //  время синус не успевал сменить знак — то есть «тряска» была
+        //  односторонним сдвигом вправо. Проверено тестом и выводом фазы
+        //  покадрово: 0.017 -> 0.033 -> 0.050.
+        float s = sinf(in->shake_phase*6.28318531f*40.0f);
+        shift = (s >= 0.0f ? 1.0f : -1.0f)*2.0f*in->shake_amp;
+        shift = (float)((int)shift);      // целые пиксели: полупиксель размывает
+    }
+
+    if (out_scale) *out_scale = scale;
+    if (out_shift) *out_shift = shift;
 }
 
 const char *tinter_frame_message(const TInteract *in)
@@ -2201,23 +2290,27 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
 
     // Дыхание только в hover. «calm» плавно уводит амплитуду к нулю, когда
     // цель выбрана (идёт frame_timer): рамка замирает без щелчка.
-    static float frame_clock = 0.0f;
-    static float calm = 0.0f;
-
-    float dt_f = GetFrameTime();
-    frame_clock += dt_f;
-
+    //
+    //  Раньше frame_clock и calm были static внутри функции — то есть общими
+    //  на процесс. Тесты гоняют два мира в одном процессе, и такое состояние
+    //  уже подводило. Теперь оба живут в структуре (clock/calm) и сбрасываются
+    //  в tinter_init.
     {
+        TInteract *mi = (TInteract *)in;
+
+        float dt_f = GetFrameTime();
+        mi->clock += dt_f;
+
         float calm_t = (in->frame_timer > 0.0f) ? 1.0f : 0.0f;
         float a = dt_f*14.0f; if (a > 1.0f) a = 1.0f;
-        calm += (calm_t - calm)*a;
-    }
+        mi->calm += (calm_t - mi->calm)*a;
 
-    if (!in->frame_from_valid || in->frame_morph >= 1.0f)
-    {
-        float breath = sinf(frame_clock*(6.28318531f/2.5f))*1.5f*(1.0f - calm);
-        r.x -= breath; r.y -= breath;
-        r.width += breath*2.0f; r.height += breath*2.0f;
+        if (!in->frame_from_valid || in->frame_morph >= 1.0f)
+        {
+            float breath = sinf(mi->clock*(6.28318531f/2.5f))*1.5f*(1.0f - mi->calm);
+            r.x -= breath; r.y -= breath;
+            r.width += breath*2.0f; r.height += breath*2.0f;
+        }
     }
 
     bool held = (in->frame_timer > 0.0f);
@@ -2226,30 +2319,29 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
     Color frame_col = held ? (Color){ 206, 206, 198, 215 }
                            : (Color){ 236, 234, 226, 235 };
 
-    // ---- Микроанимации -----------------------------------------------------
+    // ---- Отклик: пружина, а не линейное сжатие -----------------------------
     //
-    //  1) Нажатие: рамка сжимается на 2-3% к центру и отпускает. Движение
-    //     маленькое, но глаз его ловит — «кнопка под пальцем».
-    //  2) Успех: контур на миг становится теплее и чуть расходится.
-    //  3) Провал: 40-60 мс дрожи влево-вправо и красный оттенок. Дрожь —
-    //     это ФОРМА, поэтому отказ читается и без цвета.
-    if (in->frame_press > 0.0f)
+    //  1) Нажатие — тычок ВНУТРЬ (2.8 %), возврат с перелётом: рамка
+    //     сжимается и чуть выходит за норму. Линейное сжатие читалось как
+    //     «дёрнулось», пружина — как «нажалось».
+    //  2) Успех — толчок НАРУЖУ (1.5 %): «отпустило».
+    //  3) Провал — вжатие 3 % и тряска 0.05 с. Знак тряски от ФАЗЫ, а не от
+    //     static: кадр повторяем, и два мира не мешают друг другу.
+    //
+    //  Сама форма отклика считается в tinter_response — её проверяют тесты.
     {
-        float k = 1.0f - 0.028f*in->frame_press;
-        r.x = cx0 + (r.x - cx0)*k;
-        r.y = cy0 + (r.y - cy0)*k;
-        r.width  *= k;
-        r.height *= k;
-    }
+        float rscale = 1.0f, rshift = 0.0f;
+        tinter_response(in, &rscale, &rshift);
 
-    if (in->frame_shake > 0.0f)
-    {
-        // Дрожь в 50 Гц не нужна: на 60 кадрах достаточно чередования знака
-        // от кадра к кадру. Амплитуда — 2 px, больше выглядит как поломка.
-        static int shake_sign = 1;
-        shake_sign = -shake_sign;
+        if (rscale != 1.0f)
+        {
+            r.x = cx0 + (r.x - cx0)*rscale;
+            r.y = cy0 + (r.y - cy0)*rscale;
+            r.width  *= rscale;
+            r.height *= rscale;
+        }
 
-        r.x += (float)(shake_sign*2);
+        if (rshift != 0.0f) r.x += rshift;
     }
 
     if (in->frame_flash > 0.0f)

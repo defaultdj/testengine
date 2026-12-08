@@ -761,6 +761,23 @@ void thud_draw_target_panel(const TTargetPanel *p, const TPanelLine *lines,
     float a = alpha > 1.0f ? 1.0f : alpha;
     if (a < 0.0f) a = 0.0f;
 
+    //  ЦВЕТ ПОКАЗАНИЯ ВЕДЁТ ПАНЕЛЬ, а не наоборот. Отказ — это не «красная
+    //  строка в списке», а состояние прибора: кромка, выноска и бегущая
+    //  полоска уходят в красное вместе. Иначе глаз читает «панель работает,
+    //  просто одна строка сердитая».
+    //
+    //  Смотрим ровно на последнюю строку: её собирает t_interact, и она
+    //  единственная окрашивается в цвет отказа.
+    bool deny = false;
+
+    {
+        for (int i = 0; i < p->lines; i++)
+        {
+            const Color *lc = &lines[i].color;
+            if (lc->r > 150 && lc->g < 110 && lc->b < 90) { deny = true; break; }
+        }
+    }
+
     //  Сбой прибора: на 0.08 с панель съезжает на пару пикселей и теряет
     //  часть альфы. Дрожь детерминированная (от phase, а не от rand) — иначе
     //  тест не может её предсказать, а кадр нельзя повторить.
@@ -780,9 +797,11 @@ void thud_draw_target_panel(const TTargetPanel *p, const TPanelLine *lines,
     Rectangle box = p->box;
     box.x += jitter;
 
-    const Color edge = { 150, 156, 138, (unsigned char)(150.0f*a) };
+    const Color edge = deny ? (Color){ 176,  96,  76, (unsigned char)(165.0f*a) }
+                            : (Color){ 150, 156, 138, (unsigned char)(150.0f*a) };
     const Color bg   = {  10,  12,  11, (unsigned char)(176.0f*a) };
-    const Color wipe = { 176, 198, 150, (unsigned char)( 70.0f*a) };
+    const Color wipe = deny ? (Color){ 198, 110,  84, (unsigned char)( 80.0f*a) }
+                            : (Color){ 176, 198, 150, (unsigned char)( 70.0f*a) };
 
     DrawRectangle((int)box.x, (int)box.y, (int)box.width, (int)box.height, bg);
 
