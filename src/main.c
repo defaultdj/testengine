@@ -768,6 +768,12 @@ static bool engine_init(TEngine *e)
 
     thud_init(&e->hud);
 
+    // Конфиг задаёт НАЧАЛЬНОЕ состояние отладки, дальше им управляет F4.
+    // Раньше в кадре стояло «thud_draw(..., e->cfg.show_stats ? stats : NULL)»,
+    // и при show_stats = false в config.ini панель не включалась никогда:
+    // F4 менял флаг, а данные ему всё равно не передавались.
+    e->hud.show_stats = e->cfg.show_stats;
+
     load_step("font and hud", 0.96f);
 
     tlog_mark("итого", 0.0);
@@ -1843,7 +1849,7 @@ static void engine_frame(TEngine *e)
              thealth_dirt_total(&e->health), e->health.reputation,
              e->play_time);
 
-    thud_draw(&e->hud, e->cfg.show_stats ? stats : NULL, e->paused);
+    thud_draw(&e->hud, stats, e->paused);
 
     // ---- Панель «что видно» (F10) ------------------------------------------
     //  Снимок делается здесь же: к этому моменту прицел, пятно и рамка уже
