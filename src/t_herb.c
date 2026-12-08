@@ -51,6 +51,7 @@ static int g_loc_herb_ambient = -1;
 static int g_loc_herb_alpha_cut = -1;
 static int g_loc_herb_cell = -1;
 static int g_loc_herb_cols = -1;
+static int g_pluck_alpha_loc = -1;
 
 static float g_herb_ambient = 0.55f;
 static float g_herb_alpha_cut = 0.35f;
@@ -278,6 +279,7 @@ void therb_set_texture(Texture2D tex, int segment)
             g_loc_herb_alpha_cut = GetShaderLocation(g_herb_shader, "alphaCut");
             g_loc_herb_cell      = GetShaderLocation(g_herb_shader, "atlasCell");
             g_loc_herb_cols      = GetShaderLocation(g_herb_shader, "atlasCols");
+            g_pluck_alpha_loc    = GetShaderLocation(g_herb_shader, "pluckAlpha");
 
             g_herb_material = LoadMaterialDefault();
             g_herb_material.shader = g_herb_shader;
@@ -352,8 +354,53 @@ Matrix therb_matrix(Vector3 base, float w, float h, float sway_rad)
                MatrixTranslate(base.x, base.y, base.z)));
 }
 
+// ---- Эффект срыва -----------------------------------------------------------
+//
+//  Что видит игрок за TINTER_PLUCK_SECONDS (0.55 с):
+//
+//   0.00–0.15  КУСТ ДЁРГАЕТСЯ ВНИЗ. Настоящая трава сначала упирается:
+//              земля держит. Без этого рывка срыв читается как «исчез».
+//   0.15–0.55  травинка ВЫХОДИТ: поднимается, наклоняется вбок и вверх
+//              и растворяется (tanh-кривая: быстро в начале, мягко в конце).
+//   всё время  куст РАСКАЧИВАЕТСЯ сильнее обычного — как будто его тянут.
+//
+//  Почему это делается матрицей, а не частицами: у травы уже есть меш и
+//  свой шейдер, и «наклон» — это просто поворот вокруг точки на земле.
+//  Частицы земли рисуются отдельно в therb_draw_pluck_dust.
+TPluckLook therb_pluck_look(float t)
+{
+    TPluckLook r = { 1.0f, 0.0f, 0.0f, 0.0f, 1.0f };
+
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+
+    // Рывок: короткое сжатие 0.12 с, возврат к 1.0 к 0.15.
+    const float grip = 0.12f;
+
+    if (t < grip)
+    {
+        float k = t/grip;                       // 0..1
+        r.scale_y = 1.0f - 0.18f*sinf(k*3.14159f);
+        return r;
+    }
+
+    float u = (t - grip)/(1.0f - grip);          // 0..1 после рывка
+    float e = tanhf(u*2.2f);                     // быстро тронулось, мягко встало
+
+    r.scale_y = 1.0f - 0.10f*(1.0f - e);         // чуть вытянулся
+    r.lift    = 0.45f*e;                         // поднялся над землёй
+    r.tilt    = 0.42f*e;                         // и наклонился вбок
+    r.sway    = 0.30f*sinf(u*7.0f)*(1.0f - u);   // дрожь, гаснущая к концу
+    r.alpha   = 1.0f - u*u;                      // растворяется
+
+    return r;
+}
+
 // Один куст: масштаб под размер объекта + покачивание вокруг Y.
-static void herb_draw_one(const TInterObject *o, float time)
+//
+//  pluck — прогресс эффекта срыва (0..1) или отрицательное, если этот куст
+//  сейчас не срывают.
+static void herb_draw_one(const TInterObject *o, float time, float pluck)
 {
     if (!g_herb_mesh_ready || !g_herb_shader_ready) return;
 
@@ -367,6 +414,37 @@ static void herb_draw_one(const TInterObject *o, float time)
 
     float sway = sinf(time*1.3f + o->base.x*0.7f) * 4.0f * 3.14159f/180.0f;
 
+    // Эффект срыва поверх обычного покачивания.
+    Vector3 base = o->base;
+    float alpha = 1.0f;
+
+    if (pluck > 0.0f)
+    {
+        TPluckLook look = therb_pluck_look(pluck);
+
+        h *= look.scale_y;
+        base.y += look.lift*h;
+        sway  += look.tilt + look.sway;
+        alpha  = look.alpha;
+
+        // Куст уже «сорван» (grow = 0.2) — но пока эффект идёт, рисуем его
+        // нормального размера: иначе срыв выглядит как «усох и улетел».
+        h = o->size.y * 1.70f * 1.0f * look.scale_y;
+    }
+
+    // Альфа: шейдер травы уже умеет её — передаём через uniform, чтобы не
+    // заводить второй материал ради 0.5 с.
+    //
+    //  ВАЖНО: шейдер должен быть включён ДО rlSetUniform. Раньше установка
+    //  шла без rlEnableShader, и значение уходило в предыдущую программу —
+    //  трава не исчезала вовсе (внешне «эффекта нет», а ошибки нет).
+    if (g_pluck_alpha_loc != -1 && alpha < 0.999f)
+    {
+        rlEnableShader(g_herb_shader.id);
+        rlSetUniform(g_pluck_alpha_loc, &alpha, SHADER_UNIFORM_FLOAT, 1);
+        rlDisableShader();
+    }
+
     // ВНИМАНИЕ НА ПОРЯДОК. В raymath MatrixMultiply(A, B) возвращает A*B,
     // а точка умножается справа: итог = A*B*v. Значит первым в списке идёт
     // то, что применяется ПОСЛЕДНИМ к вершине, то есть внешнее.
@@ -377,7 +455,7 @@ static void herb_draw_one(const TInterObject *o, float time)
     // ездит по полу» — она не качалась, а облетала центр карты.
     //
     // Правильно: масштаб в локальных осях, потом поворот, потом перенос.
-    Matrix m = therb_matrix(o->base, w, h, sway);
+    Matrix m = therb_matrix(base, w, h, sway);
 
     // Свой тайл для этого вида травы
     if (g_loc_herb_segment != -1)
@@ -390,6 +468,68 @@ static void herb_draw_one(const TInterObject *o, float time)
     }
 
     tmesh_draw(&g_herb_mesh, g_herb_material, m);
+}
+
+// ---- Комья земли из-под сорванной травы -------------------------------------
+//
+//  Двенадцать точек, вылетающих из земли вниз и в стороны, с гравитацией.
+//  Рисуются прямоугольниками в ЭКРАННЫХ координатах: ком земли — это 2-3
+//  пикселя, на таком размере 3D-меш стоил бы дороже, чем даёт.
+//
+//  Позиции детерминированные (по номеру кома и координатам куста): без
+//  этого при каждом кадре они прыгали бы, потому что функция зовётся заново.
+//  Случайность здесь не нужна — нужна повторяемость, иначе тесты на неё
+//  повесить нельзя.
+#define HERB_DUST_COUNT 12
+
+void therb_draw_pluck_dust(const TInteract *in, Camera3D cam)
+{
+    if (!in) return;
+
+    int idx = tinter_pluck_index(in);
+    if (idx < 0 || idx >= in->object_count) return;
+
+    const TInterObject *o = &in->objects[idx];
+    if (o->kind != THING_PLANT) return;
+
+    float t = tinter_pluck_progress(in);
+    if (t <= 0.14f || t >= 1.0f) return;      // до рывка и после — земли нет
+
+    float u = (t - 0.14f)/(1.0f - 0.14f);     // 0..1
+
+    // Центр куста на экране: земля летит от основания, а не от макушки.
+    Vector3 ground = { o->base.x, o->base.y + 0.03f, o->base.z };
+    Vector2 c = GetWorldToScreen(ground, cam);
+
+    if (!isfinite(c.x) || !isfinite(c.y)) return;
+
+    // Масштаб от расстояния: вблизи комья крупнее. Так же, как рамка.
+    float dist = Vector3Distance(cam.position, ground);
+    float px = 3.4f*(6.0f/(dist + 4.0f));
+    if (px < 1.0f) px = 1.0f;
+    if (px > 3.0f) px = 3.0f;
+
+    unsigned char a = (unsigned char)(235.0f*(1.0f - u)*(1.0f - u));
+
+    for (int i = 0; i < HERB_DUST_COUNT; i++)
+    {
+        // Свой угол и своя скорость у каждого кома — детерминированно.
+        float ang = (float)i*0.5236f;                        // 30°
+        float spd = 10.0f + 7.0f*(float)((i*7) % 5);
+        float up  = 26.0f + 12.0f*(float)((i*3) % 4);
+
+        // Полёт: вбок линейно, вверх — парабола (гравитация).
+        float x = c.x + cosf(ang)*spd*u;
+        float y = c.y - up*u + 120.0f*u*u;                   // в экране Y вниз
+
+        // Ком земли темнеет, когда падает: земля, а не искры.
+        Color dirt = { (unsigned char)(92 + 30*(1.0f - u)),
+                       (unsigned char)(74 + 22*(1.0f - u)),
+                       (unsigned char)(52 + 16*(1.0f - u)), a };
+
+        DrawRectangle((int)roundf(x), (int)roundf(y),
+                      (int)ceilf(px), (int)ceilf(px), dirt);
+    }
 }
 
 // Отдельный проход отрисовки травы. Вызывать ВНУТРИ BeginMode3D, ПОСЛЕ
@@ -437,6 +577,14 @@ void therb_draw(const TInteract *in, float time)
         rlSetUniform(g_loc_herb_cell, cell, SHADER_UNIFORM_VEC2, 1);
     }
 
+    if (g_pluck_alpha_loc != -1)
+    {
+        //  «Прозрачность срыва» — своя у каждого кадра, поэтому сбрасываем
+        //  её здесь, а куст, который сейчас выдёргивают, выставит свою.
+        float one = 1.0f;
+        rlSetUniform(g_pluck_alpha_loc, &one, SHADER_UNIFORM_FLOAT, 1);
+    }
+
     rlDisableShader();
 
     // Обе грани видны: плоскость с обратной стороны должна рисоваться,
@@ -448,7 +596,10 @@ void therb_draw(const TInteract *in, float time)
     {
         const TInterObject *o = &in->objects[i];
         if (o->kind != THING_PLANT) continue;
-        herb_draw_one(o, time);
+
+        float pluck = (tinter_pluck_index(in) == i) ? tinter_pluck_progress(in) : -1.0f;
+
+        herb_draw_one(o, time, pluck);
     }
 
     rlEnableBackfaceCulling();

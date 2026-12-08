@@ -75,8 +75,31 @@ void tinter_init(TInteract *in)
     in->frame_index = -1;
     in->frame_ghost = -1;      // «последней цели» ещё не было: уходить нечему
     in->hold_index = -1;       // и держать пока нечего
+    in->pluck_index = -1;      // и срывать нечего
     tinv_init(&in->bag);
     in->bag.ui_state_path[0] = '\0';   // тесты и «без файлов» — не пишем
+}
+
+void tinter_start_pluck(TInteract *in, int idx)
+{
+    if (!in) return;
+    if (idx < 0 || idx >= in->object_count) return;
+    if (in->objects[idx].kind != THING_PLANT) return;
+
+    in->pluck_index = idx;
+    in->pluck_t = 0.0f;
+    in->pluck_count++;
+}
+
+int tinter_pluck_index(const TInteract *in)
+{
+    return in ? in->pluck_index : -1;
+}
+
+float tinter_pluck_progress(const TInteract *in)
+{
+    if (!in || in->pluck_index < 0) return 0.0f;
+    return in->pluck_t;
 }
 
 // Сколько секунд надо держать E на объекте этого вида (0 — не надо держать).
@@ -614,6 +637,20 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
         }
     }
 
+    // ---- Эффект срыва травы ------------------------------------------------
+    //  Пока идёт, t_herb.c рисует травинку выдёргиваемой. Здесь только время
+    //  и «когда закончилось»: само рисование — не дело взаимодействия.
+    if (in->pluck_index >= 0)
+    {
+        in->pluck_t += dt/TINTER_PLUCK_SECONDS;
+
+        if (in->pluck_t >= 1.0f)
+        {
+            in->pluck_t = 0.0f;
+            in->pluck_index = -1;
+        }
+    }
+
     // Микроанимации затухают сами: нажатие — 120 мс, вспышка — 180 мс,
     // дрожь — 60 мс. Ни одно из этих чисел не должно остаться на экране:
     // «застывшая» реакция читается как поломка.
@@ -1024,6 +1061,11 @@ int tinter_use_ex(TInteract *in, char *out_message, int cap, bool *out_ok, bool 
 
             if (out_message) snprintf(out_message, cap, "сорвал: %s", what);
             TLOG_INFO("растение: %s", what);
+
+            // Эффект: травинка «выходит» из земли. Запускаем ДО того, как
+            // объект станет used — рисованию важно знать, что это именно
+            // срыв, а не просто «куст уменьшился».
+            tinter_start_pluck(in, in->focused);
 
             TLOG_INFO("растение сорвано в (%.1f %.1f %.1f), вырастет снова",
                       o->position.x, o->position.y, o->position.z);

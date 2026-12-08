@@ -1682,6 +1682,92 @@ static void test_interact(void)
         free(u);
     }
 
+    // ---- Эффект срыва: состояние и кривая ---------------------------------
+    //  Кривая — это то, что видит игрок, и проверить её можно только числами
+    //  (GPU у нас нет). Поэтому therb_pluck_look вынесена наружу.
+    {
+        // t=0: куст как обычно.
+        TPluckLook l0 = therb_pluck_look(0.0f);
+        CHECK(fabsf(l0.scale_y - 1.0f) < 1e-4f);
+        CHECK(fabsf(l0.alpha - 1.0f) < 1e-4f);
+        CHECK(fabsf(l0.lift) < 1e-4f);
+
+        // Рывок: куст ДОЛЖЕН просесть — иначе срыв читается как «исчез».
+        TPluckLook lmid = therb_pluck_look(0.06f);
+        fprintf(stderr, "  рывок: сжатие %.2f\n", (double)lmid.scale_y);
+        CHECK(lmid.scale_y < 0.90f);
+
+        // Середина: уже поднялся, наклонился, но ещё виден.
+        TPluckLook lh = therb_pluck_look(0.5f);
+        CHECK(lh.lift > 0.1f);
+        CHECK(lh.tilt > 0.1f);
+        CHECK(lh.alpha > 0.2f && lh.alpha < 1.0f);
+
+        // Конец: растворился полностью — иначе куст останется висеть в воздухе.
+        TPluckLook l1 = therb_pluck_look(1.0f);
+        CHECK(l1.alpha < 0.02f);
+
+        // Кривая не «дёргается»: альфа только убывает, подъём только растёт.
+        float prev_a = 2.0f, prev_l = -1.0f;
+        int bad = 0;
+
+        for (int i = 0; i <= 100; i++)
+        {
+            TPluckLook l = therb_pluck_look((float)i/100.0f);
+
+            if (l.alpha > prev_a + 1e-4f) bad++;
+            // подъём не обязан расти монотонно на рывке (там он ещё 0),
+            // поэтому сравниваем только после рывка
+            if (i > 15 && l.lift < prev_l - 1e-4f) bad++;
+            if (l.alpha < -0.001f || l.alpha > 1.001f) bad++;
+
+            prev_a = l.alpha;
+            if (i > 15) prev_l = l.lift;
+        }
+
+        CHECK(bad == 0);
+
+        // За пределами 0..1 кривая не взрывается (кадр может прийти с t>1).
+        CHECK(fabsf(therb_pluck_look(-5.0f).alpha - 1.0f) < 1e-4f);
+        CHECK(therb_pluck_look(5.0f).alpha < 0.02f);
+    }
+
+    //  Эффект запускается срывом и сам заканчивается.
+    {
+        TInteract *pl = malloc(sizeof(TInteract));
+        tinter_init(pl);
+
+        CHECK(tinter_pluck_index(pl) == -1);
+        CHECK(tinter_pluck_progress(pl) == 0.0f);
+
+        tinter_add(pl, THING_PLANT, (Vector3){ 0.0f, 0.0f, -1.1f }, "трава", 1);
+        tinter_update(pl, cam, 0.016f);
+        pl->focused = 0;
+
+        char msg[192];
+        CHECK(tinter_use(pl, msg, sizeof(msg)));
+
+        CHECK(tinter_pluck_index(pl) == 0);
+        CHECK(pl->pluck_count == 1);
+
+        // Через полкадра прогресс вырос, но эффект ещё идёт.
+        for (int i = 0; i < 10; i++) tinter_update(pl, cam, 0.016f);
+        CHECK(tinter_pluck_progress(pl) > 0.2f);
+
+        // Через секунду — закончился и забыт: «застрявший» эффект держал бы
+        // куст в воздухе вечно.
+        for (int i = 0; i < 60; i++) tinter_update(pl, cam, 0.016f);
+        CHECK(tinter_pluck_index(pl) == -1);
+
+        // На не-растение эффект не ставится: у сундука нет травы.
+        tinter_add(pl, THING_CHEST, (Vector3){ 0.0f, 0.0f, 1.4f }, "монеты", 1);
+        tinter_start_pluck(pl, 1);
+        CHECK(tinter_pluck_index(pl) == -1);
+
+        tinv_close(&pl->bag);
+        free(pl);
+    }
+
     //  Подсказка обязана предупредить, что действие надо ДЕРЖАТЬ.
     {
         TInteract *p = malloc(sizeof(TInteract));
@@ -4814,6 +4900,19 @@ static void test_audio(void)
 
         // Пустой каталог custom/ — не ошибка: пак просто не загрузится
         CHECK(taudio_load_pack(a, "assets", "нет-такой-папки") == 0);
+
+        // ---- Звук срыва травы --------------------------------------------
+        //  Пак кладёт звуки С ПУТЁМ внутри папки: «physics/wood_break»,
+        //  а не «wood_break». Ошибка в строке не видна до запуска — звук
+        //  просто молчит, и никто не замечает. Проверяем прямо.
+        fprintf(stderr, "  звук срыва: %s\n",
+                taudio_has_named(a, "physics/wood_break") ? "есть" : "НЕТ");
+
+        CHECK(taudio_has_named(a, "physics/wood_break"));
+        CHECK(!taudio_has_named(a, "wood_break"));       // без папки — нет
+        CHECK(!taudio_has_named(a, "physics/нет-такого"));
+        CHECK(!taudio_has_named(NULL, "physics/wood_break"));
+        CHECK(!taudio_has_named(a, NULL));
     }
 
     taudio_shutdown(a);

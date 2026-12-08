@@ -1230,6 +1230,8 @@ static void handle_input(TEngine *e)
             bool had_money = (e->interact.bag.money > 0);
 
             char msg[192];
+            bool plucked_before = (e->interact.pluck_count > 0);
+
             if (tinter_use(&e->interact, msg, sizeof(msg)) && msg[0])
             {
                 tinter_set_frame_message(&e->interact, msg);
@@ -1238,6 +1240,19 @@ static void handle_input(TEngine *e)
 
                 if (kind == THING_CHEST && e->interact.bag.money > had_money)
                     taudio_play(&e->audio, TSND_COIN, 0.8f);
+
+                //  Срыв травы: своё «чвяк» из пака, а если файла нет —
+                //  встроенный «взял предмет». Имя с папкой («physics/…»),
+                //  потому что пак кладёт звуки с путём внутри папки.
+                //
+                //  Проверяем именно РОСТ счётчика срывов, а не вид объекта:
+                //  трава могла не сорваться («ещё не выросло»), и звук
+                //  срыва на отказе звучал бы как успех.
+                if (kind == THING_PLANT && e->interact.pluck_count > plucked_before)
+                {
+                    if (!taudio_play_named(&e->audio, "physics/wood_break", 1.15f, 0.55f))
+                        taudio_play(&e->audio, TSND_PICKUP, 0.9f);
+                }
             }
             else if (msg[0])
             {
@@ -1910,6 +1925,10 @@ static void engine_frame(TEngine *e)
 
         // Летящие в сумку предметы и слайдеры «трава +1».
         tinter_draw_pickup_fx(&e->interact, cam);
+
+        // Комья земли из-под сорванной травы — после мира, экранными
+        // прямоугольниками: на 2-3 пикселях 3D-меш стоил бы дороже, чем даёт.
+        therb_draw_pluck_dust(&e->interact, cam);
         tinter_draw_sliders(&e->interact);
     }
 

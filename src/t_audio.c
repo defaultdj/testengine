@@ -477,6 +477,13 @@ static int pack_find(const TAudio *a, const char *name)
     return -1;
 }
 
+// Есть ли такой звук в паке. Нужно тестам: имя с папкой («physics/...»)
+// или без неё — ошибка в строке не видна до запуска, а звук просто молчит.
+bool taudio_has_named(const TAudio *a, const char *name)
+{
+    return pack_find(a, name) >= 0;
+}
+
 bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume)
 {
     if (!a || !a->ready) return false;

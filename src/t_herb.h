@@ -47,6 +47,23 @@ int  therb_mesh_triangles(void);
 // Матрица размещения куста (низ — в base, верх — над ним).
 Matrix therb_matrix(Vector3 base, float w, float h, float sway_rad);
 
+// Форма эффекта срыва в момент t (0..1): сжатие, подъём, наклон, растворение.
+// Наружу ради теста: кривая — это то, что видит игрок, и она должна быть
+// проверяема числами, а не «на глаз» по скриншоту (у нас нет GPU).
+typedef struct TPluckLook {
+    float scale_y;     // сжатие по высоте: сначала куст упирается в землю
+    float lift;        // на сколько куст поднят над землёй (в долях высоты)
+    float tilt;        // наклон вбок, радианы
+    float sway;        // добавочное раскачивание, радианы
+    float alpha;       // 1 — видно целиком, 0 — растворился
+} TPluckLook;
+
+TPluckLook therb_pluck_look(float t);
+
+// Комья земли из-под сорванной травы. Звать ПОСЛЕ EndMode3D: ком земли —
+// это 2-3 пикселя, и 3D-меш на таком размере стоил бы дороже, чем даёт.
+void therb_draw_pluck_dust(const TInteract *in, Camera3D cam);
+
 // Спрайты предметов для полёта: атлас, тайл травы, тайл монеты (-1 — нет).
 void therb_set_item_sprites(Texture2D atlas, int herb_segment, int coin_segment);
 Texture2D therb_item_texture(void);

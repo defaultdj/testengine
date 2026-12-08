@@ -83,6 +83,9 @@ int  taudio_load_pack(TAudio *a, const char *assets_dir, const char *pack);
 // Проиграть по имени из пака. Если нет — тихо ничего не делает.
 bool taudio_play_named(TAudio *a, const char *name, float pitch, float volume);
 
+// Есть ли такой звук в паке (имя как при загрузке — с подпапкой: «physics/x»).
+bool taudio_has_named(const TAudio *a, const char *name);
+
 // Петля: сама перезапускается каждый кадр через taudio_update().
 // taudio_stop_named_loop() — выключить.
 bool taudio_play_named_loop(TAudio *a, const char *name, float volume);
