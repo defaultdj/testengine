@@ -33,16 +33,6 @@ static void strip_comment(char *s)
     }
 }
 
-static bool tstr_ieq(const char *a, const char *b)
-{
-    while (*a && *b)
-    {
-        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return false;
-        a++; b++;
-    }
-    return (*a == '\0') && (*b == '\0');
-}
-
 static bool parse_bool(const char *v, bool *out)
 {
     if (!strcmp(v, "1") || !strcmp(v, "true") || !strcmp(v, "on") || !strcmp(v, "yes"))

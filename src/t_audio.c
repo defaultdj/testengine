@@ -355,7 +355,7 @@ static const char *sound_ext(const char *base)
     for (int i = 0; i < (int)(sizeof(exts)/sizeof(exts[0])); i++)
     {
         size_t elen = strlen(exts[i]);
-        if (blen > elen && !strcasecmp(base + blen - elen, exts[i])) return exts[i];
+        if (blen > elen && tstr_ieq(base + blen - elen, exts[i])) return exts[i];
     }
 
     return NULL;

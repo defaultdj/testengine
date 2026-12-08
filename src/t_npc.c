@@ -537,17 +537,8 @@ static int find_bone_by_name(const Model *model, const char *name)
 
         if (!b || !b[0]) continue;
 
-        // Без strncasecmp (его нет в C11): сравниваем посимвольно.
-        const char *p = b, *q = name;
-        while (*p && *q)
-        {
-            char cp = (*p >= 'A' && *p <= 'Z') ? (char)(*p + 32) : *p;
-            char cq = (*q >= 'A' && *q <= 'Z') ? (char)(*q + 32) : *q;
-            if (cp != cq) break;
-            p++; q++;
-        }
-
-        if (!*q && !*p) return (int)i;
+        // Регистр не важен: в разных экспортёрах кость бывает и Head, и head.
+        if (tstr_ieq(b, name)) return (int)i;
     }
 
     return -1;
@@ -1289,14 +1280,10 @@ void tnpc_draw_ex(TNpcSet *set, const TNpcModel *role,
     rlEnableBackfaceCulling();
 }
 
-static char lower_char(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
-
-// Начинается ли строка с "npc_" (регистр не важен). Своя функция, а не
-// strncasecmp: это POSIX, а сборка у нас C11.
+// Начинается ли строка с "npc_" (регистр не важен).
 static bool starts_with_npc(const char *s)
 {
-    return lower_char(s[0]) == 'n' && lower_char(s[1]) == 'p' &&
-           lower_char(s[2]) == 'c' && s[3] == '_';
+    return tstr_ineq(s, "npc_", 4);
 }
 
 // Номер кадра: один и тот же внутри кадра и разный между кадрами.
@@ -1335,13 +1322,10 @@ static bool role_name_eq(const char *stored, const char *wanted)
         // Совпадение с этой позиции? Тогда имя роли равно хвосту stored.
         if (starts_with_npc(p)) p += 4;
 
-        while (*p && *q)
-        {
-            if (lower_char(*p) != lower_char(*q)) break;
-            p++; q++;
-        }
+        size_t qlen = strlen(q);
 
-        if (!*q && (!*p || *p == '.')) return true;
+        if (tstr_ineq(p, q, (int)qlen) && (p[qlen] == '\0' || p[qlen] == '.'))
+            return true;
     }
 
     return false;

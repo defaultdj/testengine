@@ -191,6 +191,25 @@ static void test_config(void)
 {
     fprintf(stderr, "\n[конфиг]\n");
 
+    // Сравнение без учёта регистра — одно на весь движок: им пользуются
+    // настройки, поиск кости по имени и расширения звуковых файлов.
+    // Ошибка здесь тихо ломает сразу три вещи, поэтому проверяем отдельно.
+    {
+        CHECK(tstr_ieq("fov", "FOV"));
+        CHECK(tstr_ieq("Window.Width", "window.width"));
+        CHECK(tstr_ieq("", ""));
+        CHECK(!tstr_ieq("fov", "fovy"));          // не префикс, а ВСЯ строка
+        CHECK(!tstr_ieq("head", "hand"));
+        CHECK(!tstr_ieq("Head", ""));
+        CHECK(!tstr_ieq(NULL, "x"));
+
+        CHECK(tstr_ineq("npc_herbalist", "npc_", 4));
+        CHECK(tstr_ineq("NPC_Herbalist", "npc_h", 5));
+        CHECK(!tstr_ineq("npc", "npc_", 4));       // кончилась раньше
+        CHECK(tstr_ineq("abc", "abd", 2));
+        CHECK(tstr_ineq("abc", "abd", 0));         // ноль символов — всегда да
+    }
+
     TConfig cfg;
     tconfig_set_defaults(&cfg);
     CHECK(cfg.window_width == 1280);

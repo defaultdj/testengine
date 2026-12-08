@@ -35,6 +35,49 @@
 #define T_ARRAY_COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
 #define T_UNUSED(x) ((void)(x))
 
+// Сравнение строк без учёта регистра, ASCII.
+//
+//  Зачем своя: strcasecmp — POSIX, а не C11, и на чужой платформе его может
+//  не быть. До этого в проекте жили ТРИ разных сравнения: в настройках,
+//  в поиске кости по имени и в отсечении расширений звуковых файлов. Все
+//  три делали одно и то же, и все три можно было поправить по-разному.
+//
+//  Регистр — только латинский: имена ключей настроек, костей и расширений
+//  файлов латинские. Для русских названий предметов регистр сравнивать не
+//  нужно (там всё в нижнем регистре по таблице), а «А» и «а» в UTF-8 —
+//  разные двухбайтовые последовательности, и tolower на них не работает.
+static inline bool tstr_ieq(const char *a, const char *b)
+{
+    if (!a || !b) return a == b;
+
+    while (*a && *b)
+    {
+        char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a + 32) : *a;
+        char cb = (*b >= 'A' && *b <= 'Z') ? (char)(*b + 32) : *b;
+        if (ca != cb) return false;
+        a++; b++;
+    }
+
+    return (*a == '\0') && (*b == '\0');
+}
+
+// То же, но сравниваются первые n символов (как strncasecmp для n).
+static inline bool tstr_ineq(const char *a, const char *b, int n)
+{
+    if (!a || !b) return a == b;
+    if (n <= 0) return true;
+
+    for (int i = 0; i < n; i++)
+    {
+        char ca = (a[i] >= 'A' && a[i] <= 'Z') ? (char)(a[i] + 32) : a[i];
+        char cb = (b[i] >= 'A' && b[i] <= 'Z') ? (char)(b[i] + 32) : b[i];
+        if (ca != cb) return false;
+        if (ca == '\0') return true;
+    }
+
+    return true;
+}
+
 // Единый "часовой пояс" мира: 1 единица = 1 метр.
 #define T_TILE_SIZE      2.0f    // сторона клетки карты, м
 #define T_WALL_HEIGHT    3.2f    // высота потолка, м
