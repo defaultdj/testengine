@@ -11,13 +11,13 @@
 об этом так, чтобы было понятно, где смотреть.
 
 **Архив с проектом (скачай первым делом, ~5,3 МБ):**
-https://drive.google.com/file/d/1BPF1zvHv5GfpzseVywFVpLzEdB_P_lfz/view?usp=drive_link
+https://drive.google.com/file/d/1voMSP2c3yORejrhRBKhIhBkza8WW_fOu/view?usp=drive_link
 
 Прямая ссылка на скачивание (если кнопка выше не сработает):
-https://drive.google.com/uc?id=1BPF1zvHv5GfpzseVywFVpLzEdB_P_lfz&export=download
+https://drive.google.com/uc?id=1voMSP2c3yORejrhRBKhIhBkza8WW_fOu&export=download
 
 Контрольная сумма (sha256), чтобы убедиться, что докачалось целиком:
-`c74390b99d63cd0710cde66e94c94eb5db8c38e06a8e7dca864ab065e8b07c3b`
+`5977e1ee4c16f0b2e207798008c5f5e04c4776d3bc0cb79ad8de7fa22db9f299`
 
 ```bash
 unzip testengine.zip -d testengine
