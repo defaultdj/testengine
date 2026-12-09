@@ -5822,7 +5822,224 @@ static void test_mine_interact(void)
     free(in);
 }
 
-// --- Карта звуков: роль в игре → файл в чужом наборе -------------------------
+// --- До всего можно ДОЙТИ ---------------------------------------------------
+//  Игрок полетал и нашёл два сундука за стенами и штольню без прохода. Ни
+//  один тест этого не заметил: они проверяли, что предмет ЕСТЬ в карте, а не
+//  что к нему можно подойти. Карта «валидная», а играть нельзя.
+//
+//  Как проверять честно. Точки «на глаз» не годятся: я дважды получил ложные
+//  провалы (подавал высоту груди вместо ног; проверял точку у стены). Поэтому
+//  здесь — ЗАЛИВКА по проходимым клеткам, как ходят игроки:
+//
+//    1. сетка 25 см по всему полу карты;
+//    2. клетка проходима, если tworld_point_free не находит в ней стены
+//       (пол и потолок эта функция пропускает намеренно — по полу ходят);
+//    3. заливка в 8 направлений от стартовой точки;
+//    4. каждая вещь (жила, сундук, грядка, шкаф) должна иметь проходимую
+//       клетку РЯДОМ: подошёл — дотянулся (TINTER_REACH 2.2 м).
+//
+//  Это ровно то, что делает игрок ногами. Сундук за стеной отличается от
+//  сундука в комнате тем, что до него волна не дошла.
+static void test_map_reachable(void)
+{
+    fprintf(stderr, "\n[карта: до каждой вещи можно дойти]\n");
+
+    TQMap qm;
+    char err[256];
+    CHECK(tqmap_load(&qm, "assets/levels/level1.map", err, sizeof(err)));
+
+    TWorld w;
+    TTextureBank tb;
+    TRenderState rs;
+    memset(&w, 0, sizeof(w));
+    memset(&tb, 0, sizeof(tb));
+    memset(&rs, 0, sizeof(rs));
+
+    Vector3 start = { 0 };
+    float yaw = 0.0f;
+    CHECK(tworld_build_from_map(&w, &qm, &tb, &rs, "assets", false, &start, &yaw));
+
+    //  Мир живёт в МЕТРАХ: единица карты = 2 см.
+    const float U = 1.0f/50.0f;
+    const float STEP = 0.25f;          // клетка волны, м
+
+    //  Габариты пола карты в метрах, с полями.
+    const float minx = -0.5f, maxx = 29.5f;
+    const float minz = -0.5f, maxz = 17.5f;
+
+    const int GW = (int)((maxx - minx)/STEP) + 1;
+    const int GH = (int)((maxz - minz)/STEP) + 1;
+
+    #define REACH_W 160
+    #define REACH_H 96
+    static unsigned char pass_[REACH_W][REACH_H];
+    static unsigned char seen_[REACH_W][REACH_H];
+    static int queue_[REACH_W*REACH_H];
+
+    CHECK(GW <= REACH_W);
+    CHECK(GH <= REACH_H);
+
+    if (GW > REACH_W || GH > REACH_H) { tworld_shutdown(&w); tqmap_free(&qm); return; }
+
+    // ---- 1. Что проходимо ------------------------------------------------
+    int free_cells = 0;
+
+    for (int ix = 0; ix < GW; ix++)
+    {
+        for (int iz = 0; iz < GH; iz++)
+        {
+            Vector3 p = { minx + (float)ix*STEP, 0.0f, minz + (float)iz*STEP };
+
+            //  Радиус 32 см: чуть меньше полуширины проёма, чтобы дверь не
+            //  «зарастала» из-за одного косяка.
+            pass_[ix][iz] = tworld_point_free(&w, p, 0.32f) ? 1 : 0;
+            if (pass_[ix][iz]) free_cells++;
+
+            seen_[ix][iz] = 0;
+        }
+    }
+
+    // ---- 2. Заливка от стартовой точки ----------------------------------
+    //  Старт берём ИЗ КАРТЫ, а не «примерно там»: info_player_start стоит на
+    //  (300 5 150) в единицах карты, то есть (6, 0.1, 3) м. Я вписал 3 м по
+    //  x «на глаз» и получил волну из нуля клеток — заливка начиналась в
+    //  перегородке, и весь тест был ложным.
+    fprintf(stderr, "  старт по карте: (%.1f %.1f %.1f) м\n",
+            (double)start.x, (double)start.y, (double)start.z);
+
+    int sx = (int)((start.x - minx)/STEP);
+    int sz = (int)((start.z - minz)/STEP);
+
+    int head = 0, tail = 0, reached = 0;
+
+    //  Если клетка старта почему-то занята — ищем ближайшую проходимую:
+    //  стартовая точка может стоять вплотную к стене.
+    if (sx >= 0 && sx < GW && sz >= 0 && sz < GH && !pass_[sx][sz])
+    {
+        for (int r = 1; r <= 4 && !pass_[sx][sz]; r++)
+            for (int dx = -r; dx <= r; dx++)
+                for (int dz = -r; dz <= r; dz++)
+                {
+                    int nx = sx + dx, nz = sz + dz;
+                    if (nx >= 0 && nx < GW && nz >= 0 && nz < GH && pass_[nx][nz])
+                        { sx = nx; sz = nz; }
+                }
+    }
+
+    if (sx >= 0 && sx < GW && sz >= 0 && sz < GH && pass_[sx][sz])
+    {
+        seen_[sx][sz] = 1;
+        queue_[tail++] = sx*GH + sz;
+    }
+
+    while (head < tail)
+    {
+        int cell = queue_[head++];
+        int ix = cell/GH, iz = cell%GH;
+        reached++;
+
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                if (!dx && !dz) continue;
+
+                int nx = ix + dx, nz = iz + dz;
+                if (nx < 0 || nx >= GW || nz < 0 || nz >= GH) continue;
+                if (seen_[nx][nz] || !pass_[nx][nz]) continue;
+
+                //  По диагонали не срезаем угол: так игрок не пролезет.
+                if (dx && dz && (!pass_[ix + dx][iz] || !pass_[ix][iz + dz])) continue;
+
+                seen_[nx][nz] = 1;
+                queue_[tail++] = nx*GH + nz;
+            }
+        }
+    }
+
+    fprintf(stderr, "  сетка %dx%d, проходимо %d клеток, достижимо %d (%.0f%%)\n",
+            GW, GH, free_cells, reached,
+            free_cells ? 100.0f*(float)reached/(float)free_cells : 0.0f);
+
+    CHECK(reached > 0);
+
+    // ---- 3. Штольня достижима -------------------------------------------
+    //  Отдельная проверка на конкретную комнату: волна должна дойти до
+    //  середины штольни (x 1200..1400, z 0..800  →  24..28 м, 0..16 м).
+    {
+        int ix = (int)((26.0f - minx)/STEP);
+        int iz = (int)((8.0f - minz)/STEP);
+
+        bool ok = (ix >= 0 && ix < GW && iz >= 0 && iz < GH && seen_[ix][iz]);
+
+        fprintf(stderr, "  штольня (26 м, 8 м): %s\n", ok ? "дошёл" : "НЕ ДОЙТИ");
+        CHECK(ok);
+    }
+
+    // ---- 4. Каждая вещь: рядом есть достижимая клетка --------------------
+    {
+        int ores = 0, chests = 0, bad = 0;
+        const int R = (int)(TINTER_REACH/STEP);      // 2.2 м → 8 клеток
+
+        for (int i = 0; i < qm.entity_count; i++)
+        {
+            const char *cls = NULL, *org = NULL;
+
+            for (int k = 0; k < qm.entities[i].prop_count; k++)
+            {
+                const char *key = qm.entities[i].props[k].key;
+                if (!strcmp(key, "classname")) cls = qm.entities[i].props[k].value;
+                if (!strcmp(key, "origin"))    org = qm.entities[i].props[k].value;
+            }
+
+            if (!cls || !org) continue;
+            if (strcmp(cls, "item_ore") && strcmp(cls, "item_chest") &&
+                strcmp(cls, "plant_herb") && strcmp(cls, "prop_cabinet")) continue;
+
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            if (sscanf(org, "%f %f %f", &x, &y, &z) != 3) continue;
+
+            if (!strcmp(cls, "item_ore")) ores++;
+            if (!strcmp(cls, "item_chest")) chests++;
+
+            int cx = (int)((x*U - minx)/STEP);
+            int cz = (int)((z*U - minz)/STEP);
+
+            bool near = false;
+
+            for (int dx = -R; dx <= R && !near; dx++)
+            {
+                for (int dz = -R; dz <= R && !near; dz++)
+                {
+                    int nx = cx + dx, nz = cz + dz;
+                    if (nx < 0 || nx >= GW || nz < 0 || nz >= GH) continue;
+                    if (!seen_[nx][nz]) continue;
+
+                    //  Клетка не просто близко, а в пределах вытянутой руки.
+                    float ddx = (float)dx*STEP, ddz = (float)dz*STEP;
+                    if (ddx*ddx + ddz*ddz <= TINTER_REACH*TINTER_REACH) near = true;
+                }
+            }
+
+            if (!near)
+            {
+                bad++;
+                fprintf(stderr, "  НЕДОСТУПНО: %s в (%.0f %.0f %.0f)\n", cls, x, y, z);
+            }
+        }
+
+        fprintf(stderr, "  вещей: жил %d, сундуков %d, недоступно %d\n",
+                ores, chests, bad);
+
+        CHECK(ores == 5);
+        CHECK(bad == 0);        // вот та самая ошибка игрока
+    }
+
+    tworld_shutdown(&w);
+    tqmap_free(&qm);
+}
+
+// --- Карта звуков: роль в игре// --- Карта звуков: роль в игре → файл в чужом наборе -------------------------
 //  Игрок скачал готовый набор звуков (папку sound/ из HL2) и не хочет
 //  ничего переименовывать. Значит имена должны совпадать САМИ, а «что за
 //  что отвечает» — жить в таблице ролей. Здесь проверяется, что таблица
@@ -7656,6 +7873,7 @@ int main(void)
     test_sndmap();
     test_mine();
     test_mine_interact();
+    test_map_reachable();
     test_textures_custom();
     test_death_locks_world();
     test_frame_panel();
