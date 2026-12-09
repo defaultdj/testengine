@@ -31,6 +31,7 @@ typedef enum {
     TSND_CRAFT,          // сделал вещь
     TSND_DENY,           // нельзя / пусто
     TSND_HUM,            // низкий гул подземелья
+    TSND_MINE,           // удар киркой по камню
     TSND_COUNT
 } TSoundId;
 

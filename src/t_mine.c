@@ -16,13 +16,18 @@ void tmine_init(TMine *m)
     if (!m) return;
 
     m->vein_hp = TMINE_VEIN_HP;
-    m->pick_hp = TMINE_PICK_HP;
     m->vein_spent = false;
 }
 
-bool tmine_can_mine(const TMine *m)
+void tpick_init(TPick *p)
 {
-    return m && m->pick_hp > 0;
+    if (!p) return;
+    p->hp = TMINE_PICK_HP;
+}
+
+bool tmine_can_mine(const TPick *pick)
+{
+    return pick && pick->hp > 0;
 }
 
 int tmine_vein_left(const TMine *m)
@@ -31,9 +36,9 @@ int tmine_vein_left(const TMine *m)
     return m->vein_hp > 0 ? m->vein_hp : 0;
 }
 
-TMineResult tmine_strike(TMine *m)
+TMineResult tmine_strike(TMine *m, TPick *pick)
 {
-    if (!m) return TMINE_HIT_NOTHING;
+    if (!m || !pick) return TMINE_HIT_NOTHING;
 
     // 1) Жила выработана: бить не по чему. Это не ошибка игрока — он просто
     //    ткнул в пустую породу, и молчать об этом нельзя (рамка скажет).
@@ -41,17 +46,17 @@ TMineResult tmine_strike(TMine *m)
 
     // 2) Кирки нет. Отдельная ветка, а не «удар в минус»: сломанная кирка не
     //    должна ломаться ещё раз и не должна отдавать руду.
-    if (m->pick_hp <= 0) return TMINE_HIT_NOTHING;
+    if (pick->hp <= 0) return TMINE_HIT_NOTHING;
 
     // 3) Удар проходит. Кирка тупится ВСЕГДА, даже если жила ещё цела:
     //    иначе можно было бы «добить» жилу бесплатной киркой.
     m->vein_hp--;
-    m->pick_hp--;
+    pick->hp--;
 
     // 4) Кирка кончилась — она сломалась, и руда не падает. Именно в этом
     //    порядке, а не «сперва руда, потом проверка»: иначе последний удар
     //    сломанной киркой всё равно приносил бы добычу.
-    if (m->pick_hp <= 0) return TMINE_HIT_PICK_BROKE;
+    if (pick->hp <= 0) return TMINE_HIT_PICK_BROKE;
 
     // 5) Жила кончилась — вот теперь руда. Проверка ПОСЛЕ кирки нарочно:
     //    если удар сломал кирку и добил жилу одновременно, игрок остаётся
@@ -81,11 +86,11 @@ int tmine_vein_text(const TMine *m, char *buf, int cap)
     return snprintf(buf, (size_t)cap, "жила %d/%d", m->vein_hp, TMINE_VEIN_HP);
 }
 
-int tmine_pick_text(const TMine *m, char *buf, int cap)
+int tmine_pick_text(const TPick *pick, char *buf, int cap)
 {
     if (!buf || cap <= 0) return 0;
 
-    if (!m || m->pick_hp <= 0) return snprintf(buf, (size_t)cap, "кирка сломана");
+    if (!pick || pick->hp <= 0) return snprintf(buf, (size_t)cap, "кирка сломана");
 
-    return snprintf(buf, (size_t)cap, "кирка %d/%d", m->pick_hp, TMINE_PICK_HP);
+    return snprintf(buf, (size_t)cap, "кирка %d/%d", pick->hp, TMINE_PICK_HP);
 }

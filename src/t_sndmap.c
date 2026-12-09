@@ -89,6 +89,14 @@ static const BuiltinRule k_builtin[] = {
     // Трава выросла заново рядом — тихий шорох, не «фанфара».
     { "snd_grow", { "ambient/materials/bump1", "ui/craft" },                                TSND_PICKUP },
 
+    // Кирка по камню: удар металла о породу, а не «разбить дерево».
+    // Порядок файлов — от сухого звона к глухому стуку: первый удар по
+    // целой жиле звенит, добивающий по пустой — глуше.
+    { "snd_mine", { "physics/metal/metal_solid_impact_hard1",
+                    "physics/metal/metal_solid_impact_hard2",
+                    "physics/concrete/concrete_impact_hard1",
+                    "physics/concrete/concrete_impact_hard2" },                             TSND_MINE },
+
     // Сердце при плохом здоровье.
     { "snd_heartbeat", { "player/heartbeat1", "ambient/heartbeat" },                         TSND_BREATH },
 

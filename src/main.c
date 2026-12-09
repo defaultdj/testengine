@@ -770,6 +770,7 @@ static bool engine_init(TEngine *e)
                 else if (!strcmp(cls, "plant_herb"))     { kind = THING_PLANT;   default_item = "трава"; }
                 else if (!strcmp(cls, "prop_door"))      { kind = THING_DOOR; }
                 else if (!strcmp(cls, "item_note"))      { kind = THING_NOTE; }
+                else if (!strcmp(cls, "item_ore"))       { kind = THING_ORE;     default_item = "железо"; }
                 else if (!strcmp(cls, "npc_talker"))     { kind = THING_NPC; }
                 else continue;
 
@@ -1401,6 +1402,25 @@ static void handle_input(TEngine *e)
                 if (kind == THING_PLANT && e->interact.pluck_count > plucked_before)
                 {
                     play_role(&e->audio, "snd_pluck", 1.15f, 0.55f);
+                }
+
+                //  Удар киркой. Проверяем РЕЗУЛЬТАТ удара, а не вид объекта:
+                //  по выработанной жиле удара не было, и стук по ней звучал
+                //  бы как успех — та же ловушка, что со срывом травы.
+                //
+                //  Высота зависит от исхода: целая жила — звонкий удар,
+                //  сломавшаяся кирка — глухой обрыв (1.55). Это не «успех»,
+                //  и звук обязан звучать соответствующе).
+                if (kind == THING_ORE)
+                {
+                    int hit = e->interact.last_mine_hit;
+
+                    if (hit == (int)TMINE_HIT_ORE)
+                        play_role(&e->audio, "snd_mine", 1.0f, 0.60f);
+                    else if (hit == (int)TMINE_HIT_VEIN_EMPTY)
+                        play_role(&e->audio, "snd_mine", 0.86f, 0.75f);
+                    else if (hit == (int)TMINE_HIT_PICK_BROKE)
+                        play_role(&e->audio, "snd_mine", 1.55f, 0.70f);
                 }
             }
             else if (msg[0])

@@ -208,6 +208,8 @@ void tinter_init(TInteract *in)
     in->last_action = -1;
     in->frame_index = -1;
     in->frame_ghost = -1;      // «последней цели» ещё не было: уходить нечему
+    in->last_mine_hit = -1;    // удара ещё не было
+    tpick_init(&in->pick);     // кирка игрока целая
     in->hold_index = -1;       // и держать пока нечего
     in->pluck_index = -1;
     in->day = 1;
@@ -254,6 +256,7 @@ float tinter_hold_time(TThingKind kind, bool used)
         case THING_PLANT:   return TINTER_HOLD_PLANT;
         case THING_CHEST:   return TINTER_HOLD_CHEST;
         case THING_CABINET: return TINTER_HOLD_CABINET;
+        case THING_ORE:     return TINTER_HOLD_ORE;
         default:            return 0.0f;
     }
 }
@@ -325,7 +328,8 @@ float tinter_hold_pull(const TInteract *in)
 //  собиралась внутри tinter_draw_focus_frame, ни один тест не замечал,
 //  что причина недоступности перестала выводиться — ровно так же, как
 //  раньше не замечалось решение «рисовать ли рамку вообще».
-void tinter_frame_action_text(const TInterObject *o, char *out, int cap)
+void tinter_frame_action_text_pick(const TInterObject *o, const TPick *pick,
+                                   char *out, int cap)
 {
     if (!out || cap <= 0) return;
 
@@ -335,7 +339,7 @@ void tinter_frame_action_text(const TInterObject *o, char *out, int cap)
     // Недоступно — на рамке ПРИЧИНА, а не обещание нажать.
     char deny[48];
 
-    if (tinter_unavailable_reason(o, deny, sizeof(deny)))
+    if (tinter_unavailable_reason_pick(o, pick, deny, sizeof(deny)))
     {
         snprintf(out, cap, "%s", deny);
         return;
@@ -353,6 +357,19 @@ void tinter_frame_action_text(const TInterObject *o, char *out, int cap)
         snprintf(out, cap, "[E] дверь");
     else if (o->kind == THING_NPC)
         snprintf(out, cap, o->shop[0] ? "[E] торговать" : "[E] поговорить");
+    else if (o->kind == THING_ORE)
+        //  «держать» в подсказке не для красоты: один удар — это 1.1 с
+        //  удержания, и игрок должен знать об этом ДО, а не удивляться,
+        //  что E «не работает».
+        snprintf(out, cap, "[E] держать — бить киркой");
+}
+
+//  Совместимость: у остальных видов кирка не нужна, и старые вызовы
+//  остаются как были. Жила обязана звать версию с _pick — иначе на рамке
+//  «кирка сломана» не появится.
+void tinter_frame_action_text(const TInterObject *o, char *out, int cap)
+{
+    tinter_frame_action_text_pick(o, NULL, out, cap);
 }
 
 // ---- Слой данных ------------------------------------------------------------
@@ -361,7 +378,8 @@ void tinter_frame_action_text(const TInterObject *o, char *out, int cap)
 //  ЧТО можно сделать, но не говорила, В КАКОМ СОСТОЯНИИ цель. Из-за этого
 //  игрок читал «[E] открыть» на уже открытом сундуке и жал E, чтобы узнать
 //  «пусто». Deus Ex говорил состояние сразу.
-void tinter_status_text(const TInterObject *o, TInterCover cover, char *out, int cap)
+void tinter_status_text_pick(const TInterObject *o, TInterCover cover,
+                             const TPick *pick, char *out, int cap)
 {
     if (!out || cap <= 0) return;
 
@@ -399,6 +417,18 @@ void tinter_status_text(const TInterObject *o, TInterCover cover, char *out, int
                 snprintf(out, cap, "ГОТОВО");
             break;
 
+        case THING_ORE:
+        {
+            //  На панели — состояние ЖИЛЫ и остаток кирки. Одно без другого
+            //  бесполезно: «жила 4/6» без «кирка 2/20» обещает добычу, которой
+            //  не будет через два удара.
+            char vein[32], pick_s[32];
+            tmine_vein_text(&o->mine, vein, sizeof(vein));
+            tmine_pick_text(pick, pick_s, sizeof(pick_s));
+            snprintf(out, cap, "%s, %s", vein, pick_s);
+            break;
+        }
+
         case THING_CHEST:   snprintf(out, cap, o->used ? "ПУСТО" : "ЗАКРЫТО"); break;
         case THING_CABINET: snprintf(out, cap, o->used ? "ОБЫСКАНО" : "ЗАКРЫТО"); break;
         case THING_DOOR:    snprintf(out, cap, o->used ? "ОТКРЫТА" : "ЗАКРЫТА"); break;
@@ -415,6 +445,15 @@ void tinter_status_text(const TInterObject *o, TInterCover cover, char *out, int
         default: snprintf(out, cap, "—"); break;
     }
 }
+
+//  Совместимость для всех, кому кирка не нужна (и для старых тестов):
+//  у жилы без инструмента остаток кирки не показывается, и это честнее,
+//  чем показать чужой.
+void tinter_status_text(const TInterObject *o, TInterCover cover, char *out, int cap)
+{
+    tinter_status_text_pick(o, cover, NULL, out, cap);
+}
+
 
 Color tinter_status_color(TInterCover cover, const TInterObject *o)
 {
@@ -473,7 +512,7 @@ int tinter_panel_lines(const TInteract *in, const TInterObject *o, TInterCover c
     //  Строка 3 — СОСТОЯНИЕ. Самое важное: именно её раньше не было.
     {
         char st[48];
-        tinter_status_text(o, cover, st, sizeof(st));
+        tinter_status_text_pick(o, cover, &in->pick, st, sizeof(st));
         PANEL_ROW(c_ready, "%s", st);
     }
 
@@ -515,7 +554,6 @@ static const char *mood_word(float reputation)
     if (reputation >  -60.0f) return "НЕДОВЕРЧИВ";
     return "ВРАГ";
 }
-
 const char *tinter_mood_word(float reputation)
 {
     return mood_word(reputation);
@@ -568,6 +606,17 @@ bool tinter_unavailable_reason(const TInterObject *o, char *out, int cap)
             if (o->used) why = "уже обыскано";
             break;
 
+        case THING_ORE:
+            //  Две разные причины, и обе нужны игроку по-разному:
+            //  «выработано» — идти дальше, «нужна кирка» — идти за киркой.
+            //  Слить их в одно «нельзя» значило бы отправить за инструментом
+            //  на пустую жилу, а это ложь.
+            //  Про кирку здесь ничего: у функции нет доступа к игроку.
+            //  См. tinter_unavailable_reason_pick ниже — она добавляет
+            //  «кирка сломана» и зовётся из tinter_use_ex.
+            if (o->mine.vein_spent) why = "выработано";
+            break;
+
         //  Дверь СЮДА не попадает намеренно: в этом движке она открывается
         //  и закрывается по нажатию (см. tinter_use, THING_DOOR), и
         //  объявлять её «запертой» значило бы соврать в подсказке. Первая
@@ -588,6 +637,26 @@ bool tinter_unavailable_reason(const TInterObject *o, char *out, int cap)
     return true;
 }
 
+bool tinter_unavailable_reason_pick(const TInterObject *o, const TPick *pick,
+                                   char *out, int cap)
+{
+    if (out && cap > 0) out[0] = '\0';
+    if (!o) return false;
+
+    //  Сперва общие причины (выработано / растение не выросло), потом своя:
+    //  порядок важен. «Жила выработана» остаётся правдой и при сломанной
+    //  кирке, и отправлять игрока за инструментом на пустую жилу нельзя.
+    if (tinter_unavailable_reason(o, out, cap)) return true;
+
+    if (o->kind == THING_ORE && !tmine_can_mine(pick))
+    {
+        if (out && cap > 0) snprintf(out, cap, "кирка сломана");
+        return true;
+    }
+
+    return false;
+}
+
 const char *tinter_kind_name(TThingKind kind)
 {
     switch (kind)
@@ -598,6 +667,7 @@ const char *tinter_kind_name(TThingKind kind)
         case THING_DOOR:    return "дверь";
         case THING_NOTE:    return "записка";
         case THING_NPC:     return "человек";
+        case THING_ORE:     return "руда";
         default:            return "предмет";
     }
 }
@@ -619,6 +689,10 @@ int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *ite
     o->base = position;          // на полу: по ней ставим рамку и подпись
     o->item_count = (count > 0) ? count : 0;
     o->yaw = 0.0f;
+
+    //  Жила руды приходит с нулевой памятью, а значит с vein_hp = 0:
+    //  без инициализации она выглядела бы «выработанной» сразу.
+    if (kind == THING_ORE) tmine_init(&o->mine);
 
     snprintf(o->name, sizeof(o->name), "%s", tinter_kind_name(kind));
     if (item && item[0]) snprintf(o->item, sizeof(o->item), "%s", item);
@@ -679,6 +753,7 @@ int tinter_add(TInteract *in, TThingKind kind, Vector3 position, const char *ite
         case THING_DOOR:    o->size = (Vector3){ 1.1f, 2.1f, 0.15f }; break;
         case THING_NOTE:    o->size = (Vector3){ 0.3f, 0.2f, 0.05f }; break;
         case THING_NPC:     o->size = (Vector3){ 0.55f, 1.75f, 0.4f }; break;
+        case THING_ORE:     o->size = (Vector3){ 1.0f, 1.2f, 0.9f };  break;
         default:            o->size = (Vector3){ 0.5f, 0.5f, 0.5f };  break;
     }
 
@@ -719,6 +794,14 @@ int tinter_count(const TInteract *in, const char *item)
 bool tinter_add_item(TInteract *in, const char *item, int count)
 {
     if (!in || !item || !item[0] || count == 0) return false;
+
+    //  Кирка — единственный предмет, у которого есть ИЗНОС. Появилась новая
+    //  кирка (из сундука, из крафта) — она целая, иначе игрок носил бы в
+    //  сумке «кирку», которой нельзя бить. Запасную при этом не тратим:
+    //  начатая кирка продолжает тупиться, а новая ждёт в сумке.
+    if (!strcmp(item, "кирка") && count > 0 && in->pick.hp <= 0)
+        tpick_init(&in->pick);
+
     return tinv_add(&in->bag, item, count);
 }
 
@@ -1433,6 +1516,9 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             case THING_PLANT:   verb = o->used ? "ещё растёт" : "сорвать"; break;
             case THING_DOOR:    verb = "открыть дверь"; break;
             case THING_NOTE:    verb = "прочитать"; break;
+            case THING_ORE:
+                verb = o->mine.vein_spent ? "выработано" : "бить киркой";
+                break;
             case THING_NPC:
                 // У человека всегда одно действие — «поговорить». Даже у
                 // торговца: полки открываются из разговора (шаг
@@ -1646,6 +1732,78 @@ int tinter_use_ex(TInteract *in, char *out_message, int cap, bool *out_ok, bool 
             break;
         }
 
+        case THING_ORE:
+        {
+            //  Один удар киркой. Всё «сколько осталось и что выпало» решает
+            //  t_mine.c: здесь только перевод результата в слова и в сумку.
+            TMineResult r = tmine_strike(&o->mine, &in->pick);
+
+            if (r == TMINE_HIT_NOTHING)
+            {
+                if (out_message)
+                    snprintf(out_message, cap, "%s",
+                             o->mine.vein_spent ? "жила выработана" : "нечем бить");
+
+                if (out_deny) *out_deny = true;
+                result = false;
+                break;
+            }
+
+            //  Удар прошёл — значит звук удара и искры. Это делает main.c по
+            //  флагу ниже: у t_interact нет ни звука, ни картинки.
+            in->last_mine_hit = (int)r;
+
+            if (r == TMINE_HIT_PICK_BROKE)
+            {
+                //  Кирка сломалась, руда НЕ падает. Это не «успех»: игрок
+                //  потратил инструмент и остался ни с чем, и рамка должна
+                //  ответить отказом, а не тёплой вспышкой.
+                //
+                //  Ломается НЕ «счётчик в кирке», а вещь в сумке: кирки
+                //  больше нет. Иначе можно было бы махать сломанной.
+                tinv_add(&in->bag, "кирка", -1);
+
+                //  Была запасная — она и встаёт в руки, тоже целая.
+                if (tinter_count(in, "кирка") > 0) tpick_init(&in->pick);
+
+                if (out_message) snprintf(out_message, cap, "кирка сломалась");
+                if (out_deny) *out_deny = true;
+                result = false;
+                break;
+            }
+
+            if (r == TMINE_HIT_VEIN_EMPTY)
+            {
+                //  Жила кончилась: вот теперь руда. Её может не хватить в
+                //  сумке места — тогда честно говорим об этом, а не молчим.
+                int got = tinter_add_item(in, "железо", TMINE_ORE_PER_VEIN);
+                o->used = true;
+                o->hidden = false;
+
+                if (got > 0) tinter_spawn_pickup(in, o, false);
+
+                if (out_message)
+                    snprintf(out_message, cap, "руда: железо ×%d", TMINE_ORE_PER_VEIN);
+
+                TLOG_INFO("жила выработана в (%.1f %.1f %.1f): железо ×%d (взято %d)",
+                          o->position.x, o->position.y, o->position.z,
+                          TMINE_ORE_PER_VEIN, got);
+                result = true;
+                break;
+            }
+
+            //  Обычный удар: жила ещё цела.
+            if (out_message)
+            {
+                char vein[32];
+                tmine_vein_text(&o->mine, vein, sizeof(vein));
+                snprintf(out_message, cap, "удар — %s", vein);
+            }
+
+            result = true;
+            break;
+        }
+
         case THING_NPC:
         {
             // С человеком не «взаимодействуем», а начинаем разговор: это
@@ -1785,6 +1943,11 @@ static TThingLook look_for(TThingKind kind, bool used)
         case THING_DOOR:    return (TThingLook){ (Color){ 78, 74, 70, 255 }, (Color){ 96, 92, 86, 255 } };
         case THING_NOTE:    return (TThingLook){ (Color){ 208, 200, 176, 255 }, (Color){ 224, 218, 196, 255 } };
         case THING_NPC:     return (TThingLook){ (Color){ 92, 88, 104, 255 }, (Color){ 158, 134, 112, 255 } };
+        case THING_ORE:
+            //  Выработанная жила темнее: по цвету видно, что тут уже были,
+            //  и не надо подходить, чтобы прочитать «выработано».
+            return used ? (TThingLook){ (Color){ 54, 52, 50, 255 }, (Color){ 66, 64, 60, 255 } }
+                        : (TThingLook){ (Color){ 92, 84, 74, 255 }, (Color){ 148, 128, 92, 255 } };
         default:            return (TThingLook){ (Color){ 120, 120, 120, 255 }, (Color){ 140, 140, 140, 255 } };
     }
 }
@@ -2503,7 +2666,7 @@ void tinter_draw_focus_frame(const TInteract *in, Camera3D cam)
     //  их в одном списке — та же ошибка, что «[E] торговать (Q — поговорить)»:
     //  прибор начинал обещать не то, что произойдёт.
     char action[96];
-    tinter_frame_action_text(o, action, sizeof(action));
+    tinter_frame_action_text_pick(o, &in->pick, action, sizeof(action));
 
     bool unavailable = tinter_unavailable_reason(o, NULL, 0);
 

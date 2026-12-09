@@ -264,6 +264,33 @@ static void synth_craft(TBuf *b)
 }
 
 // Отказ: короткий низкий «буп»
+//  Удар киркой: короткий металлический звон поверх глухого стука камня.
+//  Это только запасной вариант — на диске его перебивает snd_mine из
+//  чужого набора (physics/metal/...). Но без него в чистой песочнице
+//  удар был бы беззвучным, а беззвучный удар читается как «не сработало».
+static void synth_mine(TBuf *b)
+{
+    int frames = (int)(AUDIO_RATE*0.22f);
+
+    for (int i = 0; i < frames; i++)
+    {
+        float t = (float)i/(float)frames;
+        float env = expf(-9.0f*t);
+
+        // Три частоты «металла» — не гармоники, а именно расстроенные
+        // обертоны: так звенит сталь, а не нота.
+        float ring = sinf(2.0f*PI*1630.0f*t)*0.30f
+                   + sinf(2.0f*PI*2400.0f*t)*0.18f
+                   + sinf(2.0f*PI*3110.0f*t)*0.10f;
+
+        // И низкий стук породы под звоном.
+        float thud = sinf(2.0f*PI*(120.0f - 40.0f*t)*t)*expf(-16.0f*t)*0.45f;
+
+        float s = (ring*env + thud)*0.9f;
+        b->data[b->count++] = (short)(clampf(s, -1.0f, 1.0f)*30000.0f);
+    }
+}
+
 static void synth_deny(TBuf *b)
 {
     int frames = (int)(AUDIO_RATE*0.16f);
@@ -340,6 +367,7 @@ static void s_hurt(TBuf *b, float a)     { (void)a; synth_hurt(b); }
 static void s_breath(TBuf *b, float a)   { (void)a; synth_breath(b); }
 static void s_craft(TBuf *b, float a)    { (void)a; synth_craft(b); }
 static void s_deny(TBuf *b, float a)     { (void)a; synth_deny(b); }
+static void s_mine(TBuf *b, float a)     { (void)a; synth_mine(b); }
 static void s_hum(TBuf *b, float a)      { (void)a; synth_hum(b); }
 
 // -----------------------------------------------------------------------------
@@ -888,6 +916,7 @@ bool taudio_init(TAudio *a, const char *assets_dir)
         { TSND_CRAFT,  s_craft,  0.0f, "craft"  },
         { TSND_DENY,   s_deny,   0.0f, "deny"   },
         { TSND_HUM,    s_hum,    0.0f, "hum"    },
+        { TSND_MINE,   s_mine,   0.0f, "mine"   },
     };
 
     int loaded = 0;
