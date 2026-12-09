@@ -33,6 +33,7 @@
 #include "t_trade.h"
 #include "t_audio.h"
 #include "t_sndmap.h"
+#include "t_mine.h"
 #include "t_hud.h"
 #include "t_uistate.h"
 #include "t_ui.h"
@@ -5330,6 +5331,150 @@ static void test_audio(void)
     free(a);
 }
 
+// --- Добыча руды: кирка, удары, что выпадает ---------------------------------
+//  Механика новая, и всё в ней — числа: сколько держит жила, сколько кирка,
+//  что происходит, когда ломается инструмент. Это проверяется без GPU, и
+//  именно это игрок почувствует руками: «руда не бесконечна, кирка тоже».
+static void test_mine(void)
+{
+    fprintf(stderr, "\n[добыча: кирка и жила]\n");
+
+    // ---- 1. Полная жила и полная кирка ----------------------------------
+    {
+        TMine m;
+        tmine_init(&m);
+
+        CHECK(m.vein_hp == TMINE_VEIN_HP);
+        CHECK(m.pick_hp == TMINE_PICK_HP);
+        CHECK(!m.vein_spent);
+        CHECK(tmine_can_mine(&m));
+        CHECK(tmine_vein_left(&m) == TMINE_VEIN_HP);
+    }
+
+    // ---- 2. Жила вырабатывается ровно за TMINE_VEIN_HP ударов -----------
+    {
+        TMine m;
+        tmine_init(&m);
+
+        int hits = 0;
+        TMineResult r = TMINE_HIT_NOTHING;
+
+        for (int i = 0; i < TMINE_VEIN_HP; i++)
+        {
+            r = tmine_strike(&m);
+            hits++;
+
+            if (i < TMINE_VEIN_HP - 1) CHECK(r == TMINE_HIT_ORE);
+        }
+
+        fprintf(stderr, "  жила: %d ударов, последний — %s\n", hits,
+                r == TMINE_HIT_VEIN_EMPTY ? "руда" : "НЕ РУДА");
+
+        CHECK(r == TMINE_HIT_VEIN_EMPTY);
+        CHECK(m.vein_spent);
+        CHECK(tmine_vein_left(&m) == 0);
+
+        // Кирка потратилась на столько же ударов.
+        CHECK(m.pick_hp == TMINE_PICK_HP - TMINE_VEIN_HP);
+
+        // Выработанную жилу не бьют: удара нет, счётчики не меняются.
+        int pick_before = m.pick_hp;
+        CHECK(tmine_strike(&m) == TMINE_HIT_NOTHING);
+        CHECK(m.pick_hp == pick_before);
+    }
+
+    // ---- 3. Кирка ломается и НЕ отдаёт руду ------------------------------
+    //  Это главное правило экономики: последний удар сломанной киркой не
+    //  приносит добычи. Иначе «кирка сломалась» было бы безобидным.
+    {
+        TMine m;
+        tmine_init(&m);
+
+        // Ставим кирку на 1 удар: следующий её сломает.
+        m.pick_hp = 1;
+
+        TMineResult r = tmine_strike(&m);
+
+        fprintf(stderr, "  кирка на 1 удар: %s\n",
+                r == TMINE_HIT_PICK_BROKE ? "сломалась" : "НЕ СЛОМАЛАСЬ");
+
+        CHECK(r == TMINE_HIT_PICK_BROKE);
+        CHECK(m.pick_hp == 0);
+        CHECK(!tmine_can_mine(&m));
+
+        // Жила при этом цела: руда не ушла, и её ещё можно добыть другой
+        // киркой.
+        CHECK(!m.vein_spent);
+        CHECK(tmine_vein_left(&m) == TMINE_VEIN_HP - 1);
+
+        // Сломанной киркой больше ничего не выбить, и второй раз она не
+        // «ломается» — просто удара нет.
+        CHECK(tmine_strike(&m) == TMINE_HIT_NOTHING);
+        CHECK(m.vein_hp == TMINE_VEIN_HP - 1);
+    }
+
+    // ---- 4. Порядок: кирка ломается раньше, чем отдаётся руда -----------
+    //  Если жила и кирка кончаются одним ударом, игрок остаётся ни с чем.
+    //  Это то же правило, что в пункте 3, но проверенное на границе.
+    {
+        TMine m;
+        tmine_init(&m);
+
+        m.vein_hp = 1;
+        m.pick_hp = 1;
+
+        CHECK(tmine_strike(&m) == TMINE_HIT_PICK_BROKE);
+        CHECK(m.vein_hp == 0);
+        CHECK(!m.vein_spent);          // руда не выдана
+
+        // И повторный удар ничего не меняет: кирки нет.
+        CHECK(tmine_strike(&m) == TMINE_HIT_NOTHING);
+    }
+
+    // ---- 5. Подписи для рамки: «выработано», а не «пусто» ---------------
+    {
+        TMine m;
+        tmine_init(&m);
+
+        char buf[48];
+
+        tmine_vein_text(&m, buf, sizeof(buf));
+        CHECK(strcmp(buf, "жила 6/6") == 0);
+
+        tmine_pick_text(&m, buf, sizeof(buf));
+        CHECK(strcmp(buf, "кирка 20/20") == 0);
+
+        // Выработали жилу целиком.
+        for (int i = 0; i < TMINE_VEIN_HP; i++) tmine_strike(&m);
+
+        tmine_vein_text(&m, buf, sizeof(buf));
+        fprintf(stderr, "  после выработки: «%s»\n", buf);
+        CHECK(strcmp(buf, "выработано") == 0);
+        CHECK(strstr(buf, "пусто") == NULL);    // это слово занято сундуком
+
+        // Сломали кирку.
+        m.pick_hp = 1;
+        TInterObject dummy = { 0 };   // ни к чему не привязано, просто рядом
+        (void)dummy;
+        TMine m2;
+        tmine_init(&m2);
+        m2.pick_hp = 1;
+        tmine_strike(&m2);
+
+        tmine_pick_text(&m2, buf, sizeof(buf));
+        CHECK(strcmp(buf, "кирка сломана") == 0);
+    }
+
+    // ---- 6. Кривые аргументы не роняют ----------------------------------
+    {
+        CHECK(tmine_strike(NULL) == TMINE_HIT_NOTHING);
+        CHECK(!tmine_can_mine(NULL));
+        CHECK(tmine_vein_left(NULL) == 0);
+        CHECK(tmine_vein_text(NULL, NULL, 0) == 0);
+        CHECK(tmine_pick_text(NULL, NULL, 0) == 0);
+    }
+}
+
 // --- Карта звуков: роль в игре → файл в чужом наборе -------------------------
 //  Игрок скачал готовый набор звуков (папку sound/ из HL2) и не хочет
 //  ничего переименовывать. Значит имена должны совпадать САМИ, а «что за
@@ -7161,6 +7306,7 @@ int main(void)
     test_audio();
     test_audio_step_set();
     test_sndmap();
+    test_mine();
     test_textures_custom();
     test_death_locks_world();
     test_frame_panel();
