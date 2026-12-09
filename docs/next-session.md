@@ -3,7 +3,7 @@
 Короткая записка, чтобы завтра не собирать контекст заново.
 Состояние: PR #1 **слит** в `main` (merge-коммит `cf76caa`). Работа идёт в
 ветке `arena/47c5ddd5-testengine`.
-`make check` → 3454/0, `make check-asan` → 0, `make syntax` → чисто,
+`make check` → 3500/0, `make check-asan` → 0, `make syntax` → чисто,
 `make map-check` → «карта актуальна».
 
 **С чего начинать новую сессию (порядок чтения — из `AGENTS.md`):**

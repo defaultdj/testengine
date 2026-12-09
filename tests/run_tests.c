@@ -34,6 +34,7 @@
 #include "t_audio.h"
 #include "t_sndmap.h"
 #include "t_mine.h"
+#include "t_char.h"
 #include "t_hud.h"
 #include "t_uistate.h"
 #include "t_ui.h"
@@ -6035,11 +6036,315 @@ static void test_map_reachable(void)
         CHECK(bad == 0);        // вот та самая ошибка игрока
     }
 
+    // ---- 5. Нет брашей, лежащих ЦЕЛИКОМ внутри других -------------------
+    //  Игрок увидел «пиксели пола бьются друг за друга». Причина: браши,
+    //  построенные внахлёст, дают две грани В ОДНОЙ ПЛОСКОСТИ, и видеокарта
+    //  каждый кадр выбирает, какую нарисовать.
+    //
+    //  Движок теперь отсекает спрятанные грани (t_world.c,
+    //  face_hidden_by_other), но лучше, чтобы лишних брашей не было вовсе:
+    //  отсечение лечит симптом, а лишний браш — это болезнь. Вложенный браш
+    //  не добавляет ни одной видимой грани, зато добавляет треугольники.
+    {
+        int nested = 0;
+
+        for (int a = 0; a < qm.brush_count; a++)
+        {
+            float ax0 = 1e30f, ax1 = -1e30f, ay0 = 1e30f, ay1 = -1e30f, az0 = 1e30f, az1 = -1e30f;
+
+            for (int f = 0; f < qm.brushes[a].face_count; f++)
+                for (int k = 0; k < 3; k++)
+                {
+                    const Vector3 *q = &qm.brushes[a].faces[f].p[k];
+                    if (q->x < ax0) ax0 = q->x;
+                    if (q->x > ax1) ax1 = q->x;
+                    if (q->y < ay0) ay0 = q->y;
+                    if (q->y > ay1) ay1 = q->y;
+                    if (q->z < az0) az0 = q->z;
+                    if (q->z > az1) az1 = q->z;
+                }
+
+            for (int b = 0; b < qm.brush_count; b++)
+            {
+                if (a == b) continue;
+
+                float bx0 = 1e30f, bx1 = -1e30f, by0 = 1e30f, by1 = -1e30f, bz0 = 1e30f, bz1 = -1e30f;
+
+                for (int f = 0; f < qm.brushes[b].face_count; f++)
+                    for (int k = 0; k < 3; k++)
+                    {
+                        const Vector3 *q = &qm.brushes[b].faces[f].p[k];
+                        if (q->x < bx0) bx0 = q->x;
+                        if (q->x > bx1) bx1 = q->x;
+                        if (q->y < by0) by0 = q->y;
+                        if (q->y > by1) by1 = q->y;
+                        if (q->z < bz0) bz0 = q->z;
+                        if (q->z > bz1) bz1 = q->z;
+                    }
+
+                //  НЕСТРОГО: браш, который лежит внутри другого или
+                //  совпадает с ним по границам, всё равно не добавляет ни
+                //  одной видимой грани. Первая версия проверяла строго, и
+                //  четыре лишних браша (порог под проёмом и два простенка)
+                //  проходили как «всё хорошо» — поймано инверсией.
+                if (ax0 >= bx0 && ax1 <= bx1 && ay0 >= by0 && ay1 <= by1 &&
+                    az0 >= bz0 && az1 <= bz1)
+                {
+                    nested++;
+                    fprintf(stderr, "  ВЛОЖЕН: браш %d внутри %d\n", a, b);
+                }
+            }
+        }
+
+        //  ---- 6. Отсечение спрятанных граней РАБОТАЕТ --------------------
+        //  Лечебная часть: грань, утонувшая в толще соседнего браша, в меш
+        //  не попадает. Счётчик проверяется отдельно от геометрии: если
+        //  отсечение однажды отключится, мерцание вернётся, а карта при
+        //  этом останется валидной.
+        int culled = tworld_culled_faces();
+
+        fprintf(stderr, "  брашей %d, вложенных %d, отсечено граней %d\n",
+                qm.brush_count, nested, culled);
+
+        CHECK(nested == 0);
+        CHECK(culled > 0);
+    }
+
     tworld_shutdown(&w);
     tqmap_free(&qm);
 }
 
-// --- Карта звуков: роль в игре// --- Карта звуков: роль в игре → файл в чужом наборе -------------------------
+// --- Окно персонажа: карточка, которую видно числами -----------------------
+//  Заказчик: «нет окна персонажа, сделать как сумку, пока примитивно».
+//
+//  Примитивно — это не «без тестов». Карточка почти целиком состоит из
+//  чисел, и там, где числа, там и проверка: полоски на границах, знак
+//  заражения, «нет инструмента» против «инструмент сломан», знак репутации.
+//  Рисование (линии и шрифт) тестами не проверяется — это честно записано.
+static void test_char_window(void)
+{
+    fprintf(stderr, "\n[окно персонажа: карточка]\n");
+
+    // ---- 1. Полоска здоровья на границах ---------------------------------
+    {
+        CHECK(tchar_health_fill(100, 100) == 1.0f);
+        CHECK(tchar_health_fill(0, 100) == 0.0f);
+        CHECK(tchar_health_fill(50, 100) == 0.5f);
+
+        // Больше максимума — не вылезаем за край поля.
+        CHECK(tchar_health_fill(140, 100) == 1.0f);
+
+        // Максимум неизвестен или ноль — не делим на ноль.
+        CHECK(tchar_health_fill(50, 0) == 0.0f);
+        CHECK(tchar_health_fill(50, -10) == 0.0f);
+    }
+
+    // ---- 2. Цвет по смыслу, а не «покрасивее» ----------------------------
+    //  Пороговое, а не градиентное: игрок различает «стало красным», а не
+    //  «на 3 % хуже». Проверяем, что красное — красное, и что у заражения
+    //  знак ОБРАТНЫЙ.
+    {
+        Color bad_health  = tchar_health_color(0.10f);
+        Color good_health = tchar_health_color(0.90f);
+
+        CHECK(bad_health.r > good_health.r);      // мало здоровья — краснее
+        CHECK(bad_health.g < good_health.g);
+
+        Color low_inf  = tchar_infection_color(0.05f);
+        Color high_inf = tchar_infection_color(0.85f);
+
+        CHECK(high_inf.r > low_inf.r);            // много заражения — краснее
+        CHECK(low_inf.g > high_inf.g);
+
+        fprintf(stderr, "  здоровье 10%%: r=%d, 90%%: r=%d; заражение 5%%: g=%d, 85%%: g=%d\n",
+                bad_health.r, good_health.r, low_inf.g, high_inf.g);
+    }
+
+    // ---- 3. Карточка собирается из данных -------------------------------
+    {
+        TCharInfo ci;
+        memset(&ci, 0, sizeof(ci));
+
+        snprintf(ci.name, sizeof(ci.name), "ШВЕЦ");
+        snprintf(ci.rank, sizeof(ci.rank), "каста неприкасаемых");
+        ci.health = 78; ci.health_max = 100;
+        ci.infection = 0.22f;
+        ci.wounds = 2;
+        ci.pus = 1.25f;
+        snprintf(ci.tool, sizeof(ci.tool), "кирка");
+        ci.tool_hp = 14; ci.tool_hp_max = 20;
+        ci.reputation = 3;
+        snprintf(ci.reputation_word, sizeof(ci.reputation_word), "свой");
+
+        snprintf(ci.skills[0].name, TCHAR_TEXT, "ДОБЫЧА");
+        ci.skills[0].level = 2; ci.skills[0].counter = 41;
+        ci.skill_count = 1;
+
+        TCharRow rows[TCHAR_ROWS];
+        int n = tchar_build_rows(&ci, rows, TCHAR_ROWS);
+
+        fprintf(stderr, "  строк в карточке: %d\n", n);
+        CHECK(n >= 8);        // личное дело, состояние, руки, навыки
+
+        // Ищем по подписи, а не по номеру строки: порядок может поменяться,
+        // и тест не должен падать от переноса раздела.
+        const TCharRow *health = NULL, *inf = NULL, *tool = NULL, *rep = NULL,
+                       *wounds = NULL, *skill = NULL, *name = NULL;
+
+        for (int i = 0; i < n; i++)
+        {
+            if (!strcmp(rows[i].label, "ЗДОРОВЬЕ")) health = &rows[i];
+            if (!strcmp(rows[i].label, "ЗАРАЖЕНИЕ")) inf = &rows[i];
+            if (!strcmp(rows[i].label, "ИНСТРУМЕНТ")) tool = &rows[i];
+            if (!strcmp(rows[i].label, "РЕПУТАЦИЯ")) rep = &rows[i];
+            if (!strcmp(rows[i].label, "РАНЫ")) wounds = &rows[i];
+            if (!strcmp(rows[i].label, "ДОБЫЧА")) skill = &rows[i];
+            if (!strcmp(rows[i].label, "ФАМИЛИЯ")) name = &rows[i];
+        }
+
+        CHECK(health && inf && tool && rep && wounds && skill && name);
+        if (!(health && inf && tool && rep && wounds && skill && name)) return;
+
+        // Здоровье — полоска с долей 0.78 и числом «78 / 100».
+        CHECK(health->kind == TCHAR_ROW_BAR);
+        CHECK(fabsf(health->fill - 0.78f) < 0.001f);
+        CHECK(strstr(health->value, "78") != NULL);
+
+        //  Заражение — в ПРОЦЕНТАХ, а не в долях: 0.22 читается как «22 %».
+        //  Проверять надо САМ процент, а не подстроку «22»: первая версия
+        //  теста искала «22» и находила её в «0.22» — то есть не проверяла
+        //  ничего. Поймано инверсией (доли вместо процентов проходили).
+        CHECK(inf->kind == TCHAR_ROW_BAR);
+        CHECK(strcmp(inf->value, "22 %") == 0);
+        CHECK(fabsf(inf->fill - 0.22f) < 0.001f);
+
+        // Инструмент: имя и прочность.
+        CHECK(strstr(tool->value, "кирка") != NULL);
+        CHECK(strstr(tool->value, "14") != NULL);
+        CHECK(strstr(tool->value, "20") != NULL);
+
+        // Раны — числом, репутация — со знаком.
+        CHECK(!strcmp(wounds->value, "2"));
+        CHECK(strstr(rep->value, "+3") != NULL);
+        CHECK(strstr(rep->value, "свой") != NULL);
+
+        // Навык: уровень и счётчик вместе.
+        CHECK(strstr(skill->value, "ур. 2") != NULL);
+        CHECK(strstr(skill->value, "41") != NULL);
+
+        CHECK(!strcmp(name->value, "ШВЕЦ"));
+    }
+
+    // ---- 4. «Нет инструмента» ≠ «инструмент сломан» ----------------------
+    //  Это разные вещи: сломанный чинят, отсутствующий ищут. Слить их в
+    //  одно «кирка 0/20» значило бы соврать игроку про то, что ему делать.
+    {
+        TCharInfo ci;
+        memset(&ci, 0, sizeof(ci));
+        ci.name[0] = 0;
+        ci.rank[0] = 0;
+        ci.health = 100; ci.health_max = 100;
+
+        TCharRow rows[TCHAR_ROWS];
+
+        // (а) инструмента нет вовсе
+        int n = tchar_build_rows(&ci, rows, TCHAR_ROWS);
+        (void)n;
+
+        const TCharRow *tool = NULL;
+        for (int i = 0; i < n; i++)
+            if (!strcmp(rows[i].label, "ИНСТРУМЕНТ")) tool = &rows[i];
+
+        CHECK(tool != NULL);
+        if (tool)
+        {
+            fprintf(stderr, "  без инструмента: «%s»\n", tool->value);
+            CHECK(!strcmp(tool->value, "нет"));
+            CHECK(tool->kind == TCHAR_ROW_TEXT);     // полоски нет — мерить нечего
+        }
+
+        // (б) инструмент есть, но сломан
+        ci.tool_hp_max = 20;
+        ci.tool_hp = 0;
+        snprintf(ci.tool, sizeof(ci.tool), "кирка");
+
+        n = tchar_build_rows(&ci, rows, TCHAR_ROWS);
+        tool = NULL;
+        for (int i = 0; i < n; i++)
+            if (!strcmp(rows[i].label, "ИНСТРУМЕНТ")) tool = &rows[i];
+
+        CHECK(tool != NULL);
+        if (tool)
+        {
+            fprintf(stderr, "  со сломанной киркой: «%s»\n", tool->value);
+            CHECK(strstr(tool->value, "сломан") != NULL);
+            CHECK(tool->fill == 0.0f);
+        }
+    }
+
+    // ---- 5. Отрицательная репутация видна -------------------------------
+    //  «0 не знают» и «-3 враг» — разные состояния; знак обязан быть.
+    {
+        TCharInfo ci;
+        memset(&ci, 0, sizeof(ci));
+        ci.health = 10; ci.health_max = 100;
+        ci.reputation = -3;
+        snprintf(ci.reputation_word, sizeof(ci.reputation_word), "враг");
+
+        TCharRow rows[TCHAR_ROWS];
+        int n = tchar_build_rows(&ci, rows, TCHAR_ROWS);
+
+        const TCharRow *rep = NULL;
+        for (int i = 0; i < n; i++)
+            if (!strcmp(rows[i].label, "РЕПУТАЦИЯ")) rep = &rows[i];
+
+        CHECK(rep != NULL);
+        if (rep)
+        {
+            fprintf(stderr, "  репутация: «%s»\n", rep->value);
+            CHECK(strstr(rep->value, "-3") != NULL);
+        }
+    }
+
+    // ---- 6. Пустые данные не роняют и не врут ---------------------------
+    {
+        TCharInfo ci;
+        memset(&ci, 0, sizeof(ci));
+
+        TCharRow rows[TCHAR_ROWS];
+
+        CHECK(tchar_build_rows(NULL, rows, TCHAR_ROWS) == 0);
+        CHECK(tchar_build_rows(&ci, NULL, TCHAR_ROWS) == 0);
+        CHECK(tchar_build_rows(&ci, rows, 0) == 0);
+
+        // Пустое имя — прочерк, а не пустая строка: пустота на карточке
+        // читается как «сломалось».
+        int n = tchar_build_rows(&ci, rows, 1);      // буфер на одну строку
+        CHECK(n == 1);                               // не переполняем
+    }
+
+    // ---- 7. Окно: открыть-закрыть-переключить ---------------------------
+    {
+        TChar ch;
+        tchar_init(&ch);
+
+        CHECK(!ch.open);
+
+        tchar_open(&ch);
+        CHECK(ch.open);
+
+        tchar_toggle(&ch);
+        CHECK(!ch.open);
+
+        tchar_toggle(&ch);
+        CHECK(ch.open);
+
+        tchar_close(&ch);
+        CHECK(!ch.open);
+    }
+}
+
+// --- Карта звуков: роль в игре → файл в чужом наборе -------------------------
 //  Игрок скачал готовый набор звуков (папку sound/ из HL2) и не хочет
 //  ничего переименовывать. Значит имена должны совпадать САМИ, а «что за
 //  что отвечает» — жить в таблице ролей. Здесь проверяется, что таблица
@@ -7874,6 +8179,7 @@ int main(void)
     test_mine();
     test_mine_interact();
     test_map_reachable();
+    test_char_window();
     test_textures_custom();
     test_death_locks_world();
     test_frame_panel();

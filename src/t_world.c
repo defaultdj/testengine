@@ -905,6 +905,115 @@ static int map_total_triangles(const TQMap *map)
     return total;
 }
 
+
+// -----------------------------------------------------------------------------
+//  Отсечение невидимых граней
+// -----------------------------------------------------------------------------
+//  Браши в TrenchBroom строят «на глаз», внахлёст: стена продолжается внутрь
+//  соседней, пол заходит под стену. Геометрию это не ломает, но в игре
+//  получается мерцание: две грани лежат В ОДНОЙ ПЛОСКОСТИ (например, торец
+//  пола и внутренняя грань стены на том же y), и видеокарта каждый кадр
+//  выбирает, какую из них нарисовать. Глазом это «пиксели пола бьются друг
+//  за друга».
+//
+//  Лечится тем же, чем это лечит TrenchBroom: грань не рисуется, если она
+//  внутри другого браша. Проверяем не «касается», а «центр грани СТРОГО
+//  внутри» (запас 0.5 единицы карты = 1 см): грань, лежащая точно на
+//  поверхности соседа, остаётся видимой, а спрятанная в его толще — уходит.
+//
+//  Заодно это дешевле для видеокарты: у 47 брашей пропадает заметная часть
+//  треугольников, которые всё равно были закрыты.
+static bool face_inside_brush(const TQFace *f, const TQBrush *br, float eps)
+{
+    // Центр треугольника — точка, про которую спрашиваем «внутри?».
+    Vector3 c = {
+        (f->p[0].x + f->p[1].x + f->p[2].x)/3.0f,
+        (f->p[0].y + f->p[1].y + f->p[2].y)/3.0f,
+        (f->p[0].z + f->p[1].z + f->p[2].z)/3.0f
+    };
+
+    //  СОГЛАШЕНИЕ О ЗНАКАХ. Плоскость браша строится как cross(p2-p1, p3-p1),
+    //  и у брашей, записанных «как в TrenchBroom», эта нормаль смотрит
+    //  ВНУТРЬ объёма. Значит точка внутри, когда dot(n, p) - d >= 0, а не
+    //  наоборот.
+    //
+    //  Первая версия этой функции считала наоборот (dot-d <= 0). Она
+    //  компилировалась, работала и возвращала «снаружи» для любой точки —
+    //  то есть отсечения не было ВООБЩЕ, а мерцание оставалось. Поймано
+    //  счётчиком отсечённых граней, а не глазами.
+    for (int i = 0; i < br->face_count; i++)
+    {
+        const TQFace *g = &br->faces[i];
+
+        Vector3 e1 = { g->p[1].x - g->p[0].x, g->p[1].y - g->p[0].y, g->p[1].z - g->p[0].z };
+        Vector3 e2 = { g->p[2].x - g->p[0].x, g->p[2].y - g->p[0].y, g->p[2].z - g->p[0].z };
+
+        Vector3 n = { e1.y*e2.z - e1.z*e2.y, e1.z*e2.x - e1.x*e2.z, e1.x*e2.y - e1.y*e2.x };
+
+        float len = sqrtf(n.x*n.x + n.y*n.y + n.z*n.z);
+        if (len < 1e-6f) continue;      // вырожденная плоскость
+
+        n.x /= len; n.y /= len; n.z /= len;
+
+        float d = n.x*g->p[0].x + n.y*g->p[0].y + n.z*g->p[0].z;
+        float side = n.x*c.x + n.y*c.y + n.z*c.z - d;
+
+        //  Точка должна быть глубже поверхности хотя бы на eps: грань,
+        //  лежащая точно НА поверхности соседа (стена стыкуется с полом),
+        //  обязана остаться видимой.
+        if (side < eps) return false;
+    }
+
+    return true;
+}
+
+//  Есть ли у браша f «закрывающий» сосед: другой браш, в толще которого
+//  лежит центр грани. Свои же грани браша не считаются — иначе у любого
+//  выпуклого объёма «внутренняя» сторона съела бы сама себя.
+//  Сколько граней отсечено за последнюю сборку мира. Обнуляется в начале
+//  tworld_build_from_map: счётчик на процесс, как и весь этот модуль.
+static int g_culled_faces = 0;
+
+int tworld_culled_faces(void) { return g_culled_faces; }
+
+static bool face_hidden_by_other(const TQMap *map, int self, const TQFace *f)
+{
+    for (int b = 0; b < map->brush_count; b++)
+    {
+        if (b == self) continue;
+
+        const TQBrush *br = &map->brushes[b];
+
+        // Быстрый отсев: центр грани должен попадать в габарит браша.
+        float cx = (f->p[0].x + f->p[1].x + f->p[2].x)/3.0f;
+        float cy = (f->p[0].y + f->p[1].y + f->p[2].y)/3.0f;
+        float cz = (f->p[0].z + f->p[1].z + f->p[2].z)/3.0f;
+
+        float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f, minz = 1e30f, maxz = -1e30f;
+
+        for (int i = 0; i < br->face_count; i++)
+        {
+            for (int k = 0; k < 3; k++)
+            {
+                const Vector3 *q = &br->faces[i].p[k];
+                if (q->x < minx) minx = q->x;
+                if (q->x > maxx) maxx = q->x;
+                if (q->y < miny) miny = q->y;
+                if (q->y > maxy) maxy = q->y;
+                if (q->z < minz) minz = q->z;
+                if (q->z > maxz) maxz = q->z;
+            }
+        }
+
+        if (cx < minx || cx > maxx || cy < miny || cy > maxy || cz < minz || cz > maxz)
+            continue;
+
+        if (face_inside_brush(f, br, 0.5f)) return true;
+    }
+
+    return false;
+}
+
 bool tworld_build_from_map(TWorld *world, const TQMap *map,
                            const TTextureBank *bank, TRenderState *rs,
                            const char *asset_dir, bool hi_def,
@@ -912,6 +1021,8 @@ bool tworld_build_from_map(TWorld *world, const TQMap *map,
 {
     if (!world || !map) return false;
     memset(world, 0, sizeof(*world));
+
+    g_culled_faces = 0;      // считаем отсечение для ЭТОЙ сборки
 
     if (start_pos) *start_pos = (Vector3){ 0.0f, 0.0f, 0.0f };
     if (start_yaw) *start_yaw = 0.0f;
@@ -1124,9 +1235,16 @@ bool tworld_build_from_map(TWorld *world, const TQMap *map,
             TQBrush sub;
             memset(&sub, 0, sizeof(sub));
 
+            //  Грань, спрятанная в толще соседнего браша, не попадает в меш:
+            //  иначе она мерцает с той гранью, что лежит в той же плоскости
+            //  (тот самый баг «пиксели пола бьются»).
             for (int f = 0; f < br->face_count; f++)
-                if (!strcmp(br->faces[f].material, mat_names[m]))
-                    sub.faces[sub.face_count++] = br->faces[f];
+            {
+                if (strcmp(br->faces[f].material, mat_names[m])) continue;
+                if (face_hidden_by_other(map, b, &br->faces[f])) { g_culled_faces++; continue; }
+
+                sub.faces[sub.face_count++] = br->faces[f];
+            }
 
             // Меньше четырёх плоскостей не образуют замкнутый объём
             if (sub.face_count < 4) continue;

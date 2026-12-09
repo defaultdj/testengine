@@ -31,6 +31,7 @@
 #include "t_npc.h"
 #include "t_dialog.h"
 #include "t_inventory.h"
+#include "t_char.h"
 #include "t_health.h"
 #include "t_trade.h"
 #include "t_audio.h"
@@ -86,6 +87,10 @@ typedef struct TEngine {
     // Здоровье, раны и гной. Боя пока нет, поэтому урон берётся только
     // из предметов (мухомор, белладонна) — механику уже можно проверить.
     THealth     health;
+
+    // Окно персонажа: карточка в стиле сумки. Отдельная структура, потому
+    // что данные для неё собираются из трёх мест (здоровье, кирка, репутация).
+    TChar       charwin;
     int         ignore_mouse_frames;   // сколько кадров не читать мышь (после захвата)
     Camera3D    freecam;
     bool        dead;             // смерть окончательная: ходить и открывать
@@ -729,6 +734,7 @@ static bool engine_init(TEngine *e)
     //  "prop_cabinet", "item_note". Так их можно расставить мышкой в
     //  TrenchBroom и увидеть в игре без правки кода.
     tinter_init(&e->interact);
+    tchar_init(&e->charwin);   // карточка персонажа: закрыта, окно по центру
 
     // Путь для запоминания положения окон — ПОСЛЕ tinter_init: тот делает
     // memset всей структуры, и выставленный раньше путь обнулялся, поэтому
@@ -1233,6 +1239,18 @@ static void handle_input(TEngine *e)
         return;
     }
 
+    // ---- Окно персонажа ------------------------------------------------------
+    //  Карточка не мешает игре: её можно открыть и закрыть, камера при этом
+    //  крутится как обычно. Это справочник, а не пауза.
+    if (e->charwin.open)
+    {
+        tchar_input(&e->charwin, NULL);
+        return;
+    }
+
+    if (IsKeyPressed(KEY_C) && !e->freelook && !e->paused && !e->interact.bag.open)
+        tchar_toggle(&e->charwin);
+
     // ---- Сумка ---------------------------------------------------------------
     //  I (или Tab) открывает экран с сеткой. Пока сумка открыта, камера не
     //  крутится, а стрелки/WASD листают клетки.
@@ -1595,6 +1613,71 @@ static void update_freecam(TEngine *e, float dt)
         e->freecam.target = Vector3Add(e->freecam.position, d);
     }
 }
+
+// -----------------------------------------------------------------------------
+//  Данные для карточки персонажа
+// -----------------------------------------------------------------------------
+//  Единственное место, где три источника сходятся в одно: здоровье
+//  (t_health), инструмент (t_interact::pick плюс то, что лежит в мешке) и
+//  репутация. Карточка их только печатает.
+//
+//  Почему не «просто передать e»: у карточки не должно быть доступа к
+//  движку. Иначе через месяц она начнёт читать что-нибудь ещё, и проверить
+//  её без окна станет нельзя.
+static void build_char_info(TEngine *e, TCharInfo *ci)
+{
+    if (!e || !ci) return;
+
+    memset(ci, 0, sizeof(*ci));
+
+    //  Фамилия и сословие — из словаря мира («Город-Ткань»): игрок Швец,
+    //  каста неприкасаемых. Пока это константы, потом придут из пролога.
+    snprintf(ci->name, sizeof(ci->name), "ШВЕЦ");
+    snprintf(ci->rank, sizeof(ci->rank), "каста неприкасаемых");
+
+    ci->health     = (int)(e->health.hp + 0.5f);
+    ci->health_max = (int)(e->health.hp_max + 0.5f);
+    ci->wounds     = e->health.wounds;
+
+    //  Заражение пока считаем из гноя: грязь в ранах — это и есть то, что
+    //  игрок видит как «загнивает». Позже появится отдельный счётчик.
+    float dirt = thealth_dirt_total(&e->health);
+    ci->infection = (e->health.wounds > 0)
+                  ? dirt/(float)e->health.wounds : 0.0f;
+    ci->pus = dirt;
+
+    //  Инструмент: кирка одна на игрока (TPick), но показываем её только
+    //  если она есть в мешке. Иначе карточка обещала бы инструмент,
+    //  которого нет: прочность живёт в pick и переживает выброс вещи.
+    int picks = tinter_count(&e->interact, "кирка");
+
+    if (picks > 0)
+    {
+        snprintf(ci->tool, sizeof(ci->tool), "кирка");
+        ci->tool_hp     = e->interact.pick.hp;
+        ci->tool_hp_max = TMINE_PICK_HP;
+    }
+
+    ci->reputation = (int)(e->health.reputation + 0.5f);
+    snprintf(ci->reputation_word, sizeof(ci->reputation_word), "%s",
+             tinter_mood_word(e->health.reputation));
+
+    //  Навыки: пока два честных счётчика — сколько ударов киркой и сколько
+    //  раз сорвал траву. Уровень растёт по порогам, и это единственная
+    //  «прокачка» в игре, которая действительно работает.
+    {
+        TCharSkill *sk = &ci->skills[ci->skill_count++];
+        snprintf(sk->name, sizeof(sk->name), "ДОБЫЧА");
+        sk->counter = e->interact.mine_count;
+        sk->level = 1 + sk->counter/20;
+
+        TCharSkill *sk2 = &ci->skills[ci->skill_count++];
+        snprintf(sk2->name, sizeof(sk2->name), "ТРАВНИК");
+        sk2->counter = e->interact.pluck_count;
+        sk2->level = 1 + sk2->counter/10;
+    }
+}
+
 
 static void engine_frame(TEngine *e)
 {
@@ -2220,6 +2303,16 @@ static void engine_frame(TEngine *e)
     // Сумка рисуется последней: она затемняет игру и лежит поверх всего.
     if (e->interact.bag.open)
         tinv_draw(&e->interact.bag);
+
+    //  Карточка персонажа — тоже поверх: она открывается ПОВЕРХ сумки и
+    //  нарочно не гасит её, чтобы можно было смотреть в оба окна сразу
+    //  (так игрок и сравнивает: «кирка сломана — что в мешке»).
+    if (e->charwin.open)
+    {
+        TCharInfo ci;
+        build_char_info(e, &ci);
+        tchar_draw(&e->charwin, &ci);
+    }
 
     // Полоска здоровья: показывается как событие — при уроне, лечении,
     // начале гноя или заживления, потом тает.
