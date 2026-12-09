@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **21254** строк кода (`src/*.c`), **4154** строк в заголовках, **7673** строк тестов.
+Объём: **21253** строк кода (`src/*.c`), **4285** строк в заголовках, **7673** строк тестов.
 
 ---
 
@@ -27,7 +27,7 @@
 | `t_health` | 431 | здоровье, раны и заражение | `t_hud`, `t_log` |
 | `t_herb` | 705 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
 | `t_hud` | 1204 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
-| `t_interact` | 3040 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
+| `t_interact` | 3039 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
 | `t_inventory` | 2082 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
 | `t_jason` | 437 | маленький JSON-парсер для сцен и сохранений | — |
 | `t_level` | 220 | карта уровня (сетка клеток) | `t_log` |
@@ -283,22 +283,22 @@ bool tinter_los_blocked(Vector3 eye, Vector3 target, const TLevel *lvl);   // t_
 void tinter_set_level(const TLevel *lvl);   // t_interact.h:634
 void tinter_set_world(const TWorld *world);   // t_interact.h:637
 void tinter_set_npc_line(TInteract *in, const char *text);   // t_interact.h:682
-void tinter_start_pluck(TInteract *in, int idx);   // t_interact.h:687
-int tinter_pluck_index(const TInteract *in);   // t_interact.h:690
-float tinter_pluck_progress(const TInteract *in);   // t_interact.h:691
-bool tinter_unavailable_reason(const TInterObject *o, char *out, int cap);   // t_interact.h:696
-bool tinter_unavailable_reason_pick(const TInterObject *o, const TPick *pick, char *out, int cap);   // t_interact.h:702
-void tinter_draw(const TInteract *in, Vector3 player_pos);   // t_interact.h:709
-void tinter_people_update(TInteract *in, TNpcSet *set, Vector3 player_pos, float dt);   // t_interact.h:721
-float tinter_face_angle(int index);   // t_interact.h:726
-bool tinter_face_known(int index);   // t_interact.h:727
-void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, float dt, Camera3D cam);   // t_interact.h:729
-void tinter_draw_hud(const TInteract *in);   // t_interact.h:737
-void tinter_set_npc_set(const TNpcSet *set);   // t_interact.h:746
-int tinter_frame_target_index(const TInteract *in);   // t_interact.h:752
-void tinter_draw_focus_frame(const TInteract *in, Camera3D cam);   // t_interact.h:754
-void tinter_draw_pickup_fx(const TInteract *in, Camera3D cam);   // t_interact.h:757
-void tinter_draw_sliders(const TInteract *in);   // t_interact.h:760
+void tinter_start_pluck(TInteract *in, int idx);   // t_interact.h:818
+int tinter_pluck_index(const TInteract *in);   // t_interact.h:821
+float tinter_pluck_progress(const TInteract *in);   // t_interact.h:822
+bool tinter_unavailable_reason(const TInterObject *o, char *out, int cap);   // t_interact.h:827
+bool tinter_unavailable_reason_pick(const TInterObject *o, const TPick *pick, char *out, int cap);   // t_interact.h:833
+void tinter_draw(const TInteract *in, Vector3 player_pos);   // t_interact.h:840
+void tinter_people_update(TInteract *in, TNpcSet *set, Vector3 player_pos, float dt);   // t_interact.h:852
+float tinter_face_angle(int index);   // t_interact.h:857
+bool tinter_face_known(int index);   // t_interact.h:858
+void tinter_draw_people(const TInteract *in, TNpcSet *set, Vector3 player_pos, float dt, Camera3D cam);   // t_interact.h:860
+void tinter_draw_hud(const TInteract *in);   // t_interact.h:868
+void tinter_set_npc_set(const TNpcSet *set);   // t_interact.h:877
+int tinter_frame_target_index(const TInteract *in);   // t_interact.h:883
+void tinter_draw_focus_frame(const TInteract *in, Camera3D cam);   // t_interact.h:885
+void tinter_draw_pickup_fx(const TInteract *in, Camera3D cam);   // t_interact.h:888
+void tinter_draw_sliders(const TInteract *in);   // t_interact.h:891
 ```
 
 ### `t_inventory.h` — сумка: отдельное окно «как в Windows 95, но мрачное»
