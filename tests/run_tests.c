@@ -45,6 +45,7 @@ int main(void)
     test_death_locks_world();
     test_frame_panel();
     test_frame_lock();
+    test_ui_window();
     test_engine_boot();
 
     // Отпускаем всё, что накопила заглушка raylib (сохранённые меши и

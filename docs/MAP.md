@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **22286** строк кода (`src/*.c`), **4583** строк в заголовках, **8550** строк тестов.
+Объём: **22356** строк кода (`src/*.c`), **4593** строк в заголовках, **8630** строк тестов.
 
 ---
 
@@ -31,7 +31,7 @@
 | `t_frame` | 697 | 2D-рамка выделения объекта в прицеле | `t_npc`, `t_hud` |
 | `t_health` | 431 | здоровье, раны и заражение | `t_hud`, `t_log` |
 | `t_herb` | 705 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
-| `t_hud` | 1365 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
+| `t_hud` | 1417 | экранный интерфейс: отладка, подсказки, консоль | `t_ui`, `t_log` |
 | `t_input` | 619 | ввод игрока: клавиши, мышь, свободная камера, снимок | `t_engine`, `t_log`, `t_hud` |
 | `t_interact` | 1181 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log` |
 | `t_interdraw` | 363 | пиксели объектов, HUD, летящие предметы и слайдеры | `t_interact`, `t_frame`, `t_hud`, `t_herb`, `t_math` |
@@ -57,7 +57,7 @@
 | `t_sndmap` | 402 | карта звуков: роль в игре → файлы на диске | `t_log` |
 | `t_textures` | 713 | процедурные текстуры и загрузка своих | `t_math`, `t_log` |
 | `t_trade` | 488 | торговля: прилавок, покупка, продажа | `t_hud`, `t_log` |
-| `t_ui` | 388 | виджеты в духе Windows 95, но мрачные | `t_hud`, `t_log` |
+| `t_ui` | 406 | виджеты в духе Windows 95, но мрачные | `t_hud`, `t_log` |
 | `t_uistate` | 193 | где на экране стоят окна (запоминается между запусками) | `t_jason`, `t_log` |
 | `t_world` | 1464 | геометрия уровня: стены, пол, потолок, факелы | `t_math`, `t_log` |
 
@@ -641,8 +641,9 @@ void tui_text_embossed(const char *text, Vector2 pos, float size, Color color); 
 TUiTextFit tui_measure_wrapped(const char *text, float size, float gap, float max_w);   // t_ui.h:71
 float tui_text_wrapped(const char *text, Vector2 pos, float size, float gap, float max_w, Color color, int max_lines);   // t_ui.h:75
 TUiWindow tui_window(Rectangle frame, const char *title, bool close_box);   // t_ui.h:89
-bool tui_close_clicked(TUiWindow w);   // t_ui.h:92
-void tui_close_hover(TUiWindow w);   // t_ui.h:95
+TUiWindow tui_window_layout(Rectangle frame, bool close_box);   // t_ui.h:99
+bool tui_close_clicked(TUiWindow w);   // t_ui.h:102
+void tui_close_hover(TUiWindow w);   // t_ui.h:105
 ```
 
 ### `t_uistate.h` — где на экране стоят окна (запоминается между запусками)
@@ -682,7 +683,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:147
 ## 3. Тесты
 
 Проверки разъехались по `tests/test_*.c` (один файл — один блок),
-запускает их `tests/run_tests.c`. Всего проверок: **1578**.
+запускает их `tests/run_tests.c`. Всего проверок: **1596**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, а строку — в своём файле.
@@ -720,6 +721,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:147
 | `[смерть: ввод заблокирован]` | `test_death_locks_world()` | `tests/test_frame.c` | 9–211 | 47 |
 | `[рамка: панель и укрытие]` | `test_frame_panel()` | `tests/test_frame.c` | 228–1118 | 130 |
 | `[рамка: захват цели]` | `test_frame_lock()` | `tests/test_frame.c` | 1134–1220 | 19 |
+| `[интерфейс: геометрия окна 95-й]` | `test_ui_window()` | `tests/test_ui.c` | 23–78 | 18 |
 | `[движок: запуск и кадры]` | `test_engine_boot()` | `tests/test_boot.c` | 9–16 | 1 |
 
 Самый большой раздел — `[звук]` (421 проверок).

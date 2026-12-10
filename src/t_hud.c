@@ -2,6 +2,7 @@
 //  t_hud.c
 // =============================================================================
 #include "t_hud.h"
+#include "t_ui.h"
 #include "t_log.h"
 
 #include <stdarg.h>
@@ -260,12 +261,19 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
 
+    //  Весь HUD — окна «мрачной 95-й» из t_ui: фаска, полоса заголовка,
+    //  утопленное поле под текст. Раньше это были плоские чёрные плашки,
+    //  и они не читались как интерфейс рядом с сумкой, которая уже была
+    //  сделана окном. Теперь один стиль на всё.
+    const float title_h = 22.0f;
+    const float body_pad = 8.0f;    // отступ тела от фаски окна
+    const float text_pad = 6.0f;    // отступ текста внутри утопленного поля
+
     // --- Статистика слева сверху ---------------------------------------------
     if (hud->show_stats && stats_text)
     {
         const float size = 18.0f;
         const float line_h = 21.0f;
-        const float pad = 10.0f;
 
         int lines = 1;
         for (const char *p = stats_text; *p; p++) if (*p == '\n') lines++;
@@ -292,17 +300,26 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
             }
         }
 
-        DrawRectangle(0, 0, (int)(box_w + pad*2.0f), (int)(lines*line_h + pad*1.4f), HUD_BG);
+        Rectangle frame = {
+            8.0f, 8.0f,
+            box_w + text_pad*2.0f + body_pad*2.0f,
+            title_h + body_pad*2.0f + text_pad*2.0f + lines*line_h
+        };
+
+        TUiWindow win = tui_window(frame, "СОСТОЯНИЕ", false);
+        tui_sunken(win.body);
 
         char line[512];
         int n = 0;
-        float y = pad*0.7f;
+        float y = win.body.y + text_pad;
         for (const char *p = stats_text; ; p++)
         {
             if (*p == '\n' || *p == '\0')
             {
                 line[n] = '\0';
-                if (n > 0) draw_text_shadow(hud->font_small, line, (Vector2){ pad, y }, size, HUD_DIM);
+                if (n > 0) draw_text_shadow(hud->font_small, line,
+                                            (Vector2){ win.body.x + text_pad, y },
+                                            size, HUD_TEXT);
                 n = 0;
                 y += line_h;
                 if (*p == '\0') break;
@@ -342,59 +359,89 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
         };
 
         const int lines = (int)(sizeof(help)/sizeof(help[0]));
-        const int h = 24*lines + 28;
-        const int w = 600;
-        int x = (sw - w)/2;
-        int y = sh - h - 40;
+        const float line_h = 24.0f;
+        const float w = 620.0f;
+        const float h = title_h + body_pad*2.0f + text_pad*2.0f + lines*line_h;
 
-        DrawRectangle(x, y, w, h, HUD_BG);
-        DrawRectangleLines(x, y, w, h, (Color){ 90, 84, 70, 160 });
+        float x = (sw - w)*0.5f;
+        float y = sh - h - 30.0f;
+        if (y < 8.0f) y = 8.0f;
+
+        TUiWindow win = tui_window((Rectangle){ x, y, w, h }, "УПРАВЛЕНИЕ", false);
+        tui_sunken(win.body);
 
         for (int i = 0; i < lines; i++)
         {
-            draw_text_shadow(hud->font_small, help[i], (Vector2){ (float)x + 16.0f, (float)y + 14.0f + i*24.0f }, 18.0f, HUD_TEXT);
+            draw_text_shadow(hud->font_small, help[i],
+                             (Vector2){ win.body.x + text_pad,
+                                        win.body.y + text_pad + i*line_h },
+                             18.0f, HUD_TEXT);
         }
     }
 
     // --- Пауза ----------------------------------------------------------------
     if (paused)
     {
-        const char *t = "ПАУЗА";
-        Vector2 m = MeasureTextEx(hud->font_big, t, 34.0f, 2.0f);
-        draw_text_shadow(hud->font_big, t, (Vector2){ (sw - m.x)*0.5f, sh*0.42f }, 34.0f, HUD_ACCENT);
+        const float w = 320.0f;
+        const float h = title_h + body_pad*2.0f + 70.0f;
 
-        const char *t2 = "F3 — продолжить";
-        Vector2 m2 = MeasureTextEx(hud->font_small, t2, 18.0f, 1.0f);
-        draw_text_shadow(hud->font_small, t2, (Vector2){ (sw - m2.x)*0.5f, sh*0.42f + 44.0f }, 18.0f, HUD_DIM);
+        Rectangle frame = { (sw - w)*0.5f, sh*0.40f, w, h };
+        TUiWindow win = tui_window(frame, "ПАУЗА", false);
+        tui_sunken(win.body);
+
+        tui_text_center("игра остановлена",
+                        (Rectangle){ win.body.x, win.body.y + 8.0f,
+                                     win.body.width, 24.0f },
+                        16.0f, HUD_TEXT);
+
+        tui_text_center("F3 — продолжить",
+                        (Rectangle){ win.body.x, win.body.y + 38.0f,
+                                     win.body.width, 24.0f },
+                        16.0f, HUD_ACCENT);
     }
 
     // --- Всплывающее сообщение -------------------------------------------------
     if (hud->message_timer > 0.0f && hud->message[0])
     {
         float alpha = hud->message_timer > 2.0f ? 1.0f : hud->message_timer*0.5f;
-        Color c = Fade(HUD_ACCENT, alpha);
 
         Vector2 m = MeasureTextEx(hud->font_small, hud->message, 18.0f, 1.0f);
         float x = (sw - m.x)*0.5f;
-        float y = sh - 72.0f;
+        float y = sh - 80.0f;
 
-        DrawRectangle((int)(x - 12), (int)(y - 8), (int)(m.x + 24), 34, Fade(HUD_BG, alpha));
-        draw_text_shadow(hud->font_small, hud->message, (Vector2){ x, y }, 18.0f, c);
+        Rectangle box = { x - 14.0f, y - 8.0f, m.x + 28.0f, 34.0f };
+        tui_raised(box);
+
+        //  Затухание: 95-я не умеет полупрозрачных фасок, поэтому гасим
+        //  окно тёмной вуалью ДО текста — он гаснет отдельно и остаётся
+        //  читаемым до конца.
+        if (alpha < 1.0f)
+        {
+            DrawRectangleRec(box, (Color){ 0, 0, 0,
+                              (unsigned char)((1.0f - alpha)*255.0f) });
+        }
+
+        draw_text_shadow(hud->font_small, hud->message,
+                         (Vector2){ x, y }, 18.0f, Fade(HUD_ACCENT, alpha));
     }
 
     // --- Консоль ---------------------------------------------------------------
     if (hud->console_open)
     {
-        const int h = 26*10 + 20;
-        int y = sh - h;
+        const float line_h = 26.0f;
+        const float h = title_h + body_pad*2.0f + text_pad*2.0f + 10.0f*line_h;
+        float y = sh - h;
 
-        DrawRectangle(0, y, sw, h, (Color){ 8, 8, 10, 225 });
-        DrawRectangle(0, y, sw, 2, (Color){ 90, 84, 70, 200 });
+        TUiWindow win = tui_window((Rectangle){ 0.0f, y, (float)sw, h },
+                                   "КОНСОЛЬ", false);
+        tui_sunken(win.body);
 
         for (int i = 0; i < hud->console_lines; i++)
         {
             draw_text_shadow(hud->font_small, hud->console_log[i],
-                             (Vector2){ 12.0f, (float)y + 12.0f + i*26.0f }, 18.0f, HUD_TEXT);
+                             (Vector2){ win.body.x + text_pad,
+                                        win.body.y + text_pad + i*line_h },
+                             18.0f, HUD_TEXT);
         }
     }
 }
@@ -417,22 +464,27 @@ void thud_draw_bag_panel(const char **lines, int count)
         if (m.x > w) w = m.x;
     }
 
-    float line_h = 22.0f;
-    float box_w = w + 28.0f;
-    float box_h = (float)count*line_h + 34.0f;
+    const float line_h = 22.0f;
+    const float text_pad = 6.0f;
+    const float box_w = w + text_pad*2.0f + 8.0f;
+    const float box_h = 22.0f + 8.0f + text_pad*2.0f + count*line_h;
     float x = (float)sw - box_w - 18.0f;
     float y = 18.0f;
 
     if (y + box_h > (float)sh*0.6f) return;   // не лезем на половину экрана
 
-    DrawRectangle((int)x, (int)y, (int)box_w, (int)box_h, (Color){ 14, 13, 16, 170 });
-    DrawRectangleLines((int)x, (int)y, (int)box_w, (int)box_h, (Color){ 110, 100, 76, 200 });
-
-    draw_text_shadow(font, "сумка", (Vector2){ x + 12.0f, y + 8.0f }, 18.0f, (Color){ 214, 168, 88, 255 });
+    //  Та же «мрачная 95-я», что у сумки: панель — окно с заголовком,
+    //  строки лежат в утопленном поле. Раньше это была плоская плашка
+    //  с надписью «сумка», и рядом с настоящим окном сумки она выглядела
+    //  как обрывок другого интерфейса.
+    TUiWindow win = tui_window((Rectangle){ x, y, box_w, box_h }, "СУМКА", false);
+    tui_sunken(win.body);
 
     for (int i = 0; i < count; i++)
     {
-        draw_text_shadow(font, lines[i], (Vector2){ x + 12.0f, y + 30.0f + (float)i*line_h },
+        draw_text_shadow(font, lines[i],
+                         (Vector2){ win.body.x + text_pad,
+                                    win.body.y + text_pad + (float)i*line_h },
                          18.0f, (Color){ 226, 214, 186, 255 });
     }
 }

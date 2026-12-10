@@ -1,0 +1,78 @@
+// =============================================================================
+//  tests/test_ui.c — геометрия окна «мрачной 95-й» без GPU
+// =============================================================================
+//  tui_window рисует, и проверить его тестом нельзя. Но размеры, которые
+//  он использует (заголовок, крестик, тело), считаются отдельно в
+//  tui_window_layout. Их и держим: если тело вылезет за окно или уйдёт
+//  в минус, HUD нарисует мусор — а тест этого не увидит без экрана.
+//
+//  Зачем это вообще понадобилось: панель состояния и справка теперь
+//  подстраиваются под текст, то есть размер окна заранее неизвестен.
+//  Ошибка в геометрии проявлялась бы только на нестандартном разрешении.
+// =============================================================================
+#include "test_common.h"
+
+static bool rect_inside(Rectangle inner, Rectangle outer)
+{
+    return inner.x >= outer.x - 0.01f
+        && inner.y >= outer.y - 0.01f
+        && inner.x + inner.width <= outer.x + outer.width + 0.01f
+        && inner.y + inner.height <= outer.y + outer.height + 0.01f;
+}
+
+void test_ui_window(void)
+{
+    fprintf(stderr, "\n[интерфейс: геометрия окна 95-й]\n");
+
+    // ---- Обычное окно с крестиком ----------------------------------------
+    {
+        Rectangle frame = { 100.0f, 50.0f, 300.0f, 200.0f };
+        TUiWindow w = tui_window_layout(frame, true);
+
+        CHECK(w.frame.x == frame.x && w.frame.y == frame.y);
+        CHECK(w.frame.width == frame.width && w.frame.height == frame.height);
+
+        CHECK(w.title.x == frame.x && w.title.y == frame.y);
+        CHECK(w.title.width == frame.width);
+        CHECK(w.title.height == 22.0f);
+
+        CHECK(w.close.width == 16.0f && w.close.height == 16.0f);
+        CHECK(rect_inside(w.close, w.title));
+
+        CHECK(rect_inside(w.body, frame));
+        CHECK(w.body.width > 0.0f && w.body.height > 0.0f);
+
+        // Тело начинается ниже заголовка, а не поверх него
+        CHECK(w.body.y >= w.title.y + w.title.height);
+    }
+
+    // ---- Без крестика ------------------------------------------------------
+    {
+        Rectangle frame = { 10.0f, 20.0f, 220.0f, 90.0f };
+        TUiWindow a = tui_window_layout(frame, true);
+        TUiWindow b = tui_window_layout(frame, false);
+
+        CHECK(b.close.width == 0.0f && b.close.height == 0.0f);
+
+        // Крестик не должен менять тело: окно с ним и без него одинаково
+        CHECK(b.body.x == a.body.x && b.body.y == a.body.y);
+        CHECK(b.body.width == a.body.width && b.body.height == a.body.height);
+    }
+
+    // ---- Крошечная рамка: ничего не уходит в минус -----------------------
+    {
+        Rectangle tiny = { 0.0f, 0.0f, 10.0f, 8.0f };
+        TUiWindow w = tui_window_layout(tiny, true);
+
+        CHECK(w.title.height <= tiny.height);
+        CHECK(w.body.width >= 0.0f && w.body.height >= 0.0f);
+        CHECK(w.close.width == 0.0f);   // крестик негде разместить
+
+        // Нулевая высота — вырожденный случай, но и он не должен
+        // давать отрицательное тело: DrawRectangle с минусом рисует мусор.
+        Rectangle flat = { 5.0f, 5.0f, 100.0f, 0.0f };
+        TUiWindow f = tui_window_layout(flat, false);
+        CHECK(f.title.height == 0.0f);
+        CHECK(f.body.height == 0.0f);
+    }
+}

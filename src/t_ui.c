@@ -119,19 +119,21 @@ void tui_text_embossed(const char *text, Vector2 pos, float size, Color color)
 // -----------------------------------------------------------------------------
 //  Окно
 // -----------------------------------------------------------------------------
-TUiWindow tui_window(Rectangle frame, const char *title, bool close_box)
+TUiWindow tui_window_layout(Rectangle frame, bool close_box)
 {
     TUiWindow w = { 0 };
     w.frame = frame;
 
     // Заголовок — 22 точки: ровно столько, чтобы влезло название и крестик.
-    w.title.x = frame.x;
-    w.title.y = frame.y;
-    w.title.width = frame.width;
-    w.title.height = 22.0f;
+    float title_h = 22.0f;
+    if (title_h > frame.height) title_h = frame.height;
+    if (title_h < 0.0f) title_h = 0.0f;
 
-    // Крестик в правом верхнем углу, с отступом 3 точки от края полосы
-    if (close_box)
+    w.title = (Rectangle){ frame.x, frame.y, frame.width, title_h };
+
+    // Крестик в правом верхнем углу, с отступом 3 точки от края полосы.
+    // В слишком узком/низком окне его негде разместить — не рисуем.
+    if (close_box && frame.width >= 24.0f && title_h >= 20.0f)
     {
         w.close.width = 16.0f;
         w.close.height = 16.0f;
@@ -141,9 +143,19 @@ TUiWindow tui_window(Rectangle frame, const char *title, bool close_box)
 
     // Тело — под заголовком, с отступом на фаску
     w.body.x = frame.x + 4.0f;
-    w.body.y = frame.y + w.title.height + 4.0f;
+    w.body.y = frame.y + title_h + 4.0f;
     w.body.width = frame.width - 8.0f;
-    w.body.height = frame.height - w.title.height - 8.0f;
+    w.body.height = frame.height - title_h - 8.0f;
+
+    if (w.body.width < 0.0f) w.body.width = 0.0f;
+    if (w.body.height < 0.0f) w.body.height = 0.0f;
+
+    return w;
+}
+
+TUiWindow tui_window(Rectangle frame, const char *title, bool close_box)
+{
+    TUiWindow w = tui_window_layout(frame, close_box);
 
     // --- Отправка окна ---
     tui_raised(frame);
@@ -152,17 +164,23 @@ TUiWindow tui_window(Rectangle frame, const char *title, bool close_box)
     Rectangle t = w.title;
     t.x += 3.0f; t.y += 3.0f;
     t.width -= 6.0f; t.height -= 4.0f;
-    DrawRectangleRec(t, g_theme.title);
+    if (t.width < 0.0f) t.width = 0.0f;
+    if (t.height < 0.0f) t.height = 0.0f;
 
-    // Тёмная линия под полосой — она отделяет заголовок от содержимого
-    DrawRectangle((int)t.x, (int)(t.y + t.height), (int)t.width, 1, g_theme.deepest);
+    if (t.width > 0.0f && t.height > 0.0f)
+    {
+        DrawRectangleRec(t, g_theme.title);
 
-    tui_text(title ? title : "",
-             (Vector2){ t.x + 5.0f, t.y + (t.height - 14.0f)*0.5f },
-             14.0f, g_theme.title_text);
+        // Тёмная линия под полосой — она отделяет заголовок от содержимого
+        DrawRectangle((int)t.x, (int)(t.y + t.height), (int)t.width, 1, g_theme.deepest);
+
+        tui_text(title ? title : "",
+                 (Vector2){ t.x + 5.0f, t.y + (t.height - 14.0f)*0.5f },
+                 14.0f, g_theme.title_text);
+    }
 
     // --- Крестик ---
-    if (close_box)
+    if (w.close.width > 0.0f)
     {
         tui_raised(w.close);
 
