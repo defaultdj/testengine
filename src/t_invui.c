@@ -541,6 +541,7 @@ void tinv_ask_cancel(TInventory *inv)
     inv->ask_slot = -1;
     inv->ask_value = 1;
     inv->ask_dragging = false;
+    inv->ask_pressed = 0;
 }
 
 bool tinv_ask_confirm(TInventory *inv)
@@ -565,6 +566,7 @@ bool tinv_ask_confirm(TInventory *inv)
     inv->ask_slot = -1;
     inv->ask_value = 1;
     inv->ask_dragging = false;
+    inv->ask_pressed = 0;
 
     // Звук падения — как у настоящей вещи на пол. Чем больше выбросили,
     // тем ниже и тяжелее: 12 трав звучат не так, как одна.
@@ -603,6 +605,7 @@ void tinv_ask_drop(TInventory *inv, int slot)
     inv->ask_slot = slot;
     inv->ask_value = 1;
     inv->ask_dragging = false;
+    inv->ask_pressed = 0;
 
     // Только тихий щелчок «окошко появилось». Никакого стука падения:
     // вещь ещё НЕ выброшена — её только собираются выбросить. Раньше здесь
@@ -650,28 +653,50 @@ static bool ask_input(TInventory *inv)
     }
 
     // Кнопки
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
     {
-        if (CheckCollisionPointRec(mouse, tinv_ask_ok(inv)))
+        Rectangle ok = tinv_ask_ok(inv);
+        Rectangle no = tinv_ask_cancel_btn(inv);
+
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         {
-            tinv_ask_confirm(inv);
-            return true;
+            if (CheckCollisionPointRec(mouse, ok)) { inv->ask_pressed = 1; return true; }
+            if (CheckCollisionPointRec(mouse, no)) { inv->ask_pressed = 2; return true; }
+
+            inv->ask_pressed = 0;
+
+            // Схватили ползунок или жёлоб
+            Rectangle t = tinv_ask_track(inv);
+            Rectangle grab = { t.x, t.y - 6.0f, t.width, t.height + 12.0f };
+
+            if (CheckCollisionPointRec(mouse, grab))
+            {
+                inv->ask_dragging = true;
+                tinv_ask_set_value(inv, tinv_ask_value_at(inv, mouse.x));
+                return true;
+            }
         }
 
-        if (CheckCollisionPointRec(mouse, tinv_ask_cancel_btn(inv)))
+        //  Срабатывает на ОТПУСКАНИИ над кнопкой, как в 95-й. Пока держишь —
+        //  кнопка вдавлена, а увёл курсор и отпустил — нажатие отменилось.
+        //  Раньше действие шло по нажатию, и вдавленное состояние просто
+        //  не успевало появиться на экране.
+        if (inv->ask_pressed && IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
         {
-            tinv_ask_cancel(inv);
-            return true;
-        }
+            int pressed = inv->ask_pressed;
+            inv->ask_pressed = 0;
 
-        // Схватили ползунок или жёлоб
-        Rectangle t = tinv_ask_track(inv);
-        Rectangle grab = { t.x, t.y - 6.0f, t.width, t.height + 12.0f };
+            if (pressed == 1 && CheckCollisionPointRec(mouse, ok))
+            {
+                tinv_ask_confirm(inv);
+                return true;
+            }
 
-        if (CheckCollisionPointRec(mouse, grab))
-        {
-            inv->ask_dragging = true;
-            tinv_ask_set_value(inv, tinv_ask_value_at(inv, mouse.x));
+            if (pressed == 2 && CheckCollisionPointRec(mouse, no))
+            {
+                tinv_ask_cancel(inv);
+                return true;
+            }
+
             return true;
         }
     }
@@ -1428,6 +1453,8 @@ void tinv_draw(TInventory *inv)
         TUiWindow Q = tui_window(r, "ВЫБРОСИТЬ", true);
         tui_close_hover(Q);
 
+        Vector2 mouse = GetMousePosition();
+
         const TInvSlot *s3 = &inv->slots[inv->ask_slot];
         int max = s3->count;
 
@@ -1484,11 +1511,16 @@ void tinv_draw(TInventory *inv)
             Rectangle ok = tinv_ask_ok(inv);
             Rectangle no = tinv_ask_cancel_btn(inv);
 
-            tui_raised(ok);
-            tui_text_center("выбросить", ok, 12.0f, (Color){ 226, 200, 150, 255 });
+            // Зажата именно эта кнопка — только тогда она вдавлена. Просто
+            // «ЛКМ где-то зажата» нажатой её не делает: курсор мог прийти
+            // с ползунка.
+            TUiButtonState ok_state = tui_button_state(ok, mouse, true,
+                                                       inv->ask_pressed == 1);
+            TUiButtonState no_state = tui_button_state(no, mouse, true,
+                                                       inv->ask_pressed == 2);
 
-            tui_raised(no);
-            tui_text_center("отмена", no, 12.0f, (Color){ 200, 192, 170, 255 });
+            tui_button(ok, "выбросить", ok_state, 12.0f);
+            tui_button(no, "отмена", no_state, 12.0f);
         }
     }
 

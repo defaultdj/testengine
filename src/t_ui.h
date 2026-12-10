@@ -75,8 +75,28 @@ TUiTextFit tui_measure_wrapped(const char *text, float size, float gap, float ma
 float tui_text_wrapped(const char *text, Vector2 pos, float size, float gap,
                        float max_w, Color color, int max_lines);
 
-// ---- Окно -----------------------------------------------------------------
-// Рисует окно с заголовком. Возвращает прямоугольник заголовка (по нему
+// ---- Кнопка ---------------------------------------------------------------
+//  Состояния те же, что в 95-й: обычная, под курсором, нажата, недоступна.
+//  Отдельная чистая функция состояния нужна тесту: нажатие проверяется
+//  числами, без мыши и GPU.
+typedef enum {
+    TUI_BTN_NORMAL = 0,
+    TUI_BTN_HOVER,
+    TUI_BTN_PRESSED,
+    TUI_BTN_DISABLED
+} TUiButtonState;
+
+// mouse — позиция курсора, mouse_down — зажата ли ЛКМ. Нажатой кнопка
+// считается только если курсор над ней: иначе отпускание в стороне
+// срабатывало бы как нажатие.
+TUiButtonState tui_button_state(Rectangle r, Vector2 mouse,
+                                bool enabled, bool mouse_down);
+
+// Нарисовать кнопку с подписью по центру. Нажатая вдавлена, текст
+// сдвинут на точку вниз-вправо — так «щёлкает» на глаз.
+void tui_button(Rectangle r, const char *label, TUiButtonState state, float size);
+
+// ---- Окно -----------------------------------------------------------------// Рисует окно с заголовком. Возвращает прямоугольник заголовка (по нему
 // ловят перетаскивание) и отдельно — прямоугольник крестика.
 typedef struct TUiWindow {
     Rectangle frame;       // всё окно целиком

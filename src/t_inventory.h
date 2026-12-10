@@ -144,6 +144,7 @@ typedef struct TInventory {
     int      ask_value;       // сколько выбрасываем (1..count)
     bool     ask_dragging;    // тащим ползунок
     int      ask_drag_dx;     // где схватили ползунок
+    int      ask_pressed;     // какая кнопка зажата: 0 нет, 1 «выбросить», 2 «отмена»
 
     // Всплывающие надписи у окна («выбросил: трава»).
     TInvToast toasts[TINV_TOAST_MAX];

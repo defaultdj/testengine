@@ -117,6 +117,44 @@ void tui_text_embossed(const char *text, Vector2 pos, float size, Color color)
 }
 
 // -----------------------------------------------------------------------------
+//  Кнопка
+// -----------------------------------------------------------------------------
+//  В 95-й кнопка не «подсвечивалась», а меняла рельеф: обычная выпирает,
+//  нажатая вдавлена, недоступная остаётся выпирающей, но текст гаснет.
+//  Курсор над кнопкой добавляет янтарную рамку — единственная уступка
+//  современности, иначе на тёмном фоне не видно, что кнопка живая.
+TUiButtonState tui_button_state(Rectangle r, Vector2 mouse,
+                                bool enabled, bool mouse_down)
+{
+    if (!enabled) return TUI_BTN_DISABLED;
+    if (!CheckCollisionPointRec(mouse, r)) return TUI_BTN_NORMAL;
+    return mouse_down ? TUI_BTN_PRESSED : TUI_BTN_HOVER;
+}
+
+void tui_button(Rectangle r, const char *label, TUiButtonState state, float size)
+{
+    const TUiTheme *t = tui_theme();
+
+    if (state == TUI_BTN_PRESSED) tui_sunken(r);
+    else                          tui_raised(r);
+
+    if (state == TUI_BTN_HOVER) tui_border(r, t->accent);
+
+    Color c = t->text;
+    if (state == TUI_BTN_DISABLED) c = t->dark;
+    else if (state == TUI_BTN_HOVER) c = (Color){ 236, 214, 158, 255 };
+
+    float w = tui_text_width(label, size);
+    Vector2 pos = { r.x + (r.width - w)*0.5f,
+                    r.y + (r.height - size)*0.5f };
+
+    // Нажатая подпись съезжает вместе с рельефом — иначе кнопка «не жмётся».
+    if (state == TUI_BTN_PRESSED) { pos.x += 1.0f; pos.y += 1.0f; }
+
+    tui_text(label, pos, size, c);
+}
+
+// -----------------------------------------------------------------------------
 //  Окно
 // -----------------------------------------------------------------------------
 TUiWindow tui_window_layout(Rectangle frame, bool close_box)

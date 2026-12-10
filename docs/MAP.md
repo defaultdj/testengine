@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **22464** строк кода (`src/*.c`), **4626** строк в заголовках, **8726** строк тестов.
+Объём: **22534** строк кода (`src/*.c`), **4647** строк в заголовках, **8754** строк тестов.
 
 ---
 
@@ -39,7 +39,7 @@
 | `t_interupdate` | 690 | кадр взаимодействия: рост, пружина рамки, удержание | `t_interact`, `t_math`, `t_log` |
 | `t_invdata` | 248 | таблица предметов и рецептов (данные, без окна) | `t_inventory`, `t_log` |
 | `t_inventory` | 309 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_log` |
-| `t_invui` | 1555 | окно сумки: открытие, мышь, меню, вопрос о количестве, отрисовка | `t_inventory`, `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
+| `t_invui` | 1587 | окно сумки: открытие, мышь, меню, вопрос о количестве, отрисовка | `t_inventory`, `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
 | `t_jason` | 437 | маленький JSON-парсер для сцен и сохранений | — |
 | `t_level` | 220 | карта уровня (сетка клеток) | `t_log` |
 | `t_log` | 171 | маленький логгер | — |
@@ -57,7 +57,7 @@
 | `t_sndmap` | 402 | карта звуков: роль в игре → файлы на диске | `t_log` |
 | `t_textures` | 713 | процедурные текстуры и загрузка своих | `t_math`, `t_log` |
 | `t_trade` | 563 | торговля: прилавок, покупка, продажа | `t_hud`, `t_log` |
-| `t_ui` | 406 | виджеты в духе Windows 95, но мрачные | `t_hud`, `t_log` |
+| `t_ui` | 444 | виджеты в духе Windows 95, но мрачные | `t_hud`, `t_log` |
 | `t_uistate` | 193 | где на экране стоят окна (запоминается между запусками) | `t_jason`, `t_log` |
 | `t_world` | 1464 | геометрия уровня: стены, пол, потолок, факелы | `t_math`, `t_log` |
 
@@ -361,58 +361,58 @@ void tinter_draw_sliders(const TInteract *in);   // t_interact.h:800
 ### `t_inventory.h` — сумка: отдельное окно «как в Windows 95, но мрачное»
 
 ```c
-void tinv_init_defs(void);   // t_inventory.h:159
-const TItemDef *tinv_def(const char *name);   // t_inventory.h:160
-int tinv_def_count(void);   // t_inventory.h:164
-const TItemDef *tinv_def_at(int index);   // t_inventory.h:165
-bool tinv_file_slug(const char *name, char *out, int out_cap);   // t_inventory.h:169
-int tinv_sell_price(const char *name);   // t_inventory.h:172
-int tinv_buy_price(const char *name);   // t_inventory.h:175
-const char *tinv_cat_name(TInvCategory cat);   // t_inventory.h:176
-int tinv_recipe_count(void);   // t_inventory.h:178
-const TRecipe *tinv_recipe(int index);   // t_inventory.h:179
-const TRecipe *tinv_find_recipe(const char *a, const char *b);   // t_inventory.h:182
-void tinv_init(TInventory *inv);   // t_inventory.h:185
-int tinv_count(const TInventory *inv, const char *name);   // t_inventory.h:187
-int tinv_count_group(const TInventory *inv, const char *name);   // t_inventory.h:191
-bool tinv_consume_group(TInventory *inv, const char *name, int count);   // t_inventory.h:194
-bool tinv_is_any_herb(const char *name);   // t_inventory.h:197
-bool tinv_name_matches(const char *wanted, const char *have);   // t_inventory.h:200
-int tinv_category_from_name(const char *name);   // t_inventory.h:203
-bool tinv_add(TInventory *inv, const char *name, int delta);   // t_inventory.h:204
-bool tinv_add_money(TInventory *inv, int delta);   // t_inventory.h:207
-bool tinv_consume(TInventory *inv, const char *name, int count);   // t_inventory.h:209
-void tinv_compact(TInventory *inv);   // t_inventory.h:210
-int tinv_free_slots(const TInventory *inv);   // t_inventory.h:211
-bool tinv_craft(TInventory *inv, const char *a, const char *b, char *out_result, int out_cap);   // t_inventory.h:215
-void tinv_open(TInventory *inv);   // t_inventory.h:219
-void tinv_close(TInventory *inv);   // t_inventory.h:220
-bool tinv_use(TInventory *inv, int slot, struct THealth *health);   // t_inventory.h:228
-bool tinv_input(TInventory *inv, struct THealth *health);   // t_inventory.h:230
-TInvDescLayout tinv_desc_layout(const char *desc, const char *eff, bool has_meta, float screen_h);   // t_inventory.h:240
-void tinv_draw(TInventory *inv);   // t_inventory.h:243
-Rectangle tinv_window_rect(TInventory *inv);   // t_inventory.h:248
-Rectangle tinv_close_rect(TInventory *inv);   // t_inventory.h:251
-Rectangle tinv_title_rect(TInventory *inv);   // t_inventory.h:254
-int tinv_take_sound(TInventory *inv);   // t_inventory.h:272
-void tinv_toasts_update(TInventory *inv, float dt);   // t_inventory.h:277
-void tinv_ask_drop(TInventory *inv, int slot);   // t_inventory.h:281
-bool tinv_ask_is_open(const TInventory *inv);   // t_inventory.h:283
-bool tinv_ask_confirm(TInventory *inv);   // t_inventory.h:285
-void tinv_ask_cancel(TInventory *inv);   // t_inventory.h:287
-Rectangle tinv_ask_rect(TInventory *inv);   // t_inventory.h:290
-Rectangle tinv_ask_track(TInventory *inv);   // t_inventory.h:291
-Rectangle tinv_ask_cancel_btn(TInventory *inv);   // t_inventory.h:293
-int tinv_ask_value_at(TInventory *inv, float mouse_x);   // t_inventory.h:296
-void tinv_ask_set_value(TInventory *inv, int value);   // t_inventory.h:298
-int tinv_hit_slot(TInventory *inv, Vector2 point);   // t_inventory.h:300
-Rectangle tinv_slot_rect(TInventory *inv, int slot);   // t_inventory.h:303
-Rectangle tinv_money_rect(TInventory *inv);   // t_inventory.h:304
-Rectangle tinv_trash_rect(TInventory *inv);   // t_inventory.h:305
-void tinv_center_window(TInventory *inv);   // t_inventory.h:308
-bool tinv_window_on_screen(TInventory *inv);   // t_inventory.h:312
-bool tinv_swap_slots(TInventory *inv, int a, int b);   // t_inventory.h:316
-bool tinv_drop_slot(TInventory *inv, int slot);   // t_inventory.h:319
+void tinv_init_defs(void);   // t_inventory.h:160
+const TItemDef *tinv_def(const char *name);   // t_inventory.h:161
+int tinv_def_count(void);   // t_inventory.h:165
+const TItemDef *tinv_def_at(int index);   // t_inventory.h:166
+bool tinv_file_slug(const char *name, char *out, int out_cap);   // t_inventory.h:170
+int tinv_sell_price(const char *name);   // t_inventory.h:173
+int tinv_buy_price(const char *name);   // t_inventory.h:176
+const char *tinv_cat_name(TInvCategory cat);   // t_inventory.h:177
+int tinv_recipe_count(void);   // t_inventory.h:179
+const TRecipe *tinv_recipe(int index);   // t_inventory.h:180
+const TRecipe *tinv_find_recipe(const char *a, const char *b);   // t_inventory.h:183
+void tinv_init(TInventory *inv);   // t_inventory.h:186
+int tinv_count(const TInventory *inv, const char *name);   // t_inventory.h:188
+int tinv_count_group(const TInventory *inv, const char *name);   // t_inventory.h:192
+bool tinv_consume_group(TInventory *inv, const char *name, int count);   // t_inventory.h:195
+bool tinv_is_any_herb(const char *name);   // t_inventory.h:198
+bool tinv_name_matches(const char *wanted, const char *have);   // t_inventory.h:201
+int tinv_category_from_name(const char *name);   // t_inventory.h:204
+bool tinv_add(TInventory *inv, const char *name, int delta);   // t_inventory.h:205
+bool tinv_add_money(TInventory *inv, int delta);   // t_inventory.h:208
+bool tinv_consume(TInventory *inv, const char *name, int count);   // t_inventory.h:210
+void tinv_compact(TInventory *inv);   // t_inventory.h:211
+int tinv_free_slots(const TInventory *inv);   // t_inventory.h:212
+bool tinv_craft(TInventory *inv, const char *a, const char *b, char *out_result, int out_cap);   // t_inventory.h:216
+void tinv_open(TInventory *inv);   // t_inventory.h:220
+void tinv_close(TInventory *inv);   // t_inventory.h:221
+bool tinv_use(TInventory *inv, int slot, struct THealth *health);   // t_inventory.h:229
+bool tinv_input(TInventory *inv, struct THealth *health);   // t_inventory.h:231
+TInvDescLayout tinv_desc_layout(const char *desc, const char *eff, bool has_meta, float screen_h);   // t_inventory.h:241
+void tinv_draw(TInventory *inv);   // t_inventory.h:244
+Rectangle tinv_window_rect(TInventory *inv);   // t_inventory.h:249
+Rectangle tinv_close_rect(TInventory *inv);   // t_inventory.h:252
+Rectangle tinv_title_rect(TInventory *inv);   // t_inventory.h:255
+int tinv_take_sound(TInventory *inv);   // t_inventory.h:273
+void tinv_toasts_update(TInventory *inv, float dt);   // t_inventory.h:278
+void tinv_ask_drop(TInventory *inv, int slot);   // t_inventory.h:282
+bool tinv_ask_is_open(const TInventory *inv);   // t_inventory.h:284
+bool tinv_ask_confirm(TInventory *inv);   // t_inventory.h:286
+void tinv_ask_cancel(TInventory *inv);   // t_inventory.h:288
+Rectangle tinv_ask_rect(TInventory *inv);   // t_inventory.h:291
+Rectangle tinv_ask_track(TInventory *inv);   // t_inventory.h:292
+Rectangle tinv_ask_cancel_btn(TInventory *inv);   // t_inventory.h:294
+int tinv_ask_value_at(TInventory *inv, float mouse_x);   // t_inventory.h:297
+void tinv_ask_set_value(TInventory *inv, int value);   // t_inventory.h:299
+int tinv_hit_slot(TInventory *inv, Vector2 point);   // t_inventory.h:301
+Rectangle tinv_slot_rect(TInventory *inv, int slot);   // t_inventory.h:304
+Rectangle tinv_money_rect(TInventory *inv);   // t_inventory.h:305
+Rectangle tinv_trash_rect(TInventory *inv);   // t_inventory.h:306
+void tinv_center_window(TInventory *inv);   // t_inventory.h:309
+bool tinv_window_on_screen(TInventory *inv);   // t_inventory.h:313
+bool tinv_swap_slots(TInventory *inv, int a, int b);   // t_inventory.h:317
+bool tinv_drop_slot(TInventory *inv, int slot);   // t_inventory.h:320
 ```
 
 ### `t_jason.h` — маленький JSON-парсер для сцен и сохранений
@@ -642,10 +642,12 @@ float tui_text_width(const char *text, float size);   // t_ui.h:51
 void tui_text_embossed(const char *text, Vector2 pos, float size, Color color);   // t_ui.h:55
 TUiTextFit tui_measure_wrapped(const char *text, float size, float gap, float max_w);   // t_ui.h:71
 float tui_text_wrapped(const char *text, Vector2 pos, float size, float gap, float max_w, Color color, int max_lines);   // t_ui.h:75
-TUiWindow tui_window(Rectangle frame, const char *title, bool close_box);   // t_ui.h:89
-TUiWindow tui_window_layout(Rectangle frame, bool close_box);   // t_ui.h:99
-bool tui_close_clicked(TUiWindow w);   // t_ui.h:102
-void tui_close_hover(TUiWindow w);   // t_ui.h:105
+TUiButtonState tui_button_state(Rectangle r, Vector2 mouse, bool enabled, bool mouse_down);   // t_ui.h:92
+void tui_button(Rectangle r, const char *label, TUiButtonState state, float size);   // t_ui.h:97
+TUiWindow tui_window(Rectangle frame, const char *title, bool close_box);   // t_ui.h:109
+TUiWindow tui_window_layout(Rectangle frame, bool close_box);   // t_ui.h:119
+bool tui_close_clicked(TUiWindow w);   // t_ui.h:122
+void tui_close_hover(TUiWindow w);   // t_ui.h:125
 ```
 
 ### `t_uistate.h` — где на экране стоят окна (запоминается между запусками)
@@ -685,7 +687,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:147
 ## 3. Тесты
 
 Проверки разъехались по `tests/test_*.c` (один файл — один блок),
-запускает их `tests/run_tests.c`. Всего проверок: **1631**.
+запускает их `tests/run_tests.c`. Всего проверок: **1637**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, а строку — в своём файле.
@@ -724,6 +726,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:147
 | `[рамка: панель и укрытие]` | `test_frame_panel()` | `tests/test_frame.c` | 228–1118 | 130 |
 | `[рамка: захват цели]` | `test_frame_lock()` | `tests/test_frame.c` | 1134–1220 | 19 |
 | `[интерфейс: геометрия окна 95-й]` | `test_ui_window()` | `tests/test_ui.c` | 23–78 | 18 |
+| `[интерфейс: кнопка 95-й]` | `test_ui_button()` | `tests/test_ui.c` | 86–105 | 6 |
 | `[движок: запуск и кадры]` | `test_engine_boot()` | `tests/test_boot.c` | 9–16 | 1 |
 
 Самый большой раздел — `[звук]` (421 проверок).
