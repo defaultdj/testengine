@@ -603,6 +603,11 @@ void tinter_distance_text(float meters, char *out, int cap);
 float tinter_visible_fraction(Vector3 eye, Vector3 base, Vector3 target_v,
                               const TLevel *lvl);
 
+//  То же, но по ЗАГРУЖЕННОЙ карте (tinter_set_level). -1 — карты нет.
+//  Нужно кадру взаимодействия: он живёт в отдельном файле и не должен
+//  получать указатель на статику t_interact.c через заголовок.
+float tinter_visible_fraction_level(Vector3 eye, Vector3 base, Vector3 target_v);
+
 // Итог: сколько видно и что из этого следует для рамки.
 TInterCover tinter_cover_of(float visible);
 
