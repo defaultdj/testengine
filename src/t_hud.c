@@ -612,6 +612,119 @@ void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
     draw_brackets(x, y, w, h, arm, t, color);
 }
 
+//  Четыре уголка с «хвостом» внутрь вдоль стороны: форма из Deus Ex 2000.
+//  Хвост продолжает плечо уголка вглубь рамки и сужается к концу — так
+//  контур читается как «приборная вилка», а не как четыре отдельных L.
+//
+//  Почему НЕ трогаем draw_brackets: тот уже проверен и используется для
+//  подложки и для старой формы. Здесь отдельная функция: если хвост окажется
+//  лишним — её вызов убирается в одном месте, старая рамка остаётся целой.
+void thud_draw_corner_frame_tailed(Rectangle r, Color color, float thick,
+                                   float arm, float tail)
+{
+    if (r.width < 4.0f || r.height < 4.0f) return;
+
+    //  Ноль хвоста = старая форма. Так проще: не надо держать два пути
+    //  в t_frame.c, и обратная совместимость не ломается.
+    if (tail <= 0.5f)
+    {
+        thud_draw_corner_frame(r, color, thick, arm);
+        return;
+    }
+
+    float t = fmaxf(1.0f, roundf(thick));
+    float x = roundf(r.x), y = roundf(r.y);
+    float w = roundf(r.width), h = roundf(r.height);
+
+    float maxarm = fminf(w, h)*0.5f;
+    if (arm > maxarm) arm = maxarm;
+    arm = roundf(arm);
+    if (arm < t + 1.0f) arm = t + 1.0f;
+
+    //  Хвост не может выйти за половину стороны: иначе на маленькой рамке
+    //  (трава вдали) хвосты встретятся в середине и получат крест.
+    if (tail > maxarm - arm) tail = maxarm - arm;
+    if (tail < 0.0f) tail = 0.0f;
+    tail = roundf(tail);
+
+    //  Длина хвоста — одна на всю функцию. Раньше она объявлялась внутри
+    //  блока «подложка», и второй блок (основная форма) её не видел:
+    //  компилятор справедливо ругался «tl не описан».
+    float tl = tail;
+
+    //  Сначала старая форма целиком — она даёт «L» и подложку.
+    Color dark = { 0, 0, 0, (unsigned char)(color.a*0.45f) };
+
+    //  Подложка с хвостом: рисуем «L» + хвост на 1 px шире и на 2 px дальше.
+    //  Без этого на пёстром фоне (трава, кирпич) светлый хвост терялся бы
+    //  ровно так же, как терялся старый контур без подложки.
+    draw_brackets(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, arm + 2.0f, t + 2.0f, dark);
+
+    //  Хвост-подложка: четыре тонких прямоугольника, по одному на угол.
+    //  Сужаем к концу: рисуем двумя прямоугольниками разной длины, чтобы
+    //  получилось «сходит на нет» без лишней геометрии.
+    {
+        float tt = t + 2.0f;
+        float tx = x - 1.0f, ty = y - 1.0f, tw = w + 2.0f, th = h + 2.0f;
+        float ta = arm + 2.0f;
+
+        // верх-лево: вдоль верха и вдоль левой стороны
+        DrawRectangle((int)roundf(tx + ta),         (int)roundf(ty),         (int)roundf(tl), (int)roundf(tt), dark);
+        DrawRectangle((int)roundf(tx),              (int)roundf(ty + ta),    (int)roundf(tt), (int)roundf(tl), dark);
+
+        // верх-право
+        DrawRectangle((int)roundf(tx + tw - ta - tl),(int)roundf(ty),        (int)roundf(tl), (int)roundf(tt), dark);
+        DrawRectangle((int)roundf(tx + tw - tt),    (int)roundf(ty + ta),    (int)roundf(tt), (int)roundf(tl), dark);
+
+        // низ-лево
+        DrawRectangle((int)roundf(tx + ta),         (int)roundf(ty + th - tt),(int)roundf(tl), (int)roundf(tt), dark);
+        DrawRectangle((int)roundf(tx),              (int)roundf(ty + th - ta - tl),(int)roundf(tt), (int)roundf(tl), dark);
+
+        // низ-право
+        DrawRectangle((int)roundf(tx + tw - ta - tl),(int)roundf(ty + th - tt),(int)roundf(tl), (int)roundf(tt), dark);
+        DrawRectangle((int)roundf(tx + tw - tt),    (int)roundf(ty + th - ta - tl),(int)roundf(tt), (int)roundf(tl), dark);
+    }
+
+    //  Теперь основная форма: «L» + хвост основным цветом.
+    draw_brackets(x, y, w, h, arm, t, color);
+
+    //  Хвост: от конца плеча внутрь вдоль стороны. Вторая половина хвоста
+    //  короче — «сужается к концу», и на глаз это читается как «плавно
+    //  сходит на нет», хотя геометрически это два прямоугольника.
+    {
+        float half = tl*0.5f;
+        float rest = tl - half;
+
+        // верх-лево
+        DrawRectangle((int)roundf(x + arm),         (int)roundf(y),         (int)roundf(half), (int)t, color);
+        DrawRectangle((int)roundf(x + arm + half),  (int)roundf(y),         (int)roundf(rest), (int)t, (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        DrawRectangle((int)roundf(x),               (int)roundf(y + arm),   (int)t, (int)roundf(half), color);
+        DrawRectangle((int)roundf(x),               (int)roundf(y + arm + half), (int)t, (int)roundf(rest), (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        // верх-право
+        DrawRectangle((int)roundf(x + w - arm - half),(int)roundf(y),       (int)roundf(half), (int)t, color);
+        DrawRectangle((int)roundf(x + w - arm - tl),  (int)roundf(y),       (int)roundf(rest), (int)t, (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        DrawRectangle((int)roundf(x + w - t),       (int)roundf(y + arm),   (int)t, (int)roundf(half), color);
+        DrawRectangle((int)roundf(x + w - t),       (int)roundf(y + arm + half), (int)t, (int)roundf(rest), (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        // низ-лево
+        DrawRectangle((int)roundf(x + arm),         (int)roundf(y + h - t),(int)roundf(half), (int)t, color);
+        DrawRectangle((int)roundf(x + arm + half),  (int)roundf(y + h - t),(int)roundf(rest), (int)t, (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        DrawRectangle((int)roundf(x),               (int)roundf(y + h - arm - half),(int)t, (int)roundf(half), color);
+        DrawRectangle((int)roundf(x),               (int)roundf(y + h - arm - tl),  (int)t, (int)roundf(rest), (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        // низ-право
+        DrawRectangle((int)roundf(x + w - arm - half),(int)roundf(y + h - t),(int)roundf(half), (int)t, color);
+        DrawRectangle((int)roundf(x + w - arm - tl),  (int)roundf(y + h - t),(int)roundf(rest), (int)t, (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        DrawRectangle((int)roundf(x + w - t),       (int)roundf(y + h - arm - half),(int)t, (int)roundf(half), color);
+        DrawRectangle((int)roundf(x + w - t),       (int)roundf(y + h - arm - tl),  (int)t, (int)roundf(rest), (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+    }
+}
+
 // Зарядка действия под рамкой.
 //
 //  Три сигнала сразу, потому что одним цветом «набирается» не читается:

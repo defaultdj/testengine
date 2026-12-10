@@ -78,6 +78,34 @@ static inline bool tstr_ineq(const char *a, const char *b, int n)
     return true;
 }
 
+// Копия строки не длиннее cap-1 байт, НЕ разрывая букву UTF-8.
+//
+//  Зачем: кириллица в UTF-8 — два байта, и «обрезать по длине» значит
+//  разрезать букву пополам. На экране это чужой символ (или пустой
+//  квадрат), а не половина буквы. То же правило уже было в
+//  tdialog_greeting; теперь оно одно на весь движок.
+//
+//  Возвращает длину копии в байтах (без завершающего нуля).
+static inline int tstr_utf8_copy(char *dst, int cap, const char *src)
+{
+    if (!dst || cap <= 0) return 0;
+    if (!src) { dst[0] = '\0'; return 0; }
+
+    int max = cap - 1;
+    int n = (int)strlen(src);
+    if (n > max)
+    {
+        n = max;
+        // Отступаем назад, пока стоим на ПРОДОЛЖЕНИИ буквы (10xxxxxx):
+        // значит, буква началась раньше и её нельзя оставить половинкой.
+        while (n > 0 && ((unsigned char)src[n] & 0xC0) == 0x80) n--;
+    }
+
+    memcpy(dst, src, (size_t)n);
+    dst[n] = '\0';
+    return n;
+}
+
 // Единый "часовой пояс" мира: 1 единица = 1 метр.
 #define T_TILE_SIZE      2.0f    // сторона клетки карты, м
 #define T_WALL_HEIGHT    3.2f    // высота потолка, м

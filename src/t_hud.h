@@ -56,6 +56,15 @@ void thud_draw_action_prompt(const char *text);
 // Так выглядела подсветка в играх 2000-х, и она не мешает смотреть на мир.
 void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm);
 
+//  То же, но с «хвостом» внутрь вдоль стороны — форма из Deus Ex 2000.
+//  Хвост идёт от конца плеча вдоль стороны и сужается к концу: рамка
+//  читается «объёмнее», чем четыре чистых L, и не выглядит как [  ].
+//
+//  tail — длина хвоста в пикселях; 0 — ведёт себя как thud_draw_corner_frame
+//  (обратная совместимость: старое имя — тонкая обёртка с tail = 0).
+void thud_draw_corner_frame_tailed(Rectangle r, Color color, float thick,
+                                   float arm, float tail);
+
 // «Напряжение» рамки: сколько уже набрано (0..1). Уголки подрастают и
 // наливаются цветом, под ними — тонкая полоска заряда.
 //

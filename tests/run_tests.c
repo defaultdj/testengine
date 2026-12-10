@@ -6903,7 +6903,19 @@ static void test_audio_step_set(void)
     {
         TAudio *a = malloc(sizeof(TAudio));
         CHECK(a != NULL);
-        CHECK(taudio_init(a, "assets"));
+
+        //  Грузим ТОЛЬКО пак из репозитория, а не весь assets/. Иначе
+        //  локальная папка custom/ (личные звуки игрока, в git не попадает)
+        //  ломает проверку «в репозитории шагов нет»: тест зависел бы от
+        //  того, что у человека на диске, и у каждого был бы свой результат.
+        CHECK(taudio_init(a, "build/tests/audio_empty"));
+        CHECK(taudio_load_pack(a, "assets", "hl2like") > 0);
+
+        //  Корень для поиска файлов НА ДИСКЕ оставляем пустым: иначе
+        //  taudio_step найдёт скачанный чужой набор (assets/audio/gl2) и
+        //  сыграет его шаги вместо проверяемого набора. Паки уже в памяти,
+        //  путь к ним не нужен.
+        snprintf(a->assets_dir, sizeof(a->assets_dir), "%s", "build/tests/audio_empty");
 
         const char *names[TAUDIO_STEP_VARIANTS];
         int n = taudio_collect_steps(a, names, TAUDIO_STEP_VARIANTS);

@@ -430,14 +430,8 @@ const char *tdialog_greeting(const TDialogBank *bank, const char *owner,
 
     //  Обрезаем по ГРАНИЦЕ буквы. Кириллица в UTF-8 — два байта, и
     //  «обрезать по длине» значит разрезать букву пополам: на экране это
-    //  чужой символ, а не половина буквы.
-    int n = (int)strlen(page->text);
-    if (n > out_cap - 1) n = out_cap - 1;
-
-    while (n > 0 && ((unsigned char)page->text[n] & 0xC0) == 0x80) n--;
-
-    memcpy(out, page->text, (size_t)n);
-    out[n] = '\0';
+    //  чужой символ, а не половина буквы. Правило общее — tstr_utf8_copy.
+    tstr_utf8_copy(out, out_cap, page->text);
 
     return out;
 }
