@@ -26,9 +26,31 @@ void ttrade_seed(TTrade *t, uint32_t seed)
     tm_rng_seed(&t->rng, seed);
 }
 
+static int stock_find(const TTrade *t, const char *name)
+{
+    if (!t || !name || !name[0]) return -1;
+
+    for (int i = 0; i < t->stock_count; i++)
+        if (!strcmp(t->stock[i].name, name)) return i;
+
+    return -1;
+}
+
 bool ttrade_add_stock(TTrade *t, const char *name, int count, int price)
 {
     if (!t || !name || !name[0]) return false;
+
+    //  Товар — это инвентарь торговца, а не список строк. Поэтому одинаковые
+    //  предметы складываются в одну стопку: иначе после нескольких продаж
+    //  «бинт» занимал бы три полки и вытеснял остальной товар.
+    int idx = stock_find(t, name);
+    if (idx >= 0)
+    {
+        t->stock[idx].count += (count > 0) ? count : 0;
+        if (price > 0) t->stock[idx].price = price;
+        return true;
+    }
+
     if (t->stock_count >= TTRADE_STOCK) return false;
 
     TShopItem *item = &t->stock[t->stock_count];
@@ -245,6 +267,36 @@ bool ttrade_buy(TTrade *t, TInventory *inv, int index)
 // -----------------------------------------------------------------------------
 //  Продажа
 // -----------------------------------------------------------------------------
+//  Купленная у игрока вещь остаётся У ТОРГОВЦА, а не исчезает. Раньше прилавок
+//  был фиксированным списком: продал настойку — и её больше нет ни у кого.
+//  Теперь у торговца настоящий инвентарь: проданное лежит на полке и его можно
+//  выкупить обратно (по обычной цене покупки). Если полки забиты, торговец
+//  честно отказывает — предмет не должен пропасть из сумки в никуда.
+static bool stock_store_sold(TTrade *t, const char *name)
+{
+    int idx = stock_find(t, name);
+    if (idx >= 0)
+    {
+        t->stock[idx].count++;
+        return true;
+    }
+
+    if (t->stock_count >= TTRADE_STOCK) return false;
+
+    TShopItem *item = &t->stock[t->stock_count];
+    memset(item, 0, sizeof(*item));
+    snprintf(item->name, sizeof(item->name), "%s", name);
+    item->count = 1;
+    item->price = tinv_buy_price(name);
+
+    // Привоз сюда не приходит: это чужая вещь, а не закупка лавки.
+    t->restock_cap[t->stock_count] = 0;
+    t->restock_total[t->stock_count] = 0;
+    t->stock_count++;
+
+    return true;
+}
+
 bool ttrade_sell(TTrade *t, TInventory *inv, int slot)
 {
     if (!t || !inv) return false;
@@ -266,6 +318,14 @@ bool ttrade_sell(TTrade *t, TInventory *inv, int slot)
 
     char name[TINV_NAME_MAX];
     snprintf(name, sizeof(name), "%s", s->name);
+
+    // Сначала находим место на полке, потом отдаём вещь: иначе при полном
+    // прилавке предмет исчез бы из сумки без денег.
+    if (!stock_store_sold(t, name))
+    {
+        say(t, "мне некуда это положить");
+        return false;
+    }
 
     s->count--;
     tinv_compact(inv);

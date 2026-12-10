@@ -502,6 +502,44 @@ void test_trade(void)
     CHECK(tinv_count(inv, "настойка") == 0);
     fprintf(stderr, "  продал настойку за 20, монет стало %d\n", inv->money);
 
+    //  Проданное остаётся У ТОРГОВЦА: прилавок — его инвентарь, а не
+    //  фиксированный список. Настойка легла третьей стопкой и её можно
+    //  выкупить обратно по обычной цене покупки.
+    CHECK(t->stock_count == 3);
+    CHECK(!strcmp(t->stock[2].name, "настойка"));
+    CHECK(t->stock[2].count == 1);
+    CHECK(ttrade_stock_price(t, 2) == 40);
+
+    tinv_add_money(inv, 100);
+    int money_buyback = inv->money;
+    CHECK(ttrade_buy(t, inv, 2));
+    CHECK(tinv_count(inv, "настойка") == 1);
+    CHECK(t->stock[2].count == 0);
+    CHECK(inv->money == money_buyback - 40);
+
+    //  Полные полки: торговец отказывает, а вещь остаётся в сумке. Иначе
+    //  предмет исчез бы без денег — худший вид бага в торговле.
+    {
+        TTrade full;
+        TInventory pinv;
+
+        ttrade_init(&full, "Лавка");
+        for (int i = 0; i < TTRADE_STOCK; i++)
+        {
+            char nm[16];
+            snprintf(nm, sizeof(nm), "вещь%d", i);
+            ttrade_add_stock(&full, nm, 1, 1);
+        }
+        CHECK(full.stock_count == TTRADE_STOCK);
+
+        tinv_init(&pinv);
+        tinv_add(&pinv, "настойка", 1);
+
+        CHECK(!ttrade_sell(&full, &pinv, 0));
+        CHECK(tinv_count(&pinv, "настойка") == 1);
+        CHECK(strstr(full.message, "некуда") != NULL);
+    }
+
     // Пустой слот не продаётся (после продажи настойки сумка уплотнилась
     // и слот 0 занят, поэтому берём заведомо пустой — последний)
     {
