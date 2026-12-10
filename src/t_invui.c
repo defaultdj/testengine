@@ -1209,8 +1209,9 @@ TInvDescLayout tinv_desc_layout(const char *desc, const char *eff,
     float meta_h = has_meta ? 16.0f : 0.0f;
     float eff_h  = (eff && eff[0]) ? (size_tx + 8.0f) : 0.0f;
 
-    // Заголовок окна (26) + название (size_nm+8) + meta + текст + эффект + отступы
-    float fixed = 26.0f + pad + size_nm + 8.0f + meta_h + 6.0f + eff_h + pad;
+    // Название (size_nm+8) + meta + текст + эффект + отступы.
+    // Заголовка окна больше нет: описание живёт в подсказке у курсора.
+    float fixed = pad + size_nm + 8.0f + meta_h + 6.0f + eff_h + pad;
 
     TInvDescLayout out;
     out.width     = dw;
@@ -1344,102 +1345,81 @@ void tinv_draw(TInventory *inv)
         DrawRectangleLinesEx(box, 1.0f, (Color){ 220, 190, 120, 180 });
     }
 
-    // ---- Описание предмета ---------------------------------------------------
-    //  Заказчик: «у каждого предмета должно быть описание» + «не весь текст
-    //  в подсказку влезает».
-    //
-    //  Раньше панель была фиксированного размера 250x170 и текст резался,
-    //  не влезая. Теперь наоборот: сначала меряем текст, потом делаем панель
-    //  нужной высоты. Панель подстраивается под описание, а не наоборот.
+    // ---- Подсказка у слота ---------------------------------------------------
+    //  Раньше описание висело отдельным окном слева от сумки: смотреть
+    //  приходилось в сторону, а на узком экране оно наезжало на слоты.
+    //  Теперь это классическая подсказка 95-й у курсора — название, цена и
+    //  описание. Размер считается по тексту (tinv_desc_layout), а у края
+    //  экрана подсказку разворачивает tui_tooltip_layout.
+    if (inv->drag_slot < 0 && inv->hovered >= 0 && inv->hovered < TINV_SLOTS
+        && inv->slots[inv->hovered].count > 0)
     {
-        int show = (inv->drag_slot >= 0) ? inv->drag_slot
-                 : (inv->hovered >= 0) ? inv->hovered : inv->selected;
+        const TInvSlot *s2 = &inv->slots[inv->hovered];
+        const TItemDef *def = tinv_def(s2->name);
 
-        if (show >= 0 && show < TINV_SLOTS && inv->slots[show].count > 0)
+        const float pad     = 10.0f;
+        const float size_nm = 17.0f;
+        const float size_tx = 12.0f;
+        const float gap     = 4.0f;
+
+        const char *desc = (def && def->desc[0]) ? def->desc
+                                                 : "Обычный предмет. Ничего особенного.";
+
+        // Строка про эффект — внизу подсказки, отдельной строкой
+        char eff_buf[96];
+        eff_buf[0] = '\0';
+
+        if (def && def->usable)
         {
-            const TInvSlot *s2 = &inv->slots[show];
-            const TItemDef *def = tinv_def(s2->name);
+            if (def->heal > 0.0f)      snprintf(eff_buf, sizeof(eff_buf), "лечит +%.0f", def->heal);
+            else if (def->heal < 0.0f) snprintf(eff_buf, sizeof(eff_buf), "вредит %.0f здоровья", def->heal);
+            else                       snprintf(eff_buf, sizeof(eff_buf), "сразу не лечит");
 
-            const float pad     = 10.0f;
-            const float dw      = 250.0f;
-            const float size_nm = 17.0f;
-            const float size_tx = 12.0f;
-            const float gap     = 4.0f;
-
-            const char *desc = (def && def->desc[0]) ? def->desc
-                                                     : "Обычный предмет. Ничего особенного.";
-
-            // Строка про эффект — внизу панели, отдельной строкой
-            char eff_buf[96];
-            eff_buf[0] = '\0';
-
-            if (def && def->usable)
-            {
-                if (def->heal > 0.0f)      snprintf(eff_buf, sizeof(eff_buf), "лечит +%.0f", def->heal);
-                else if (def->heal < 0.0f) snprintf(eff_buf, sizeof(eff_buf), "вредит %.0f здоровья", def->heal);
-                else                       snprintf(eff_buf, sizeof(eff_buf), "сразу не лечит");
-
-                if (def->cure) strncat(eff_buf, ", снимает гной", sizeof(eff_buf) - strlen(eff_buf) - 1);
-            }
-            else if (!strcmp(s2->name, "бинт"))
-            {
-                snprintf(eff_buf, sizeof(eff_buf), "перевязывает раны, не лечит");
-            }
-
-            // Панель подстраивается под текст (см. tinv_desc_layout).
-            TInvDescLayout lay = tinv_desc_layout(desc, eff_buf, def != NULL,
-                                                  (float)GetScreenHeight());
-
-            float dh        = lay.height;
-            int   max_lines = lay.max_lines;
-
-            // Мелочи для рисования ниже: есть ли строка «категория» и
-            // ширина колонки текста внутри панели.
-            float meta_h = def ? 16.0f : 0.0f;
-            float text_w = dw - pad*2.0f;
-
-            float dx = win.x - dw - 6.0f;
-            float dy = win.y + 22.0f;
-
-            // Слева не влезло — встаём справа от окна
-            if (dx < 4.0f) dx = win.x + win.width + 6.0f;
-            if (dx + dw > (float)GetScreenWidth() - 4.0f)
-                dx = (float)GetScreenWidth() - dw - 4.0f;
-            if (dx < 4.0f) dx = 4.0f;
-
-            if (dy + dh > (float)GetScreenHeight() - 4.0f)
-                dy = (float)GetScreenHeight() - dh - 4.0f;
-            if (dy < 4.0f) dy = 4.0f;
-
-            Rectangle pane = { dx, dy, dw, dh };
-            tui_window(pane, "ОПИСАНИЕ", false);
-
-            float ty = dy + 26.0f + pad;
-
-            tui_text(s2->name, (Vector2){ dx + pad, ty }, size_nm,
-                     (Color){ 236, 224, 186, 255 });
-            ty += size_nm + 8.0f;
-
-            if (def)
-            {
-                char meta[96];
-                snprintf(meta, sizeof(meta), "%s, %d шт.", tinv_cat_name(def->cat), s2->count);
-
-                tui_text(meta, (Vector2){ dx + pad, ty }, 12.0f,
-                         (Color){ 164, 154, 132, 255 });
-                ty += meta_h;
-            }
-
-            ty += 6.0f;
-
-            // ВАЖНО: тот же размер, та же ширина, тот же gap, что мерили.
-            tui_text_wrapped(desc, (Vector2){ dx + pad, ty }, size_tx, gap, text_w,
-                             (Color){ 200, 192, 174, 255 }, max_lines);
-
-            if (eff_buf[0])
-                tui_text(eff_buf, (Vector2){ dx + pad, dy + dh - pad - size_tx }, size_tx,
-                         (Color){ 206, 176, 112, 255 });
+            if (def->cure) strncat(eff_buf, ", снимает гной", sizeof(eff_buf) - strlen(eff_buf) - 1);
         }
+        else if (!strcmp(s2->name, "бинт"))
+        {
+            snprintf(eff_buf, sizeof(eff_buf), "перевязывает раны, не лечит");
+        }
+
+        TInvDescLayout lay = tinv_desc_layout(desc, eff_buf, true,
+                                              (float)GetScreenHeight());
+
+        Rectangle pane = tui_tooltip_layout(GetMousePosition(), lay.width, lay.height,
+                                            GetScreenWidth(), GetScreenHeight());
+        tui_tooltip(pane);
+
+        float tx = pane.x + pad;
+        float ty = pane.y + pad;
+        float text_w = lay.width - pad*2.0f;
+
+        tui_text(s2->name, (Vector2){ tx, ty }, size_nm, t->tip_text);
+        ty += size_nm + 8.0f;
+
+        {
+            char meta[96];
+            int price = tinv_sell_price(s2->name);
+
+            if (price > 0)
+                snprintf(meta, sizeof(meta), "%s, %d шт. · продажа %d",
+                         def ? tinv_cat_name(def->cat) : "предмет", s2->count, price);
+            else
+                snprintf(meta, sizeof(meta), "%s, %d шт.",
+                         def ? tinv_cat_name(def->cat) : "предмет", s2->count);
+
+            tui_text(meta, (Vector2){ tx, ty }, 12.0f, (Color){ 92, 82, 58, 255 });
+            ty += 16.0f;
+        }
+
+        ty += 6.0f;
+
+        // ВАЖНО: тот же размер, та же ширина, тот же gap, что мерили.
+        tui_text_wrapped(desc, (Vector2){ tx, ty }, size_tx, gap, text_w,
+                         (Color){ 58, 52, 38, 255 }, lay.max_lines);
+
+        if (eff_buf[0])
+            tui_text(eff_buf, (Vector2){ tx, pane.y + pane.height - pad - size_tx },
+                     size_tx, (Color){ 112, 72, 20, 255 });
     }
 
     // ---- Окно «сколько выбросить» -------------------------------------------

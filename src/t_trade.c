@@ -539,6 +539,69 @@ void ttrade_draw(TTrade *t, TInventory *inv)
                  (Color){ 180, 170, 144, 255 });
     }
 
+    // ---- Подсказка у курсора -------------------------------------------------
+    //  В строке помещается только имя и цена. Описание предмета — в той же
+    //  подсказке, что и в сумке: иначе торговец продаёт кота в мешке.
+    {
+        const char *tip_name = NULL;
+        const char *tip_desc = NULL;
+        char tip_meta[128];
+        tip_meta[0] = '\0';
+
+        if (t->hover_stock >= 0 && t->hover_stock < t->stock_count)
+        {
+            const TShopItem *it = &t->stock[t->hover_stock];
+            if (it->count > 0)
+            {
+                tip_name = it->name;
+                snprintf(tip_meta, sizeof(tip_meta), "у торговца, %d шт. · покупка %d",
+                         it->count, ttrade_stock_price(t, t->hover_stock));
+            }
+        }
+        else if (t->hover_sell >= 0 && t->hover_sell < TINV_SLOTS)
+        {
+            const TInvSlot *s = &inv->slots[t->hover_sell];
+            if (s->count > 0)
+            {
+                tip_name = s->name;
+                int price = tinv_sell_price(s->name);
+
+                if (price > 0)
+                    snprintf(tip_meta, sizeof(tip_meta), "%d шт. · продажа %d",
+                             s->count, price);
+                else
+                    snprintf(tip_meta, sizeof(tip_meta), "%d шт. · не продаётся",
+                             s->count);
+            }
+        }
+
+        if (tip_name)
+        {
+            const TItemDef *def = tinv_def(tip_name);
+            tip_desc = (def && def->desc[0]) ? def->desc
+                                             : "Обычный предмет. Ничего особенного.";
+
+            TInvDescLayout lay = tinv_desc_layout(tip_desc, "", true, (float)sh);
+            Rectangle pane = tui_tooltip_layout(GetMousePosition(), lay.width, lay.height,
+                                                sw, sh);
+            tui_tooltip(pane);
+
+            const float pad = 10.0f;
+            float tx = pane.x + pad;
+            float ty = pane.y + pad;
+
+            tui_text(tip_name, (Vector2){ tx, ty }, 17.0f, theme->tip_text);
+            ty += 17.0f + 8.0f;
+
+            tui_text(tip_meta, (Vector2){ tx, ty }, 12.0f, (Color){ 92, 82, 58, 255 });
+            ty += 16.0f + 6.0f;
+
+            tui_text_wrapped(tip_desc, (Vector2){ tx, ty }, 12.0f, 4.0f,
+                             lay.width - pad*2.0f, (Color){ 58, 52, 38, 255 },
+                             lay.max_lines);
+        }
+    }
+
     // ---- Монеты --------------------------------------------------------------
     tui_sunken(L.money);
     {

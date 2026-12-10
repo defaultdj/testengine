@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **22601** строк кода (`src/*.c`), **4658** строк в заголовках, **8772** строк тестов.
+Объём: **22687** строк кода (`src/*.c`), **4675** строк в заголовках, **8827** строк тестов.
 
 ---
 
@@ -39,7 +39,7 @@
 | `t_interupdate` | 690 | кадр взаимодействия: рост, пружина рамки, удержание | `t_interact`, `t_math`, `t_log` |
 | `t_invdata` | 248 | таблица предметов и рецептов (данные, без окна) | `t_inventory`, `t_log` |
 | `t_inventory` | 309 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_log` |
-| `t_invui` | 1587 | окно сумки: открытие, мышь, меню, вопрос о количестве, отрисовка | `t_inventory`, `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
+| `t_invui` | 1567 | окно сумки: открытие, мышь, меню, вопрос о количестве, отрисовка | `t_inventory`, `t_health`, `t_hud`, `t_ui`, `t_uistate`, `t_log` |
 | `t_jason` | 437 | маленький JSON-парсер для сцен и сохранений | — |
 | `t_level` | 220 | карта уровня (сетка клеток) | `t_log` |
 | `t_log` | 171 | маленький логгер | — |
@@ -56,8 +56,8 @@
 | `t_shaders` | 277 | GLSL-исходники, вшитые в бинарь | `t_common` |
 | `t_sndmap` | 402 | карта звуков: роль в игре → файлы на диске | `t_log` |
 | `t_textures` | 713 | процедурные текстуры и загрузка своих | `t_math`, `t_log` |
-| `t_trade` | 563 | торговля: прилавок, покупка, продажа | `t_hud`, `t_log` |
-| `t_ui` | 444 | виджеты в духе Windows 95, но мрачные | `t_hud`, `t_log` |
+| `t_trade` | 626 | торговля: прилавок, покупка, продажа | `t_hud`, `t_log` |
+| `t_ui` | 487 | виджеты в духе Windows 95, но мрачные | `t_hud`, `t_log` |
 | `t_uistate` | 193 | где на экране стоят окна (запоминается между запусками) | `t_jason`, `t_log` |
 | `t_world` | 1464 | геометрия уровня: стены, пол, потолок, факелы | `t_math`, `t_log` |
 
@@ -634,22 +634,24 @@ void ttrade_draw(TTrade *t, TInventory *inv);   // t_trade.h:134
 ### `t_ui.h` — виджеты в духе Windows 95, но мрачные
 
 ```c
-const TUiTheme *tui_theme(void);   // t_ui.h:38
-void tui_raised(Rectangle r);   // t_ui.h:42
-void tui_sunken(Rectangle r);   // t_ui.h:44
-void tui_border(Rectangle r, Color c);   // t_ui.h:46
-void tui_text(const char *text, Vector2 pos, float size, Color color);   // t_ui.h:49
-void tui_text_center(const char *text, Rectangle r, float size, Color color);   // t_ui.h:50
-float tui_text_width(const char *text, float size);   // t_ui.h:51
-void tui_text_embossed(const char *text, Vector2 pos, float size, Color color);   // t_ui.h:55
-TUiTextFit tui_measure_wrapped(const char *text, float size, float gap, float max_w);   // t_ui.h:71
-float tui_text_wrapped(const char *text, Vector2 pos, float size, float gap, float max_w, Color color, int max_lines);   // t_ui.h:75
-TUiButtonState tui_button_state(Rectangle r, Vector2 mouse, bool enabled, bool mouse_down);   // t_ui.h:92
-void tui_button(Rectangle r, const char *label, TUiButtonState state, float size);   // t_ui.h:97
-TUiWindow tui_window(Rectangle frame, const char *title, bool close_box);   // t_ui.h:109
-TUiWindow tui_window_layout(Rectangle frame, bool close_box);   // t_ui.h:119
-bool tui_close_clicked(TUiWindow w);   // t_ui.h:122
-void tui_close_hover(TUiWindow w);   // t_ui.h:125
+const TUiTheme *tui_theme(void);   // t_ui.h:40
+void tui_raised(Rectangle r);   // t_ui.h:44
+void tui_sunken(Rectangle r);   // t_ui.h:46
+void tui_border(Rectangle r, Color c);   // t_ui.h:48
+void tui_text(const char *text, Vector2 pos, float size, Color color);   // t_ui.h:51
+void tui_text_center(const char *text, Rectangle r, float size, Color color);   // t_ui.h:52
+float tui_text_width(const char *text, float size);   // t_ui.h:53
+void tui_text_embossed(const char *text, Vector2 pos, float size, Color color);   // t_ui.h:57
+TUiTextFit tui_measure_wrapped(const char *text, float size, float gap, float max_w);   // t_ui.h:73
+float tui_text_wrapped(const char *text, Vector2 pos, float size, float gap, float max_w, Color color, int max_lines);   // t_ui.h:77
+TUiButtonState tui_button_state(Rectangle r, Vector2 mouse, bool enabled, bool mouse_down);   // t_ui.h:94
+void tui_button(Rectangle r, const char *label, TUiButtonState state, float size);   // t_ui.h:99
+Rectangle tui_tooltip_layout(Vector2 anchor, float width, float height, int sw, int sh);   // t_ui.h:108
+void tui_tooltip(Rectangle r);   // t_ui.h:113
+TUiWindow tui_window(Rectangle frame, const char *title, bool close_box);   // t_ui.h:126
+TUiWindow tui_window_layout(Rectangle frame, bool close_box);   // t_ui.h:136
+bool tui_close_clicked(TUiWindow w);   // t_ui.h:139
+void tui_close_hover(TUiWindow w);   // t_ui.h:142
 ```
 
 ### `t_uistate.h` — где на экране стоят окна (запоминается между запусками)
@@ -689,7 +691,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:147
 ## 3. Тесты
 
 Проверки разъехались по `tests/test_*.c` (один файл — один блок),
-запускает их `tests/run_tests.c`. Всего проверок: **1641**.
+запускает их `tests/run_tests.c`. Всего проверок: **1659**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, а строку — в своём файле.
@@ -728,7 +730,8 @@ void tworld_shutdown(TWorld *world);   // t_world.h:147
 | `[рамка: панель и укрытие]` | `test_frame_panel()` | `tests/test_frame.c` | 228–1118 | 130 |
 | `[рамка: захват цели]` | `test_frame_lock()` | `tests/test_frame.c` | 1134–1220 | 19 |
 | `[интерфейс: геометрия окна 95-й]` | `test_ui_window()` | `tests/test_ui.c` | 23–78 | 18 |
-| `[интерфейс: кнопка 95-й]` | `test_ui_button()` | `tests/test_ui.c` | 86–105 | 6 |
+| `[интерфейс: кнопка 95-й]` | `test_ui_button()` | `tests/test_ui.c` | 140–159 | 6 |
+| `[интерфейс: подсказка у курсора]` | `test_ui_tooltip()` | `tests/test_ui.c` | 85–132 | 18 |
 | `[движок: запуск и кадры]` | `test_engine_boot()` | `tests/test_boot.c` | 9–16 | 1 |
 
 Самый большой раздел — `[звук]` (421 проверок).

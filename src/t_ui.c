@@ -23,6 +23,8 @@ static const TUiTheme g_theme = {
     .field      = { 26, 25, 23, 255 },     // утопленный слот
     .field_dark = { 18, 18, 16, 255 },
     .accent     = { 150, 122, 70, 255 },   // подсветка
+    .tip        = { 206, 194, 150, 250 },  // подсказка: светлая, как в 95-й
+    .tip_text   = { 38, 33, 22, 255 },     // на светлом — почти чёрный
 };
 
 const TUiTheme *tui_theme(void) { return &g_theme; }
@@ -152,6 +154,47 @@ void tui_button(Rectangle r, const char *label, TUiButtonState state, float size
     if (state == TUI_BTN_PRESSED) { pos.x += 1.0f; pos.y += 1.0f; }
 
     tui_text(label, pos, size, c);
+}
+
+// -----------------------------------------------------------------------------
+//  Подсказка
+// -----------------------------------------------------------------------------
+//  В 95-й подсказка не была окном: светло-жёлтый прямоугольник, тонкая
+//  тёмная рамка, без заголовка и фаски. Так она и читается как «временная
+//  записка», а не ещё одно окно поверх игры.
+Rectangle tui_tooltip_layout(Vector2 anchor, float width, float height,
+                             int sw, int sh)
+{
+    const float off    = 16.0f;   // чтобы курсор не закрывал первую строку
+    const float margin = 4.0f;
+
+    if (width  < 0.0f) width  = 0.0f;
+    if (height < 0.0f) height = 0.0f;
+
+    // На крошечном экране подсказка не может быть больше его самого.
+    if (width  > (float)sw - margin*2.0f) width  = (float)sw - margin*2.0f;
+    if (height > (float)sh - margin*2.0f) height = (float)sh - margin*2.0f;
+
+    float x = anchor.x + off;
+    float y = anchor.y + off;
+
+    // Справа/снизу не влезло — разворачиваем на другую сторону от курсора.
+    if (x + width  > (float)sw - margin) x = anchor.x - width  - off;
+    if (y + height > (float)sh - margin) y = anchor.y - height - off;
+
+    // Последняя страховка: даже после разворота не вылезаем за экран.
+    if (x < margin) x = margin;
+    if (y < margin) y = margin;
+    if (x + width  > (float)sw - margin) x = (float)sw - margin - width;
+    if (y + height > (float)sh - margin) y = (float)sh - margin - height;
+
+    return (Rectangle){ x, y, width, height };
+}
+
+void tui_tooltip(Rectangle r)
+{
+    DrawRectangleRec(r, g_theme.tip);
+    tui_border(r, g_theme.deepest);
 }
 
 // -----------------------------------------------------------------------------
