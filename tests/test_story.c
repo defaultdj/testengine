@@ -275,6 +275,38 @@ void test_dialogs(void)
         free(live); free(lq); free(lbag); free(lst);
     }
 
+    // ---- Геометрия окна разговора -------------------------------------------
+    //  Чистая функция без GPU: окно должно влезать на экран, а текст и
+    //  ответы — в его тело. Раньше высота считалась по числу символов, и
+    //  длинная реплика уезжала за край.
+    {
+        TDialogLayout L;
+        const char *long_text =
+            "Ну что, принёс траву? Мне нужна полынь, крапива и ещё немного "
+            "белладонны, но с ней поосторожнее — она ядовитая. Принеси три пучка, "
+            "и я дам тебе монет и бинтов на дорогу.";
+
+        tdialog_layout(1280, 720, long_text, 3, &L);
+
+        CHECK(L.win.body.width > 0.0f);
+        CHECK(L.text.x >= L.win.body.x);
+        CHECK(L.text.y >= L.win.body.y);
+        CHECK(L.text.x + L.text.width <= L.win.body.x + L.win.body.width + 0.01f);
+        CHECK(L.text.y + L.text.height <= L.win.body.y + L.win.body.height + 0.01f);
+        CHECK(L.choice_count == 3);
+        CHECK(L.choices[2].y + L.choices[2].height
+              <= L.win.body.y + L.win.body.height + 0.01f);
+        CHECK(L.win.frame.y >= 0.0f);
+        CHECK(L.win.frame.y + L.win.frame.height <= 720.0f);
+
+        // Узкий экран: окно сжимается, но остаётся на экране.
+        tdialog_layout(640, 480, long_text, 4, &L);
+        CHECK(L.win.frame.x >= 0.0f);
+        CHECK(L.win.frame.x + L.win.frame.width <= 640.0f);
+        CHECK(L.choices[3].x + L.choices[3].width
+              <= L.win.body.x + L.win.body.width + 0.01f);
+    }
+
     // Шага, которого нет в файле, открыть нельзя
     CHECK(!tdialog_open(st, bank, "Травница", "такого шага нет"));
 

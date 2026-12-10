@@ -21,6 +21,7 @@
 
 #include "t_common.h"
 #include "t_quest.h"
+#include "t_ui.h"
 
 #define TDLG_MAX_FILES   24
 #define TDLG_MAX_PAGES   96
@@ -175,5 +176,20 @@ const char *tdialog_greeting(const TDialogBank *bank, const char *owner,
 // quests нужен, чтобы скрыть ответы с невыполненным условием,
 // tracked — строка текущего задания над окном (можно NULL).
 void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked);
+
+//  Геометрия окна разговора — ЧИСТАЯ функция без рисования. Раньше высота
+//  окна считалась «сколько строк влезет по 60 символов», а ширина букв
+//  разная: длинная реплика обрезалась или окно оказывалось выше экрана.
+//  Теперь высота выводится из настоящего переноса t_ui, а тест держит
+//  «текст и ответы внутри тела окна» без GPU.
+typedef struct TDialogLayout {
+    TUiWindow win;
+    Rectangle text;                          // область реплики
+    Rectangle choices[TDLG_MAX_CHOICES];     // строки видимых ответов
+    int       choice_count;
+} TDialogLayout;
+
+void tdialog_layout(int sw, int sh, const char *text, int visible_choices,
+                    TDialogLayout *out);
 
 #endif // T_DIALOG_H
