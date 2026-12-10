@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **22356** строк кода (`src/*.c`), **4593** строк в заголовках, **8630** строк тестов.
+Объём: **22464** строк кода (`src/*.c`), **4626** строк в заголовках, **8726** строк тестов.
 
 ---
 
@@ -25,7 +25,7 @@
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
 | `t_death` | 22 | что происходит в МОМЕНТ смерти игрока | `t_log` |
 | `t_demo_bridge` | 173 | мостик автопрогона (make demo), см. src/t_demo.h | `t_engine`, `t_demo`, `t_log` |
-| `t_dialog` | 722 | диалоги с NPC | `t_hud`, `t_log` |
+| `t_dialog` | 755 | диалоги с NPC | `t_hud`, `t_log` |
 | `t_engine` | 932 | данные движка (TEngine) и то, что нужно не только main.c | `t_log`, `t_hud` |
 | `t_eye` | 312 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
 | `t_frame` | 697 | 2D-рамка выделения объекта в прицеле | `t_npc`, `t_hud` |
@@ -56,7 +56,7 @@
 | `t_shaders` | 277 | GLSL-исходники, вшитые в бинарь | `t_common` |
 | `t_sndmap` | 402 | карта звуков: роль в игре → файлы на диске | `t_log` |
 | `t_textures` | 713 | процедурные текстуры и загрузка своих | `t_math`, `t_log` |
-| `t_trade` | 488 | торговля: прилавок, покупка, продажа | `t_hud`, `t_log` |
+| `t_trade` | 563 | торговля: прилавок, покупка, продажа | `t_hud`, `t_log` |
 | `t_ui` | 406 | виджеты в духе Windows 95, но мрачные | `t_hud`, `t_log` |
 | `t_uistate` | 193 | где на экране стоят окна (запоминается между запусками) | `t_jason`, `t_log` |
 | `t_world` | 1464 | геометрия уровня: стены, пол, потолок, факелы | `t_math`, `t_log` |
@@ -176,17 +176,18 @@ bool tdemo_can_screenshot(void);   // t_demo.h:58
 ### `t_dialog.h` — диалоги с NPC
 
 ```c
-void tdialog_init(TDialogState *st);   // t_dialog.h:108
-bool tdialog_load(TDialogBank *bank, const char *path, char *err, int errcap);   // t_dialog.h:133
-bool tdialog_open(TDialogState *st, const TDialogBank *bank, const char *npc_name, const char *first_page);   // t_dialog.h:136
-bool tdialog_open_for(TDialogState *st, const TDialogBank *bank, const char *owner, const char *npc_name, const char *first_page);   // t_dialog.h:141
-bool tdialog_choose(TDialogState *st, int number, TQuests *quests, TInteract *bag, char *msg, int msgcap);   // t_dialog.h:146
-bool tdialog_advance(TDialogState *st, TQuests *quests, TInteract *bag, char *msg, int msgcap);   // t_dialog.h:150
-void tdialog_close(TDialogState *st);   // t_dialog.h:153
-int tdialog_visible_choices(const TDialogState *st, const TQuests *quests);   // t_dialog.h:156
-const char *tdialog_npc_display(const TDialogBank *bank, const char *id);   // t_dialog.h:159
-const char *tdialog_greeting(const TDialogBank *bank, const char *owner, const char *first_page, char *out, int out_cap);   // t_dialog.h:171
-void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked);   // t_dialog.h:177
+void tdialog_init(TDialogState *st);   // t_dialog.h:109
+bool tdialog_load(TDialogBank *bank, const char *path, char *err, int errcap);   // t_dialog.h:134
+bool tdialog_open(TDialogState *st, const TDialogBank *bank, const char *npc_name, const char *first_page);   // t_dialog.h:137
+bool tdialog_open_for(TDialogState *st, const TDialogBank *bank, const char *owner, const char *npc_name, const char *first_page);   // t_dialog.h:142
+bool tdialog_choose(TDialogState *st, int number, TQuests *quests, TInteract *bag, char *msg, int msgcap);   // t_dialog.h:147
+bool tdialog_advance(TDialogState *st, TQuests *quests, TInteract *bag, char *msg, int msgcap);   // t_dialog.h:151
+void tdialog_close(TDialogState *st);   // t_dialog.h:154
+int tdialog_visible_choices(const TDialogState *st, const TQuests *quests);   // t_dialog.h:157
+const char *tdialog_npc_display(const TDialogBank *bank, const char *id);   // t_dialog.h:160
+const char *tdialog_greeting(const TDialogBank *bank, const char *owner, const char *first_page, char *out, int out_cap);   // t_dialog.h:172
+void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked);   // t_dialog.h:178
+void tdialog_layout(int sw, int sh, const char *text, int visible_choices, TDialogLayout *out);   // t_dialog.h:192
 ```
 
 ### `t_engine.h` — данные движка (TEngine) и то, что нужно не только main.c
@@ -611,20 +612,21 @@ Texture2D ttex_get_by_name(TTextureBank *bank, const char *material, const char 
 ### `t_trade.h` — торговля: прилавок, покупка, продажа
 
 ```c
-void ttrade_init(TTrade *t, const char *title);   // t_trade.h:82
-bool ttrade_add_stock(TTrade *t, const char *name, int count, int price);   // t_trade.h:83
-int ttrade_stock_price(const TTrade *t, int index);   // t_trade.h:86
-bool ttrade_buy(TTrade *t, TInventory *inv, int index);   // t_trade.h:88
-bool ttrade_sell(TTrade *t, TInventory *inv, int slot);   // t_trade.h:89
-void ttrade_set_restock_day(TTrade *t, int weekday);   // t_trade.h:93
-bool ttrade_restock_if(TTrade *t, int weekday);   // t_trade.h:97
-void ttrade_seed(TTrade *t, uint32_t seed);   // t_trade.h:102
-bool ttrade_decay_day(TTrade *t, int weekday);   // t_trade.h:107
-const TShopItem *ttrade_stock_at(const TTrade *t, int index);   // t_trade.h:110
-void ttrade_open(TTrade *t);   // t_trade.h:112
-void ttrade_close(TTrade *t);   // t_trade.h:113
-bool ttrade_input(TTrade *t, TInventory *inv);   // t_trade.h:116
-void ttrade_draw(TTrade *t, TInventory *inv);   // t_trade.h:117
+void ttrade_init(TTrade *t, const char *title);   // t_trade.h:86
+bool ttrade_add_stock(TTrade *t, const char *name, int count, int price);   // t_trade.h:87
+int ttrade_stock_price(const TTrade *t, int index);   // t_trade.h:90
+bool ttrade_buy(TTrade *t, TInventory *inv, int index);   // t_trade.h:92
+bool ttrade_sell(TTrade *t, TInventory *inv, int slot);   // t_trade.h:93
+void ttrade_set_restock_day(TTrade *t, int weekday);   // t_trade.h:97
+bool ttrade_restock_if(TTrade *t, int weekday);   // t_trade.h:101
+void ttrade_seed(TTrade *t, uint32_t seed);   // t_trade.h:106
+bool ttrade_decay_day(TTrade *t, int weekday);   // t_trade.h:111
+const TShopItem *ttrade_stock_at(const TTrade *t, int index);   // t_trade.h:114
+void ttrade_open(TTrade *t);   // t_trade.h:116
+void ttrade_close(TTrade *t);   // t_trade.h:117
+void ttrade_layout(int sw, int sh, TTradeLayout *out);   // t_trade.h:130
+bool ttrade_input(TTrade *t, TInventory *inv);   // t_trade.h:133
+void ttrade_draw(TTrade *t, TInventory *inv);   // t_trade.h:134
 ```
 
 ### `t_ui.h` — виджеты в духе Windows 95, но мрачные
@@ -683,7 +685,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:147
 ## 3. Тесты
 
 Проверки разъехались по `tests/test_*.c` (один файл — один блок),
-запускает их `tests/run_tests.c`. Всего проверок: **1596**.
+запускает их `tests/run_tests.c`. Всего проверок: **1631**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, а строку — в своём файле.
@@ -703,13 +705,13 @@ void tworld_shutdown(TWorld *world);   // t_world.h:147
 | `[камера: пиксели лица]` | `test_cctv()` | `tests/test_cctv.c` | 10–476 | 76 |
 | `[взаимодействие]` | `test_interact()` | `tests/test_interact.c` | 10–1002 | 187 |
 | `[задания]` | `test_quests()` | `tests/test_story.c` | 10–71 | 23 |
-| `[диалоги]` | `test_dialogs()` | `tests/test_story.c` | 74–285 | 57 |
-| `[файл диалогов]` | `test_dialogs_file()` | `tests/test_story.c` | 292–358 | 4 |
+| `[диалоги]` | `test_dialogs()` | `tests/test_story.c` | 74–317 | 69 |
+| `[файл диалогов]` | `test_dialogs_file()` | `tests/test_story.c` | 324–390 | 4 |
 | `[сумка]` | `test_inventory()` | `tests/test_items.c` | 10–104 | 40 |
 | `[здоровье и раны]` | `test_health()` | `tests/test_items.c` | 107–203 | 30 |
 | `[крафт]` | `test_craft()` | `tests/test_items.c` | 206–360 | 49 |
 | `[травы скопом: квест не ломается]` | `test_groups()` | `tests/test_items.c` | 363–440 | 21 |
-| `[торговля]` | `test_trade()` | `tests/test_items.c` | 443–542 | 39 |
+| `[торговля]` | `test_trade()` | `tests/test_items.c` | 443–606 | 62 |
 | `[звук]` | `test_audio()` | `tests/test_audio.c` | 10–2132 | 421 |
 | `[шаги: набор вариантов]` | `test_audio_step_set()` | `tests/test_sndmap.c` | 542–680 | 19 |
 | `[карта звуков: роль → файл]` | `test_sndmap()` | `tests/test_sndmap.c` | 15–432 | 78 |
