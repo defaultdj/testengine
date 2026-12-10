@@ -315,6 +315,49 @@ void engine_handle_input(TEngine *e)
                 // закрывал разговор и ничего не открывал.
                 if (e->dialog.want_trade) open_trade_for_talker(e);
             }
+
+            // ---- Мышь ----------------------------------------------------
+            //  Курсор в разговоре уже свободен, но раньше ничего не делал:
+            //  ответы выбирались только цифрами. Наведение подсвечивает
+            //  строку, клик выбирает её. Геометрия та же, что у отрисовки
+            //  (tdialog_hit -> tdialog_layout), иначе клик уходил бы мимо.
+            {
+                Vector2 mouse = GetMousePosition();
+                int hover = tdialog_hit(&e->dialog, &e->quests,
+                                        GetScreenWidth(), GetScreenHeight(), mouse);
+
+                if (hover >= 0) e->dialog.selected = hover + 1;
+
+                if (hover >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+                {
+                    tdialog_choose(&e->dialog, hover + 1, &e->quests,
+                                   &e->interact, msg, sizeof(msg));
+                    if (msg[0])
+                    {
+                        thud_message(&e->hud, "%s", msg);
+                        taudio_play(&e->audio, TSND_PICKUP, 0.9f);
+                    }
+
+                    if (e->dialog.want_trade) open_trade_for_talker(e);
+                }
+                else if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)
+                         && e->dialog.open && e->dialog.bank
+                         && e->dialog.page >= 0
+                         && e->dialog.page < e->dialog.bank->page_count)
+                {
+                    // Крестик закрывает разговор так же, как окно сумки и
+                    // магазина. Считаем геометрию только на отпускании:
+                    // нажатие по строке уже обработано выше.
+                    TDialogLayout L;
+                    tdialog_layout(GetScreenWidth(), GetScreenHeight(),
+                                   e->dialog.bank->pages[e->dialog.page].text,
+                                   tdialog_visible_choices(&e->dialog, &e->quests),
+                                   &L);
+
+                    if (CheckCollisionPointRec(mouse, L.win.close))
+                        tdialog_close(&e->dialog);
+                }
+            }
         }
         return;   // остальные клавиши в разговоре не работают
     }

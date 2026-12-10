@@ -299,6 +299,24 @@ void test_dialogs(void)
         CHECK(L.win.frame.y >= 0.0f);
         CHECK(L.win.frame.y + L.win.frame.height <= 720.0f);
 
+        // Мышь: попадание считается по тем же прямоугольникам, что видит
+        // игрок. Иначе подсветка была бы на одной строке, а клик — на другой.
+        CHECK(tdialog_choice_at(&L, (Vector2){ L.choices[1].x + 4.0f,
+                                               L.choices[1].y + 4.0f }) == 1);
+        CHECK(tdialog_choice_at(&L, (Vector2){ L.text.x + 4.0f,
+                                               L.text.y + 4.0f }) == -1);
+        CHECK(tdialog_choice_at(&L, (Vector2){ L.choices[0].x - 10.0f,
+                                               L.choices[0].y }) == -1);
+
+        // Закрытый разговор никуда не попадает.
+        {
+            TDialogState shut;
+            tdialog_init(&shut);
+            CHECK(tdialog_hit(&shut, q, 1280, 720,
+                              (Vector2){ L.choices[0].x + 4.0f,
+                                         L.choices[0].y + 4.0f }) == -1);
+        }
+
         // Узкий экран: окно сжимается, но остаётся на экране.
         tdialog_layout(640, 480, long_text, 4, &L);
         CHECK(L.win.frame.x >= 0.0f);

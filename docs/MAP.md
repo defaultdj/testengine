@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **22534** строк кода (`src/*.c`), **4647** строк в заголовках, **8754** строк тестов.
+Объём: **22601** строк кода (`src/*.c`), **4658** строк в заголовках, **8772** строк тестов.
 
 ---
 
@@ -25,14 +25,14 @@
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
 | `t_death` | 22 | что происходит в МОМЕНТ смерти игрока | `t_log` |
 | `t_demo_bridge` | 173 | мостик автопрогона (make demo), см. src/t_demo.h | `t_engine`, `t_demo`, `t_log` |
-| `t_dialog` | 755 | диалоги с NPC | `t_hud`, `t_log` |
+| `t_dialog` | 779 | диалоги с NPC | `t_hud`, `t_log` |
 | `t_engine` | 932 | данные движка (TEngine) и то, что нужно не только main.c | `t_log`, `t_hud` |
 | `t_eye` | 312 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
 | `t_frame` | 697 | 2D-рамка выделения объекта в прицеле | `t_npc`, `t_hud` |
 | `t_health` | 431 | здоровье, раны и заражение | `t_hud`, `t_log` |
 | `t_herb` | 705 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
 | `t_hud` | 1417 | экранный интерфейс: отладка, подсказки, консоль | `t_ui`, `t_log` |
-| `t_input` | 619 | ввод игрока: клавиши, мышь, свободная камера, снимок | `t_engine`, `t_log`, `t_hud` |
+| `t_input` | 662 | ввод игрока: клавиши, мышь, свободная камера, снимок | `t_engine`, `t_log`, `t_hud` |
 | `t_interact` | 1181 | объекты, с которыми можно взаимодействовать | `t_npc`, `t_math`, `t_log` |
 | `t_interdraw` | 363 | пиксели объектов, HUD, летящие предметы и слайдеры | `t_interact`, `t_frame`, `t_hud`, `t_herb`, `t_math` |
 | `t_intertext` | 369 | что написать на рамке и в панели: подписи, причины, тон | `t_interact` |
@@ -188,6 +188,8 @@ const char *tdialog_npc_display(const TDialogBank *bank, const char *id);   // t
 const char *tdialog_greeting(const TDialogBank *bank, const char *owner, const char *first_page, char *out, int out_cap);   // t_dialog.h:172
 void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked);   // t_dialog.h:178
 void tdialog_layout(int sw, int sh, const char *text, int visible_choices, TDialogLayout *out);   // t_dialog.h:192
+int tdialog_choice_at(const TDialogLayout *L, Vector2 mouse);   // t_dialog.h:198
+int tdialog_hit(const TDialogState *st, const TQuests *quests, int sw, int sh, Vector2 mouse);   // t_dialog.h:203
 ```
 
 ### `t_engine.h` — данные движка (TEngine) и то, что нужно не только main.c
@@ -687,7 +689,7 @@ void tworld_shutdown(TWorld *world);   // t_world.h:147
 ## 3. Тесты
 
 Проверки разъехались по `tests/test_*.c` (один файл — один блок),
-запускает их `tests/run_tests.c`. Всего проверок: **1637**.
+запускает их `tests/run_tests.c`. Всего проверок: **1641**.
 
 Разделы идут в том же порядке, что и в консоли: провал печатается
 `[метка]`, поэтому ищи метку из вывода, а строку — в своём файле.
@@ -707,8 +709,8 @@ void tworld_shutdown(TWorld *world);   // t_world.h:147
 | `[камера: пиксели лица]` | `test_cctv()` | `tests/test_cctv.c` | 10–476 | 76 |
 | `[взаимодействие]` | `test_interact()` | `tests/test_interact.c` | 10–1002 | 187 |
 | `[задания]` | `test_quests()` | `tests/test_story.c` | 10–71 | 23 |
-| `[диалоги]` | `test_dialogs()` | `tests/test_story.c` | 74–317 | 69 |
-| `[файл диалогов]` | `test_dialogs_file()` | `tests/test_story.c` | 324–390 | 4 |
+| `[диалоги]` | `test_dialogs()` | `tests/test_story.c` | 74–335 | 73 |
+| `[файл диалогов]` | `test_dialogs_file()` | `tests/test_story.c` | 342–408 | 4 |
 | `[сумка]` | `test_inventory()` | `tests/test_items.c` | 10–104 | 40 |
 | `[здоровье и раны]` | `test_health()` | `tests/test_items.c` | 107–203 | 30 |
 | `[крафт]` | `test_craft()` | `tests/test_items.c` | 206–360 | 49 |

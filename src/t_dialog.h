@@ -102,7 +102,7 @@ typedef struct TDialogState {
     // Разговор попросил открыть прилавок («действие торговать»). Диалог
     // сам торговлю не знает; флаг читает main.c сразу после ответа.
     bool        want_trade;
-    int         selected;    // подсвеченный ответ (0..choice_count-1)
+    int         selected;    // подсвеченный ВИДИМЫЙ ответ (1..N, 0 — нет)
     char        npc_name[48];
 } TDialogState;
 
@@ -191,5 +191,16 @@ typedef struct TDialogLayout {
 
 void tdialog_layout(int sw, int sh, const char *text, int visible_choices,
                     TDialogLayout *out);
+
+//  Какая строка ответа под курсором. Возвращает ВИДИМЫЙ номер с нуля
+//  (0 — первый показанный ответ) или -1. Чистая функция: тем же
+//  прямоугольникам, что и отрисовка, но без GPU.
+int tdialog_choice_at(const TDialogLayout *L, Vector2 mouse);
+
+//  То же, но по всему состоянию разговора: сам считает геометрию по
+//  текущей реплике и видимым ответам. Нужно вводу, чтобы не повторять
+//  расчёт окна второй раз в другом файле.
+int tdialog_hit(const TDialogState *st, const TQuests *quests,
+                int sw, int sh, Vector2 mouse);
 
 #endif // T_DIALOG_H

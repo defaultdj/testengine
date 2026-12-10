@@ -663,6 +663,30 @@ void tdialog_layout(int sw, int sh, const char *text, int visible_choices,
     }
 }
 
+int tdialog_choice_at(const TDialogLayout *L, Vector2 mouse)
+{
+    if (!L) return -1;
+
+    for (int i = 0; i < L->choice_count && i < TDLG_MAX_CHOICES; i++)
+        if (CheckCollisionPointRec(mouse, L->choices[i])) return i;
+
+    return -1;
+}
+
+int tdialog_hit(const TDialogState *st, const TQuests *quests,
+                int sw, int sh, Vector2 mouse)
+{
+    if (!st || !st->open || !st->bank) return -1;
+    if (st->page < 0 || st->page >= st->bank->page_count) return -1;
+
+    int visible = tdialog_visible_choices(st, quests);
+    if (visible <= 0) return -1;
+
+    TDialogLayout L;
+    tdialog_layout(sw, sh, st->bank->pages[st->page].text, visible, &L);
+    return tdialog_choice_at(&L, mouse);
+}
+
 void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked)
 {
     if (!st || !st->open || !st->bank) return;
