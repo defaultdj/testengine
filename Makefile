@@ -203,7 +203,7 @@ check: | dirs
 #  Почему это стоит помнить: однажды тест «карта игры» держал мир и карту
 #  (tinter_set_world) и не освобождал их — 18 блоков из tqmap_parse и
 #  tworld_build_from_map, ~1.1 МБ. Тесты были «0 провалов», а цель — красная.
-#  Утечка была в тесте, а не в движке; освобождение — в tests/run_tests.c.
+#  Утечка была в тесте, а не в движке; освобождение — в tests/test_*.c.
 check-asan: | dirs
 	@mkdir -p build/tests
 	$(CC) $(CSTD) $(WARN) -O1 -g -DTENGINE_NO_MAIN -fsanitize=address,undefined \

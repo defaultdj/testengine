@@ -176,33 +176,48 @@ def test_sections():
     Каждая `test_x()` печатает свою метку `[имя]` первой строкой — по ней
     консоль и говорит, где провал. Поэтому раздел = функция, а метка —
     то, что написано в её теле.
+
+    Проверки разъехались по `tests/test_*.c`, поэтому сканируем все такие
+    файлы, а порядок берём из run_tests.c: там видно, в каком порядке они
+    реально запускаются (и в каком порядке печатается консоль).
     """
-    path = os.path.join(ROOT, "tests", "run_tests.c")
-    text = read(path)
-    lines = text.split("\n")
+    run_path = os.path.join(ROOT, "tests", "run_tests.c")
+    order = []
+    for line in read(run_path).split("\n"):
+        m = re.match(r"^\s+(test_\w+)\(\);", line)
+        if m:
+            order.append(m.group(1))
+    rank = {name: i for i, name in enumerate(order)}
 
     sections = []
+    for path in sorted(glob.glob(os.path.join(ROOT, "tests", "test_*.c"))):
+        text = read(path)
+        lines = text.split("\n")
+        rel = os.path.relpath(path, ROOT)
 
-    for f in split_functions(text):
-        if not f["name"].startswith("test_"):
-            continue
+        for f in split_functions(text):
+            if not f["name"].startswith("test_"):
+                continue
 
-        label = ""
-        checks = 0
-        for line in lines[f["line"] - 1:f["end"]]:
-            m = LABEL_RE.search(line)
-            if m and not label:
-                label = m.group(1)
-            checks += line.count("CHECK(")
+            label = ""
+            checks = 0
+            for line in lines[f["line"] - 1:f["end"]]:
+                m = LABEL_RE.search(line)
+                if m and not label:
+                    label = m.group(1)
+                checks += line.count("CHECK(")
 
-        # Помощники вроде test_aim_camera() — не раздел: у них нет метки
-        # и нет проверок. В список идут только настоящие тесты.
-        if not label and checks == 0:
-            continue
+            # Помощники вроде test_aim_camera() — не раздел: у них нет метки
+            # и нет проверок. В список идут только настоящие тесты.
+            if not label and checks == 0:
+                continue
 
-        sections.append({"label": label or f["name"], "name": f["name"],
-                         "line": f["line"], "end": f["end"], "checks": checks})
+            sections.append({"label": label or f["name"], "name": f["name"],
+                             "line": f["line"], "end": f["end"], "checks": checks,
+                             "file": rel})
 
+    # Неизвестные (не вызванные из main) — в конец, чтобы не терять.
+    sections.sort(key=lambda s: rank.get(s["name"], 10**9))
     return sections
 
 
@@ -253,7 +268,8 @@ def build():
 
     total_c = sum(len(read(f).split("\n")) for f in src_c)
     total_h = sum(len(read(f).split("\n")) for f in src_h)
-    total_t = len(read(os.path.join(ROOT, "tests", "run_tests.c")).split("\n"))
+    total_t = sum(len(read(f).split("\n"))
+                  for f in glob.glob(os.path.join(ROOT, "tests", "*.c")))
 
     L = []
     A = L.append
@@ -309,17 +325,19 @@ def build():
     A("## 3. Тесты")
     A("")
     sections = test_sections()
-    A("`tests/run_tests.c`, запуск: `make check`. Проверок в файле: **%d**."
+    A("Проверки разъехались по `tests/test_*.c` (один файл — один блок),")
+    A("запускает их `tests/run_tests.c`. Всего проверок: **%d**."
       % sum(s2["checks"] for s2 in sections))
     A("")
     A("Разделы идут в том же порядке, что и в консоли: провал печатается")
-    A("`[метка]`, поэтому ищи метку из вывода, строку — здесь.")
+    A("`[метка]`, поэтому ищи метку из вывода, а строку — в своём файле.")
     A("")
-    A("| метка в консоли | функция | строки | проверок |")
-    A("|---|---|---|---:|")
+    A("| метка в консоли | функция | файл | строки | проверок |")
+    A("|---|---|---|---|---:|")
     for sec in sections:
-        A("| `[%s]` | `%s()` | %d–%d | %d |" % (
-            sec["label"], sec["name"], sec["line"], sec["end"], sec["checks"]))
+        A("| `[%s]` | `%s()` | `%s` | %d–%d | %d |" % (
+            sec["label"], sec["name"], sec["file"],
+            sec["line"], sec["end"], sec["checks"]))
     A("")
     A("Самый большой раздел — `[%s]` (%d проверок)." % (
         max(sections, key=lambda x: x["checks"])["label"],
