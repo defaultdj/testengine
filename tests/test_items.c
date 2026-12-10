@@ -575,6 +575,32 @@ void test_trade(void)
     CHECK(!ttrade_buy(t, inv, 99));
     CHECK(!ttrade_buy(t, inv, -1));
 
+    //  Геометрия магазина — чистая функция, проверяем без GPU. Слоты
+    //  обязаны лежать внутри тела своего окна, а окна — на экране: иначе
+    //  клик уходит мимо и «кнопка не работает» только у игрока.
+    {
+        TTradeLayout L;
+        ttrade_layout(1280, 720, &L);
+
+        CHECK(L.shop.body.width > 0.0f);
+        CHECK(L.shop_slots[0].x >= L.shop.body.x);
+        CHECK(L.shop_slots[0].y >= L.shop.body.y);
+        CHECK(L.shop_slots[TTRADE_STOCK-1].y + L.shop_slots[TTRADE_STOCK-1].height
+              <= L.shop.body.y + L.shop.body.height + 0.01f);
+        CHECK(L.sell_slots[TINV_SLOTS-1].y + L.sell_slots[TINV_SLOTS-1].height
+              <= L.sell.body.y + L.sell.body.height + 0.01f);
+        CHECK(L.shop.frame.x + L.shop.frame.width <= 1280.0f);
+        CHECK(L.sell.frame.x + L.sell.frame.width <= 1280.0f);
+        CHECK(L.money.y >= 0.0f && L.money.y + L.money.height <= 720.0f);
+
+        // Узкий экран: окна сжимаются, но не уезжают за край.
+        ttrade_layout(640, 480, &L);
+        CHECK(L.shop.frame.x >= 0.0f);
+        CHECK(L.sell.frame.x + L.sell.frame.width <= 640.0f);
+        CHECK(L.shop_slots[1].x + L.shop_slots[1].width
+              <= L.shop.body.x + L.shop.body.width + 0.01f);
+    }
+
     free(t);
     free(inv);
 }

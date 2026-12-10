@@ -38,6 +38,7 @@
 #include "t_common.h"
 #include "t_inventory.h"
 #include "t_math.h"
+#include "t_ui.h"
 
 #define TTRADE_STOCK 12
 
@@ -114,6 +115,19 @@ const TShopItem *ttrade_stock_at(const TTrade *t, int index);
 
 void ttrade_open(TTrade *t);
 void ttrade_close(TTrade *t);
+
+//  Геометрия окон магазина — ЧИСТАЯ функция без рисования. Ввод и
+//  отрисовка обязаны брать прямоугольники отсюда: иначе клик «мимо»
+//  появляется только у игрока, а тест этого не видит.
+typedef struct TTradeLayout {
+    TUiWindow shop;                    // окно торговца (его инвентарь)
+    TUiWindow sell;                    // окно твоих вещей
+    Rectangle shop_slots[TTRADE_STOCK];
+    Rectangle sell_slots[TINV_SLOTS];
+    Rectangle money;                   // плашка «монет: N»
+} TTradeLayout;
+
+void ttrade_layout(int sw, int sh, TTradeLayout *out);
 
 // Ввод мышью/клавишами. false — торговля закрылась.
 bool ttrade_input(TTrade *t, TInventory *inv);
