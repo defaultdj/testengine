@@ -619,6 +619,11 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
             if (!in->frame_from_valid) in->frame_spring = 0.0f;
 
             in->frame_sound_lock = 0;
+
+            //  Новый объект — прибор ещё не опознал его: засечка побежит
+            //  с начала, уголки защёлкнутся по очереди. Без сброса рамка
+            //  «переезжала» уже опознанной, и захват не читался вовсе.
+            in->frame_lock = 0.0f;
         }
 
         in->frame_index = in->focused;
@@ -627,6 +632,19 @@ void tinter_update(TInteract *in, Camera3D cam, float dt)
     else if (in->frame_timer <= 0.0f)
     {
         in->frame_index = -1;
+    }
+
+    // ---- Захват цели -------------------------------------------------------
+    //
+    //  Пока объект в прицеле, прибор «опознаёт» его: засечка обегает контур,
+    //  уголки защёлкиваются по одному. Ноль поставлен выше — в момент смены
+    //  цели; здесь только время. На уходе не сбрасываем: гаснущая рамка уже
+    //  не рисует захват (см. t_frame.c), а следующий объект всё равно
+    //  начнёт с нуля.
+    if (in->frame_index >= 0)
+    {
+        in->frame_lock += dt/TINTER_LOCK_SECONDS;
+        if (in->frame_lock > 1.0f) in->frame_lock = 1.0f;
     }
 
     // Текст подсказки

@@ -28,6 +28,109 @@ static float frame_remap01(float v, float lo, float len)
     return t*t*(3.0f - 2.0f*t);
 }
 
+// ---- Захват цели ------------------------------------------------------------
+//
+//  Задержка старта уголка — доля всего захвата. 0.15 даёт 0 / 15 / 30 / 45 %
+//  от TINTER_LOCK_SECONDS: на 0.24 с это 0 / 36 / 72 / 108 мс. Разница
+//  заметна глазом, но не превращается в «очередь» — рамка собирается
+//  одним движением, просто не разом.
+#define TFRAME_LOCK_STAGGER 0.15f
+
+//  Засечка пробегает контур за первые 72 % захвата: к моменту, когда
+//  последний уголок защёлкнулся, сканер уже погас. Иначе два движения
+//  спорят за внимание.
+#define TFRAME_LOCK_SWEEP 0.72f
+
+float tframe_lock_arm(int corner, float lock)
+{
+    if (lock <= 0.0f) return 0.0f;
+    if (lock >= 1.0f) return 1.0f;
+
+    if (corner < 0) corner = 0;
+    corner &= 3;
+
+    float delay = TFRAME_LOCK_STAGGER*(float)corner;
+    float t = (lock - delay)/(1.0f - delay);
+
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+
+    //  smoothstep: уголок трогается мягко и так же мягко останавливается.
+    //  Линейный рост читался как «ползёт», а не «защёлкнулся».
+    return t*t*(3.0f - 2.0f*t);
+}
+
+float tframe_lock_sweep(float lock)
+{
+    if (lock <= 0.0f || lock >= 1.0f) return -1.0f;
+
+    float s = lock/TFRAME_LOCK_SWEEP;
+    if (s >= 1.0f) return -1.0f;
+
+    return s;
+}
+
+//  Засечка-сканер: короткий яркий штрих с тусклым хвостом, бегущий по
+//  периметру рамки. Края не закругляются — прибор не рисовал бы «каплю».
+static void draw_lock_sweep(Rectangle r, float s, float ui, Color color)
+{
+    if (s < 0.0f) return;
+
+    float w = r.width, h = r.height;
+    if (w < 4.0f || h < 4.0f) return;
+
+    float per = 2.0f*(w + h);
+    float p   = s*per;
+
+    int   edge;
+    float along;
+
+    if      (p < w)          { edge = 0; along = p; }
+    else if (p < w + h)      { edge = 1; along = p - w; }
+    else if (p < w*2.0f + h) { edge = 2; along = p - w - h; }
+    else                     { edge = 3; along = p - w*2.0f - h; }
+
+    float len = (edge == 0 || edge == 2) ? w : h;
+    if (along > len) along = len;
+
+    float seg = fmaxf(12.0f, 20.0f*ui);
+    float t0  = along - seg;
+    if (t0 < 0.0f) t0 = 0.0f;
+
+    float thick = fmaxf(1.0f, roundf(2.0f*ui));
+    float head  = seg*0.4f;
+
+    // Два прохода: тусклый хвост и яркая голова. Голова — та же геометрия,
+    // только короче и светлее: отдельная форма не нужна.
+    for (int pass = 0; pass < 2; pass++)
+    {
+        float a = (pass == 0) ? t0 : fmaxf(t0, along - head);
+        float b = along;
+        if (b - a < 0.5f) continue;
+
+        //  Голова светлее хвоста, но выводится ИЗ цвета рамки: у
+        //  недоступной цели контур приглушён, и белая засечка на нём
+        //  выглядела бы как «сюда можно», то есть врала бы.
+        Color c = (pass == 0)
+                ? (Color){ color.r, color.g, color.b,
+                           (unsigned char)(color.a*0.35f) }
+                : (Color){ (unsigned char)(color.r + (255 - color.r)*0.55f),
+                           (unsigned char)(color.g + (255 - color.g)*0.55f),
+                           (unsigned char)(color.b + (255 - color.b)*0.55f),
+                           color.a };
+
+        Rectangle sr;
+
+        if      (edge == 0) sr = (Rectangle){ r.x + a, r.y, b - a, thick };
+        else if (edge == 1) sr = (Rectangle){ r.x + w - thick, r.y + a, thick, b - a };
+        else if (edge == 2) sr = (Rectangle){ r.x + a, r.y + h - thick, b - a, thick };
+        else                sr = (Rectangle){ r.x, r.y + a, thick, b - a };
+
+        DrawRectangle((int)roundf(sr.x), (int)roundf(sr.y),
+                      (int)roundf(sr.width), (int)roundf(sr.height), c);
+    }
+}
+
 void tframe_draw_focus_frame(const TInteract *in, Camera3D cam)
 {
     int idx = tinter_frame_target_index(in);
@@ -456,7 +559,23 @@ void tframe_draw_focus_frame(const TInteract *in, Camera3D cam)
     }
     else
     {
-        thud_draw_corner_frame(r, frame_col, thick, arm);
+        //  Захват: каждое плечо растёт своей долей, поэтому рамка
+        //  «собирается» по уголкам. При lock = 1 это обычные четыре L.
+        float arms[4];
+
+        for (int i = 0; i < 4; i++)
+            arms[i] = arm*tframe_lock_arm(i, in->frame_lock);
+
+        thud_draw_corner_frame_arms(r, frame_col, thick, arms);
+    }
+
+    //  Засечка-сканер бежит поверх контура: она часть захвата, а не
+    //  отдельное окно. На пунктирном контуре (перекрытая цель) она читалась
+    //  бы как ещё один штрих, поэтому там её нет.
+    if (!partial)
+    {
+        float sweep = tframe_lock_sweep(in->frame_lock);
+        if (sweep >= 0.0f) draw_lock_sweep(r, sweep, ui, frame_col);
     }
 
     // Полоска заряда — ПОСЛЕ рамки, но ДО панели: она часть рамки, а не

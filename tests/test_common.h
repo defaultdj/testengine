@@ -23,6 +23,7 @@
 #include "t_world.h"
 #include "t_cctv.h"
 #include "t_interact.h"
+#include "t_frame.h"
 #include "t_eye.h"
 #include "t_herb.h"
 #include "t_quest.h"
@@ -101,6 +102,7 @@ void test_textures_custom(void);
 void test_audio_step_set(void);
 void test_death_locks_world(void);
 void test_frame_panel(void);
+void test_frame_lock(void);
 void test_engine_boot(void);
 
 #endif // T_TEST_COMMON_H

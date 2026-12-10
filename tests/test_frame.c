@@ -1116,3 +1116,105 @@ void test_frame_panel(void)
         CHECK(in->cover == TINTER_COVER_NONE);
     }
 }
+
+// --- Захват цели: засечка и поочерёдные уголки --------------------------------
+//
+//  Раньше рамка появлялась пружиной целиком: красиво, но не говорило, что
+//  прибор ИМЕННО ОПОЗНАЛ цель. Здесь проверяется ФОРМА захвата, а не пиксели:
+//
+//   * уголки стартуют со сдвигом (на середине TL > TR > BL > BR) — рамка
+//     собирается по кругу, а не раскрывается вся разом;
+//   * засечка проходит ровно один раз и гаснет ДО конца захвата, чтобы не
+//     спорить с последним уголком;
+//   * смена цели начинает захват с нуля, а не оставляет «уже опознанным»
+//     прошлый объект.
+//
+//  Если убрать сдвиг фаз, первый блок упадёт на строгом порядке; если
+//  не сбрасывать frame_lock при смене цели — третий.
+void test_frame_lock(void)
+{
+    fprintf(stderr, "\n[рамка: захват цели]\n");
+
+    // ---- Уголки защёлкиваются по очереди ---------------------------------
+    {
+        for (int i = 0; i < 4; i++) CHECK(tframe_lock_arm(i, 0.0f) == 0.0f);
+        for (int i = 0; i < 4; i++) CHECK(tframe_lock_arm(i, 1.0f) == 1.0f);
+
+        float a0 = tframe_lock_arm(0, 0.5f);
+        float a1 = tframe_lock_arm(1, 0.5f);
+        float a2 = tframe_lock_arm(2, 0.5f);
+        float a3 = tframe_lock_arm(3, 0.5f);
+
+        fprintf(stderr, "  захват 50%%: уголки %.2f %.2f %.2f %.2f\n",
+                (double)a0, (double)a1, (double)a2, (double)a3);
+
+        CHECK(a0 > a1 && a1 > a2 && a2 > a3);
+        CHECK(a0 > 0.4f);
+        CHECK(a3 < 0.1f);
+
+        //  Монотонно и в границах: плечо не отрастает обратно и не
+        //  перескакивает единицу на перелёте пружины.
+        for (int c = 0; c < 4; c++)
+        {
+            float prev = -1.0f;
+
+            for (int k = 0; k <= 20; k++)
+            {
+                float v = tframe_lock_arm(c, (float)k/20.0f);
+                CHECK(v >= 0.0f && v <= 1.0f);
+                CHECK(v >= prev);
+                prev = v;
+            }
+        }
+    }
+
+    // ---- Засечка: один проход и раннее гашение ---------------------------
+    {
+        CHECK(tframe_lock_sweep(0.0f) < 0.0f);       // захват не начался
+        CHECK(tframe_lock_sweep(1.0f) < 0.0f);       // уже опознан
+
+        float s0 = tframe_lock_sweep(0.1f);
+        float s1 = tframe_lock_sweep(0.4f);
+
+        CHECK(s0 >= 0.0f && s0 < s1);                // бежит вперёд
+        CHECK(s1 < 1.0f);                            // ещё не на исходе
+
+        //  Гаснет до конца захвата: на 80 % её уже нет. Иначе сканер
+        //  спорит с последним защёлкивающимся уголком.
+        CHECK(tframe_lock_sweep(0.8f) < 0.0f);
+    }
+
+    // ---- В кадре: новая цель начинает захват с нуля ----------------------
+    {
+        tinter_set_level(NULL);
+
+        TInteract *in = &shared_inter_storage;
+        tinter_init(in);
+
+        tinter_add(in, THING_CHEST, (Vector3){ 0, 0, 1.4f }, "монеты", 1);
+
+        Camera3D cam = test_aim_camera(0, 0);
+        cam.position.y = 0.2f;
+
+        //  Первый же кадр: цель есть, но прибор её ещё не опознал.
+        tinter_update(in, cam, 0.016f);
+        CHECK(in->frame_index == 0);
+        CHECK(in->frame_lock > 0.0f);
+        CHECK(in->frame_lock < 0.2f);
+
+        //  Через TINTER_LOCK_SECONDS — опознана полностью.
+        for (int i = 0; i < 30; i++) tinter_update(in, cam, 0.016f);
+        CHECK(in->frame_lock >= 1.0f);
+
+        //  Отвернулись (рамка ушла) и снова навели: захват заново.
+        Camera3D away = cam;
+        away.target = (Vector3){ 0, 1.6f, -10.0f };
+
+        for (int i = 0; i < 40; i++) tinter_update(in, away, 0.016f);
+        CHECK(in->frame_index == -1);
+
+        tinter_update(in, cam, 0.016f);
+        CHECK(in->frame_index == 0);
+        CHECK(in->frame_lock < 0.2f);
+    }
+}

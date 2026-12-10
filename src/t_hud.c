@@ -571,19 +571,30 @@ Rectangle thud_atlas_tile(Texture2D atlas, int segment)
 }
 
 // Четыре уголка одним местом: и подложка, и контур рисуются этой функцией.
+//
+//  Плечи задаются ПООТДЕЛЬНОСТИ (TL, TR, BL, BR): при захвате цели уголки
+//  защёлкиваются по очереди, и общая длина плеча не дала бы этого показать.
+//  Обычная рамка — четыре одинаковых числа через обёртку ниже.
+static void draw_brackets_arms(float x, float y, float w, float h,
+                               float a0, float a1, float a2, float a3,
+                               float t, Color c)
+{
+    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)a0, (int)t, c);
+    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)t,  (int)a0, c);
+
+    DrawRectangle((int)roundf(x+w-a1),      (int)roundf(y),           (int)a1, (int)t, c);
+    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y),           (int)t,  (int)a1, c);
+
+    DrawRectangle((int)roundf(x),           (int)roundf(y+h-t),       (int)a2, (int)t, c);
+    DrawRectangle((int)roundf(x),           (int)roundf(y+h-a2),      (int)t,  (int)a2, c);
+
+    DrawRectangle((int)roundf(x+w-a3),      (int)roundf(y+h-t),       (int)a3, (int)t, c);
+    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y+h-a3),      (int)t,  (int)a3, c);
+}
+
 static void draw_brackets(float x, float y, float w, float h, float arm, float t, Color c)
 {
-    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)arm, (int)t, c);
-    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)t,   (int)arm, c);
-
-    DrawRectangle((int)roundf(x+w-arm),     (int)roundf(y),           (int)arm, (int)t, c);
-    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y),           (int)t,   (int)arm, c);
-
-    DrawRectangle((int)roundf(x),           (int)roundf(y+h-t),       (int)arm, (int)t, c);
-    DrawRectangle((int)roundf(x),           (int)roundf(y+h-arm),     (int)t,   (int)arm, c);
-
-    DrawRectangle((int)roundf(x+w-arm),     (int)roundf(y+h-t),       (int)arm, (int)t, c);
-    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y+h-arm),     (int)t,   (int)arm, c);
+    draw_brackets_arms(x, y, w, h, arm, arm, arm, arm, t, c);
 }
 
 void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
@@ -610,6 +621,43 @@ void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
     draw_brackets(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, arm + 2.0f, t + 2.0f, dark);
 
     draw_brackets(x, y, w, h, arm, t, color);
+}
+
+//  То же, но каждое плечо своей длины. Нужно захвату цели: уголки
+//  защёлкиваются по очереди, и рамка «собирается» на глазах, а не
+//  появляется целиком. Порядок — TL, TR, BL, BR: его же отдаёт
+//  tframe_lock_arm, чтобы рисование и расчёт не разошлись.
+void thud_draw_corner_frame_arms(Rectangle r, Color color, float thick,
+                                 const float arms[4])
+{
+    if (!arms) return;
+    if (r.width < 4.0f || r.height < 4.0f) return;
+
+    float t = fmaxf(1.0f, roundf(thick));
+    float x = roundf(r.x), y = roundf(r.y);
+    float w = roundf(r.width), h = roundf(r.height);
+
+    //  Каждое плечо ограничивается отдельно: на мелкой рамке (трава вдали)
+    //  длинное плечо иначе наезжает на соседний уголок и получается крест.
+    float maxarm = fminf(w, h)*0.5f;
+    float a[4];
+
+    for (int i = 0; i < 4; i++)
+    {
+        a[i] = roundf(arms[i]);
+        if (a[i] > maxarm) a[i] = maxarm;
+        if (a[i] < t + 1.0f) a[i] = t + 1.0f;
+    }
+
+    //  Подложка — те же плечи на 1 px шире: на пёстром фоне светлый
+    //  контур без неё терялся (та же причина, что и у обычной рамки).
+    Color dark = { 0, 0, 0, (unsigned char)(color.a*0.45f) };
+
+    draw_brackets_arms(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f,
+                       a[0] + 2.0f, a[1] + 2.0f, a[2] + 2.0f, a[3] + 2.0f,
+                       t + 2.0f, dark);
+
+    draw_brackets_arms(x, y, w, h, a[0], a[1], a[2], a[3], t, color);
 }
 
 //  Четыре уголка с «хвостом» внутрь вдоль стороны: форма из Deus Ex 2000.
