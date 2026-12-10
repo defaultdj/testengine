@@ -21,6 +21,7 @@
 
 #include "t_common.h"
 #include "t_quest.h"
+#include "t_ui.h"
 
 #define TDLG_MAX_FILES   24
 #define TDLG_MAX_PAGES   96
@@ -101,7 +102,7 @@ typedef struct TDialogState {
     // Разговор попросил открыть прилавок («действие торговать»). Диалог
     // сам торговлю не знает; флаг читает main.c сразу после ответа.
     bool        want_trade;
-    int         selected;    // подсвеченный ответ (0..choice_count-1)
+    int         selected;    // подсвеченный ВИДИМЫЙ ответ (1..N, 0 — нет)
     char        npc_name[48];
 } TDialogState;
 
@@ -158,9 +159,48 @@ int tdialog_visible_choices(const TDialogState *st, const TQuests *quests);
 // Как звать говорящего по его id из файла («травница» -> «Травница»).
 const char *tdialog_npc_display(const TDialogBank *bank, const char *id);
 
+//  Что человек скажет ПЕРВЫМ, если к нему подойти и нажать E.
+//
+//  Нужно панели у рамки: до нажатия она показывает одну строку его реплики,
+//  и это должна быть настоящая первая фраза из файла диалогов, а не
+//  выдумка. Раньше строка на панели была бы украшением; с этим — обещанием,
+//  которое разговор тут же выполнит.
+//
+//  Возвращает текст или NULL, если шага нет (тогда панель молчит, а не врёт).
+//  max_len обрезает по ГРАНИЦЕ UTF-8: полусрезанная кириллица на экране
+//  выглядит как мусор из памяти.
+const char *tdialog_greeting(const TDialogBank *bank, const char *owner,
+                             const char *first_page, char *out, int out_cap);
+
 // ---- Экран -----------------------------------------------------------------
 // quests нужен, чтобы скрыть ответы с невыполненным условием,
 // tracked — строка текущего задания над окном (можно NULL).
 void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked);
+
+//  Геометрия окна разговора — ЧИСТАЯ функция без рисования. Раньше высота
+//  окна считалась «сколько строк влезет по 60 символов», а ширина букв
+//  разная: длинная реплика обрезалась или окно оказывалось выше экрана.
+//  Теперь высота выводится из настоящего переноса t_ui, а тест держит
+//  «текст и ответы внутри тела окна» без GPU.
+typedef struct TDialogLayout {
+    TUiWindow win;
+    Rectangle text;                          // область реплики
+    Rectangle choices[TDLG_MAX_CHOICES];     // строки видимых ответов
+    int       choice_count;
+} TDialogLayout;
+
+void tdialog_layout(int sw, int sh, const char *text, int visible_choices,
+                    TDialogLayout *out);
+
+//  Какая строка ответа под курсором. Возвращает ВИДИМЫЙ номер с нуля
+//  (0 — первый показанный ответ) или -1. Чистая функция: тем же
+//  прямоугольникам, что и отрисовка, но без GPU.
+int tdialog_choice_at(const TDialogLayout *L, Vector2 mouse);
+
+//  То же, но по всему состоянию разговора: сам считает геометрию по
+//  текущей реплике и видимым ответам. Нужно вводу, чтобы не повторять
+//  расчёт окна второй раз в другом файле.
+int tdialog_hit(const TDialogState *st, const TQuests *quests,
+                int sw, int sh, Vector2 mouse);
 
 #endif // T_DIALOG_H

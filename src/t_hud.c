@@ -2,6 +2,7 @@
 //  t_hud.c
 // =============================================================================
 #include "t_hud.h"
+#include "t_ui.h"
 #include "t_log.h"
 
 #include <stdarg.h>
@@ -78,7 +79,7 @@ static bool load_fonts(THud *hud)
 // Держим копию структуры Font — это просто id + атлас, копировать безопасно.
 static Font g_prompt_font;
 
-static void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color);
+void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color);
 
 bool thud_font_ready(void) { return g_prompt_font.texture.id > 0; }
 Font thud_font(void) { return (g_prompt_font.texture.id > 0) ? g_prompt_font : GetFontDefault(); }
@@ -249,7 +250,7 @@ void thud_update(THud *hud, float dt)
 }
 
 // Рисует текст с "тенью" в один пиксель: так читается на любом фоне
-static void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color)
+void draw_text_shadow(Font font, const char *text, Vector2 pos, float size, Color color)
 {
     DrawTextEx(font, text, (Vector2){ pos.x + 1.0f, pos.y + 1.0f }, size, 1.0f, (Color){ 0, 0, 0, 160 });
     DrawTextEx(font, text, pos, size, 1.0f, color);
@@ -260,12 +261,19 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
 
+    //  Весь HUD — окна «мрачной 95-й» из t_ui: фаска, полоса заголовка,
+    //  утопленное поле под текст. Раньше это были плоские чёрные плашки,
+    //  и они не читались как интерфейс рядом с сумкой, которая уже была
+    //  сделана окном. Теперь один стиль на всё.
+    const float title_h = 22.0f;
+    const float body_pad = 8.0f;    // отступ тела от фаски окна
+    const float text_pad = 6.0f;    // отступ текста внутри утопленного поля
+
     // --- Статистика слева сверху ---------------------------------------------
     if (hud->show_stats && stats_text)
     {
         const float size = 18.0f;
         const float line_h = 21.0f;
-        const float pad = 10.0f;
 
         int lines = 1;
         for (const char *p = stats_text; *p; p++) if (*p == '\n') lines++;
@@ -292,17 +300,26 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
             }
         }
 
-        DrawRectangle(0, 0, (int)(box_w + pad*2.0f), (int)(lines*line_h + pad*1.4f), HUD_BG);
+        Rectangle frame = {
+            8.0f, 8.0f,
+            box_w + text_pad*2.0f + body_pad*2.0f,
+            title_h + body_pad*2.0f + text_pad*2.0f + lines*line_h
+        };
+
+        TUiWindow win = tui_window(frame, "СОСТОЯНИЕ", false);
+        tui_sunken(win.body);
 
         char line[512];
         int n = 0;
-        float y = pad*0.7f;
+        float y = win.body.y + text_pad;
         for (const char *p = stats_text; ; p++)
         {
             if (*p == '\n' || *p == '\0')
             {
                 line[n] = '\0';
-                if (n > 0) draw_text_shadow(hud->font_small, line, (Vector2){ pad, y }, size, HUD_DIM);
+                if (n > 0) draw_text_shadow(hud->font_small, line,
+                                            (Vector2){ win.body.x + text_pad, y },
+                                            size, HUD_TEXT);
                 n = 0;
                 y += line_h;
                 if (*p == '\0') break;
@@ -342,59 +359,89 @@ void thud_draw(THud *hud, const char *stats_text, bool paused)
         };
 
         const int lines = (int)(sizeof(help)/sizeof(help[0]));
-        const int h = 24*lines + 28;
-        const int w = 600;
-        int x = (sw - w)/2;
-        int y = sh - h - 40;
+        const float line_h = 24.0f;
+        const float w = 620.0f;
+        const float h = title_h + body_pad*2.0f + text_pad*2.0f + lines*line_h;
 
-        DrawRectangle(x, y, w, h, HUD_BG);
-        DrawRectangleLines(x, y, w, h, (Color){ 90, 84, 70, 160 });
+        float x = (sw - w)*0.5f;
+        float y = sh - h - 30.0f;
+        if (y < 8.0f) y = 8.0f;
+
+        TUiWindow win = tui_window((Rectangle){ x, y, w, h }, "УПРАВЛЕНИЕ", false);
+        tui_sunken(win.body);
 
         for (int i = 0; i < lines; i++)
         {
-            draw_text_shadow(hud->font_small, help[i], (Vector2){ (float)x + 16.0f, (float)y + 14.0f + i*24.0f }, 18.0f, HUD_TEXT);
+            draw_text_shadow(hud->font_small, help[i],
+                             (Vector2){ win.body.x + text_pad,
+                                        win.body.y + text_pad + i*line_h },
+                             18.0f, HUD_TEXT);
         }
     }
 
     // --- Пауза ----------------------------------------------------------------
     if (paused)
     {
-        const char *t = "ПАУЗА";
-        Vector2 m = MeasureTextEx(hud->font_big, t, 34.0f, 2.0f);
-        draw_text_shadow(hud->font_big, t, (Vector2){ (sw - m.x)*0.5f, sh*0.42f }, 34.0f, HUD_ACCENT);
+        const float w = 320.0f;
+        const float h = title_h + body_pad*2.0f + 70.0f;
 
-        const char *t2 = "F3 — продолжить";
-        Vector2 m2 = MeasureTextEx(hud->font_small, t2, 18.0f, 1.0f);
-        draw_text_shadow(hud->font_small, t2, (Vector2){ (sw - m2.x)*0.5f, sh*0.42f + 44.0f }, 18.0f, HUD_DIM);
+        Rectangle frame = { (sw - w)*0.5f, sh*0.40f, w, h };
+        TUiWindow win = tui_window(frame, "ПАУЗА", false);
+        tui_sunken(win.body);
+
+        tui_text_center("игра остановлена",
+                        (Rectangle){ win.body.x, win.body.y + 8.0f,
+                                     win.body.width, 24.0f },
+                        16.0f, HUD_TEXT);
+
+        tui_text_center("F3 — продолжить",
+                        (Rectangle){ win.body.x, win.body.y + 38.0f,
+                                     win.body.width, 24.0f },
+                        16.0f, HUD_ACCENT);
     }
 
     // --- Всплывающее сообщение -------------------------------------------------
     if (hud->message_timer > 0.0f && hud->message[0])
     {
         float alpha = hud->message_timer > 2.0f ? 1.0f : hud->message_timer*0.5f;
-        Color c = Fade(HUD_ACCENT, alpha);
 
         Vector2 m = MeasureTextEx(hud->font_small, hud->message, 18.0f, 1.0f);
         float x = (sw - m.x)*0.5f;
-        float y = sh - 72.0f;
+        float y = sh - 80.0f;
 
-        DrawRectangle((int)(x - 12), (int)(y - 8), (int)(m.x + 24), 34, Fade(HUD_BG, alpha));
-        draw_text_shadow(hud->font_small, hud->message, (Vector2){ x, y }, 18.0f, c);
+        Rectangle box = { x - 14.0f, y - 8.0f, m.x + 28.0f, 34.0f };
+        tui_raised(box);
+
+        //  Затухание: 95-я не умеет полупрозрачных фасок, поэтому гасим
+        //  окно тёмной вуалью ДО текста — он гаснет отдельно и остаётся
+        //  читаемым до конца.
+        if (alpha < 1.0f)
+        {
+            DrawRectangleRec(box, (Color){ 0, 0, 0,
+                              (unsigned char)((1.0f - alpha)*255.0f) });
+        }
+
+        draw_text_shadow(hud->font_small, hud->message,
+                         (Vector2){ x, y }, 18.0f, Fade(HUD_ACCENT, alpha));
     }
 
     // --- Консоль ---------------------------------------------------------------
     if (hud->console_open)
     {
-        const int h = 26*10 + 20;
-        int y = sh - h;
+        const float line_h = 26.0f;
+        const float h = title_h + body_pad*2.0f + text_pad*2.0f + 10.0f*line_h;
+        float y = sh - h;
 
-        DrawRectangle(0, y, sw, h, (Color){ 8, 8, 10, 225 });
-        DrawRectangle(0, y, sw, 2, (Color){ 90, 84, 70, 200 });
+        TUiWindow win = tui_window((Rectangle){ 0.0f, y, (float)sw, h },
+                                   "КОНСОЛЬ", false);
+        tui_sunken(win.body);
 
         for (int i = 0; i < hud->console_lines; i++)
         {
             draw_text_shadow(hud->font_small, hud->console_log[i],
-                             (Vector2){ 12.0f, (float)y + 12.0f + i*26.0f }, 18.0f, HUD_TEXT);
+                             (Vector2){ win.body.x + text_pad,
+                                        win.body.y + text_pad + i*line_h },
+                             18.0f, HUD_TEXT);
         }
     }
 }
@@ -417,22 +464,27 @@ void thud_draw_bag_panel(const char **lines, int count)
         if (m.x > w) w = m.x;
     }
 
-    float line_h = 22.0f;
-    float box_w = w + 28.0f;
-    float box_h = (float)count*line_h + 34.0f;
+    const float line_h = 22.0f;
+    const float text_pad = 6.0f;
+    const float box_w = w + text_pad*2.0f + 8.0f;
+    const float box_h = 22.0f + 8.0f + text_pad*2.0f + count*line_h;
     float x = (float)sw - box_w - 18.0f;
     float y = 18.0f;
 
     if (y + box_h > (float)sh*0.6f) return;   // не лезем на половину экрана
 
-    DrawRectangle((int)x, (int)y, (int)box_w, (int)box_h, (Color){ 14, 13, 16, 170 });
-    DrawRectangleLines((int)x, (int)y, (int)box_w, (int)box_h, (Color){ 110, 100, 76, 200 });
-
-    draw_text_shadow(font, "сумка", (Vector2){ x + 12.0f, y + 8.0f }, 18.0f, (Color){ 214, 168, 88, 255 });
+    //  Та же «мрачная 95-я», что у сумки: панель — окно с заголовком,
+    //  строки лежат в утопленном поле. Раньше это была плоская плашка
+    //  с надписью «сумка», и рядом с настоящим окном сумки она выглядела
+    //  как обрывок другого интерфейса.
+    TUiWindow win = tui_window((Rectangle){ x, y, box_w, box_h }, "СУМКА", false);
+    tui_sunken(win.body);
 
     for (int i = 0; i < count; i++)
     {
-        draw_text_shadow(font, lines[i], (Vector2){ x + 12.0f, y + 30.0f + (float)i*line_h },
+        draw_text_shadow(font, lines[i],
+                         (Vector2){ win.body.x + text_pad,
+                                    win.body.y + text_pad + (float)i*line_h },
                          18.0f, (Color){ 226, 214, 186, 255 });
     }
 }
@@ -571,19 +623,30 @@ Rectangle thud_atlas_tile(Texture2D atlas, int segment)
 }
 
 // Четыре уголка одним местом: и подложка, и контур рисуются этой функцией.
+//
+//  Плечи задаются ПООТДЕЛЬНОСТИ (TL, TR, BL, BR): при захвате цели уголки
+//  защёлкиваются по очереди, и общая длина плеча не дала бы этого показать.
+//  Обычная рамка — четыре одинаковых числа через обёртку ниже.
+static void draw_brackets_arms(float x, float y, float w, float h,
+                               float a0, float a1, float a2, float a3,
+                               float t, Color c)
+{
+    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)a0, (int)t, c);
+    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)t,  (int)a0, c);
+
+    DrawRectangle((int)roundf(x+w-a1),      (int)roundf(y),           (int)a1, (int)t, c);
+    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y),           (int)t,  (int)a1, c);
+
+    DrawRectangle((int)roundf(x),           (int)roundf(y+h-t),       (int)a2, (int)t, c);
+    DrawRectangle((int)roundf(x),           (int)roundf(y+h-a2),      (int)t,  (int)a2, c);
+
+    DrawRectangle((int)roundf(x+w-a3),      (int)roundf(y+h-t),       (int)a3, (int)t, c);
+    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y+h-a3),      (int)t,  (int)a3, c);
+}
+
 static void draw_brackets(float x, float y, float w, float h, float arm, float t, Color c)
 {
-    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)arm, (int)t, c);
-    DrawRectangle((int)roundf(x),           (int)roundf(y),           (int)t,   (int)arm, c);
-
-    DrawRectangle((int)roundf(x+w-arm),     (int)roundf(y),           (int)arm, (int)t, c);
-    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y),           (int)t,   (int)arm, c);
-
-    DrawRectangle((int)roundf(x),           (int)roundf(y+h-t),       (int)arm, (int)t, c);
-    DrawRectangle((int)roundf(x),           (int)roundf(y+h-arm),     (int)t,   (int)arm, c);
-
-    DrawRectangle((int)roundf(x+w-arm),     (int)roundf(y+h-t),       (int)arm, (int)t, c);
-    DrawRectangle((int)roundf(x+w-t),       (int)roundf(y+h-arm),     (int)t,   (int)arm, c);
+    draw_brackets_arms(x, y, w, h, arm, arm, arm, arm, t, c);
 }
 
 void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
@@ -610,6 +673,156 @@ void thud_draw_corner_frame(Rectangle r, Color color, float thick, float arm)
     draw_brackets(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, arm + 2.0f, t + 2.0f, dark);
 
     draw_brackets(x, y, w, h, arm, t, color);
+}
+
+//  То же, но каждое плечо своей длины. Нужно захвату цели: уголки
+//  защёлкиваются по очереди, и рамка «собирается» на глазах, а не
+//  появляется целиком. Порядок — TL, TR, BL, BR: его же отдаёт
+//  tframe_lock_arm, чтобы рисование и расчёт не разошлись.
+void thud_draw_corner_frame_arms(Rectangle r, Color color, float thick,
+                                 const float arms[4])
+{
+    if (!arms) return;
+    if (r.width < 4.0f || r.height < 4.0f) return;
+
+    float t = fmaxf(1.0f, roundf(thick));
+    float x = roundf(r.x), y = roundf(r.y);
+    float w = roundf(r.width), h = roundf(r.height);
+
+    //  Каждое плечо ограничивается отдельно: на мелкой рамке (трава вдали)
+    //  длинное плечо иначе наезжает на соседний уголок и получается крест.
+    float maxarm = fminf(w, h)*0.5f;
+    float a[4];
+
+    for (int i = 0; i < 4; i++)
+    {
+        a[i] = roundf(arms[i]);
+        if (a[i] > maxarm) a[i] = maxarm;
+        if (a[i] < t + 1.0f) a[i] = t + 1.0f;
+    }
+
+    //  Подложка — те же плечи на 1 px шире: на пёстром фоне светлый
+    //  контур без неё терялся (та же причина, что и у обычной рамки).
+    Color dark = { 0, 0, 0, (unsigned char)(color.a*0.45f) };
+
+    draw_brackets_arms(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f,
+                       a[0] + 2.0f, a[1] + 2.0f, a[2] + 2.0f, a[3] + 2.0f,
+                       t + 2.0f, dark);
+
+    draw_brackets_arms(x, y, w, h, a[0], a[1], a[2], a[3], t, color);
+}
+
+//  Четыре уголка с «хвостом» внутрь вдоль стороны: форма из Deus Ex 2000.
+//  Хвост продолжает плечо уголка вглубь рамки и сужается к концу — так
+//  контур читается как «приборная вилка», а не как четыре отдельных L.
+//
+//  Почему НЕ трогаем draw_brackets: тот уже проверен и используется для
+//  подложки и для старой формы. Здесь отдельная функция: если хвост окажется
+//  лишним — её вызов убирается в одном месте, старая рамка остаётся целой.
+void thud_draw_corner_frame_tailed(Rectangle r, Color color, float thick,
+                                   float arm, float tail)
+{
+    if (r.width < 4.0f || r.height < 4.0f) return;
+
+    //  Ноль хвоста = старая форма. Так проще: не надо держать два пути
+    //  в t_frame.c, и обратная совместимость не ломается.
+    if (tail <= 0.5f)
+    {
+        thud_draw_corner_frame(r, color, thick, arm);
+        return;
+    }
+
+    float t = fmaxf(1.0f, roundf(thick));
+    float x = roundf(r.x), y = roundf(r.y);
+    float w = roundf(r.width), h = roundf(r.height);
+
+    float maxarm = fminf(w, h)*0.5f;
+    if (arm > maxarm) arm = maxarm;
+    arm = roundf(arm);
+    if (arm < t + 1.0f) arm = t + 1.0f;
+
+    //  Хвост не может выйти за половину стороны: иначе на маленькой рамке
+    //  (трава вдали) хвосты встретятся в середине и получат крест.
+    if (tail > maxarm - arm) tail = maxarm - arm;
+    if (tail < 0.0f) tail = 0.0f;
+    tail = roundf(tail);
+
+    //  Длина хвоста — одна на всю функцию. Раньше она объявлялась внутри
+    //  блока «подложка», и второй блок (основная форма) её не видел:
+    //  компилятор справедливо ругался «tl не описан».
+    float tl = tail;
+
+    //  Сначала старая форма целиком — она даёт «L» и подложку.
+    Color dark = { 0, 0, 0, (unsigned char)(color.a*0.45f) };
+
+    //  Подложка с хвостом: рисуем «L» + хвост на 1 px шире и на 2 px дальше.
+    //  Без этого на пёстром фоне (трава, кирпич) светлый хвост терялся бы
+    //  ровно так же, как терялся старый контур без подложки.
+    draw_brackets(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, arm + 2.0f, t + 2.0f, dark);
+
+    //  Хвост-подложка: четыре тонких прямоугольника, по одному на угол.
+    //  Сужаем к концу: рисуем двумя прямоугольниками разной длины, чтобы
+    //  получилось «сходит на нет» без лишней геометрии.
+    {
+        float tt = t + 2.0f;
+        float tx = x - 1.0f, ty = y - 1.0f, tw = w + 2.0f, th = h + 2.0f;
+        float ta = arm + 2.0f;
+
+        // верх-лево: вдоль верха и вдоль левой стороны
+        DrawRectangle((int)roundf(tx + ta),         (int)roundf(ty),         (int)roundf(tl), (int)roundf(tt), dark);
+        DrawRectangle((int)roundf(tx),              (int)roundf(ty + ta),    (int)roundf(tt), (int)roundf(tl), dark);
+
+        // верх-право
+        DrawRectangle((int)roundf(tx + tw - ta - tl),(int)roundf(ty),        (int)roundf(tl), (int)roundf(tt), dark);
+        DrawRectangle((int)roundf(tx + tw - tt),    (int)roundf(ty + ta),    (int)roundf(tt), (int)roundf(tl), dark);
+
+        // низ-лево
+        DrawRectangle((int)roundf(tx + ta),         (int)roundf(ty + th - tt),(int)roundf(tl), (int)roundf(tt), dark);
+        DrawRectangle((int)roundf(tx),              (int)roundf(ty + th - ta - tl),(int)roundf(tt), (int)roundf(tl), dark);
+
+        // низ-право
+        DrawRectangle((int)roundf(tx + tw - ta - tl),(int)roundf(ty + th - tt),(int)roundf(tl), (int)roundf(tt), dark);
+        DrawRectangle((int)roundf(tx + tw - tt),    (int)roundf(ty + th - ta - tl),(int)roundf(tt), (int)roundf(tl), dark);
+    }
+
+    //  Теперь основная форма: «L» + хвост основным цветом.
+    draw_brackets(x, y, w, h, arm, t, color);
+
+    //  Хвост: от конца плеча внутрь вдоль стороны. Вторая половина хвоста
+    //  короче — «сужается к концу», и на глаз это читается как «плавно
+    //  сходит на нет», хотя геометрически это два прямоугольника.
+    {
+        float half = tl*0.5f;
+        float rest = tl - half;
+
+        // верх-лево
+        DrawRectangle((int)roundf(x + arm),         (int)roundf(y),         (int)roundf(half), (int)t, color);
+        DrawRectangle((int)roundf(x + arm + half),  (int)roundf(y),         (int)roundf(rest), (int)t, (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        DrawRectangle((int)roundf(x),               (int)roundf(y + arm),   (int)t, (int)roundf(half), color);
+        DrawRectangle((int)roundf(x),               (int)roundf(y + arm + half), (int)t, (int)roundf(rest), (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        // верх-право
+        DrawRectangle((int)roundf(x + w - arm - half),(int)roundf(y),       (int)roundf(half), (int)t, color);
+        DrawRectangle((int)roundf(x + w - arm - tl),  (int)roundf(y),       (int)roundf(rest), (int)t, (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        DrawRectangle((int)roundf(x + w - t),       (int)roundf(y + arm),   (int)t, (int)roundf(half), color);
+        DrawRectangle((int)roundf(x + w - t),       (int)roundf(y + arm + half), (int)t, (int)roundf(rest), (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        // низ-лево
+        DrawRectangle((int)roundf(x + arm),         (int)roundf(y + h - t),(int)roundf(half), (int)t, color);
+        DrawRectangle((int)roundf(x + arm + half),  (int)roundf(y + h - t),(int)roundf(rest), (int)t, (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        DrawRectangle((int)roundf(x),               (int)roundf(y + h - arm - half),(int)t, (int)roundf(half), color);
+        DrawRectangle((int)roundf(x),               (int)roundf(y + h - arm - tl),  (int)t, (int)roundf(rest), (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        // низ-право
+        DrawRectangle((int)roundf(x + w - arm - half),(int)roundf(y + h - t),(int)roundf(half), (int)t, color);
+        DrawRectangle((int)roundf(x + w - arm - tl),  (int)roundf(y + h - t),(int)roundf(rest), (int)t, (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+
+        DrawRectangle((int)roundf(x + w - t),       (int)roundf(y + h - arm - half),(int)t, (int)roundf(half), color);
+        DrawRectangle((int)roundf(x + w - t),       (int)roundf(y + h - arm - tl),  (int)t, (int)roundf(rest), (Color){ color.r, color.g, color.b, (unsigned char)(color.a*0.65f) });
+    }
 }
 
 // Зарядка действия под рамкой.
@@ -663,6 +876,295 @@ void thud_draw_hold_progress(Rectangle r, float progress, Color color, float ui)
         DrawRectangle((int)roundf(hx), (int)roundf(y - ui),
                       (int)roundf(1.5f*ui), (int)roundf(h + 2.0f*ui),
                       (Color){ 255, 232, 170, a });
+    }
+}
+
+// -----------------------------------------------------------------------------
+//  Диегетическая панель у рамки
+// -----------------------------------------------------------------------------
+//  Всё, что здесь есть, подчинено одной идее: это НЕ окно интерфейса, а
+//  показание прибора. Отсюда три ограничения, которые видно на экране:
+//
+//   1) у панели нет заголовка, нет тени-«облачка» и нет скруглений —
+//      только тонкая кромка и подложка, чтобы текст читался на любом фоне;
+//   2) выноска не «приклеена» к панели, а БЕЖИТ по ней: короткие штрихи,
+//      смещение которых зависит от phase. Живая линия читается как сигнал,
+//      неподвижная — как декоративная рамка;
+//   3) у края экрана панель прижимается, а не обрезается: показание,
+//      которого не видно, прибор не выдаёт.
+//
+//  Панель не считает ничего сама: где встать — thud_panel_rect, что написать
+//  — t_interact. Здесь только кисть.
+void thud_panel_rect(Rectangle frame, int lines, float row_h, float wide,
+                     TTargetPanel *out)
+{
+    if (!out) return;
+
+    if (lines < 1) lines = 1;
+    if (row_h < 1.0f) row_h = 15.0f;
+
+    const float pad_x = 9.0f;
+    const float pad_y = 6.0f;
+    const float gap   = 12.0f;      // зазор до рамки: панель не липнет к контуру
+
+    float sw = (float)GetScreenWidth();
+    float sh = (float)GetScreenHeight();
+
+    float h = (float)lines*row_h + pad_y*2.0f;
+    float w = wide + pad_x*2.0f;
+
+    if (w < 96.0f) w = 96.0f;
+    if (w > sw*0.42f) w = sw*0.42f;      // панель никогда не занимает пол-экрана
+
+    //  Приоритет стороны: справа, слева, над. Справа — потому что рамка обычно
+    //  по центру, а читаем мы слева направо: панель справа не закрывает
+    //  объект, на который смотрим.
+    float x_right = frame.x + frame.width + gap;
+    float x_left  = frame.x - gap - w;
+
+    bool side_right = true;
+    float x;
+
+    if (x_right + w <= sw - 10.0f)
+    {
+        x = x_right;
+    }
+    else if (x_left >= 10.0f)
+    {
+        x = x_left;
+        side_right = false;
+    }
+    else
+    {
+        //  Оба бока заняты (объект занимает почти весь экран — стоим
+        //  вплотную). Ставим над рамкой по центру: это последнее место,
+        //  которое остаётся, и там она хотя бы читается.
+        x = frame.x + frame.width*0.5f - w*0.5f;
+        side_right = true;
+    }
+
+    //  Вертикаль: панель выравнивается по ВЕРХУ рамки, а не по центру. Так
+    //  она не съезжает вниз, когда объект высокий (шкаф), и не уезжает за
+    //  верхний край у низкого (сундук на полу).
+    float y = frame.y - (lines - 1)*row_h*0.35f;
+
+    if (y + h > sh - 10.0f) y = sh - 10.0f - h;
+    if (y < 10.0f) y = 10.0f;
+    if (x < 10.0f) x = 10.0f;
+    if (x + w > sw - 10.0f) x = sw - 10.0f - w;
+
+    out->box = (Rectangle){ x, y, w, h };
+    out->lines = lines;
+    out->side_right = side_right;
+
+    //  Точка примыкания выноски: та сторона панели, что смотрит на рамку,
+    //  и середина по высоте.
+    out->anchor_x = side_right ? x : (x + w);
+    out->anchor_y = y + h*0.5f;
+    out->leader   = (Rectangle){ frame.x, frame.y, frame.width, frame.height };
+}
+
+void thud_draw_target_panel(const TTargetPanel *p, const TPanelLine *lines,
+                            float alpha, float flow, float glitch)
+{
+    if (!p || !lines || alpha <= 0.01f) return;
+
+    Font font = thud_font();
+
+    float a = alpha > 1.0f ? 1.0f : alpha;
+    if (a < 0.0f) a = 0.0f;
+
+    //  ЦВЕТ ПОКАЗАНИЯ ВЕДЁТ ПАНЕЛЬ, а не наоборот. Отказ — это не «красная
+    //  строка в списке», а состояние прибора: кромка, выноска и бегущая
+    //  полоска уходят в красное вместе. Иначе глаз читает «панель работает,
+    //  просто одна строка сердитая».
+    //
+    //  Смотрим ровно на последнюю строку: её собирает t_interact, и она
+    //  единственная окрашивается в цвет отказа.
+    bool deny = false;
+
+    {
+        for (int i = 0; i < p->lines; i++)
+        {
+            const Color *lc = &lines[i].color;
+            if (lc->r > 150 && lc->g < 110 && lc->b < 90) { deny = true; break; }
+        }
+    }
+
+    //  Сбой прибора: на 0.08 с панель съезжает на пару пикселей и теряет
+    //  часть альфы. Дрожь детерминированная (от phase, а не от rand) — иначе
+    //  тест не может её предсказать, а кадр нельзя повторить.
+    float jitter = 0.0f;
+    float ga = 1.0f;
+
+    if (glitch > 0.0f)
+    {
+        float g = glitch/0.08f;
+        if (g > 1.0f) g = 1.0f;
+
+        jitter = (flow > 0.5f ? 2.0f : -2.0f)*g;
+        ga = 1.0f - 0.28f*g;
+        a *= ga;
+    }
+
+    Rectangle box = p->box;
+    box.x += jitter;
+
+    const Color edge = deny ? (Color){ 176,  96,  76, (unsigned char)(165.0f*a) }
+                            : (Color){ 150, 156, 138, (unsigned char)(150.0f*a) };
+    const Color bg   = {  10,  12,  11, (unsigned char)(176.0f*a) };
+    const Color wipe = deny ? (Color){ 198, 110,  84, (unsigned char)( 80.0f*a) }
+                            : (Color){ 176, 198, 150, (unsigned char)( 70.0f*a) };
+
+    DrawRectangle((int)box.x, (int)box.y, (int)box.width, (int)box.height, bg);
+
+    //  Верхняя кромка «прорисовывается» слева направо при появлении: пока
+    //  alpha мала, кромка короче. Это дешёвый способ сделать появление
+    //  читаемым, не двигая саму панель (двигающаяся панель — это уже
+    //  «выезжающее окно», а не показание).
+    float edge_len = box.width*(0.25f + 0.75f*a);
+    DrawRectangle((int)box.x, (int)box.y, (int)edge_len, 1, edge);
+    DrawRectangle((int)box.x, (int)(box.y + box.height - 1), (int)box.width, 1,
+                  (Color){ edge.r, edge.g, edge.b, (unsigned char)(edge.a*0.45f) });
+    DrawRectangle((int)box.x, (int)box.y, 1, (int)box.height,
+                  (Color){ edge.r, edge.g, edge.b, (unsigned char)(edge.a*0.45f) });
+
+    //  Бегущая полоска по нижней кромке: очень короткая и очень тусклая.
+    //  Задача — показать «прибор работает», а не привлечь к себе взгляд.
+    {
+        float wmark = box.width*0.16f;
+        float mx = box.x + (box.width + wmark)*(flow - wmark/box.width);
+        if (mx < box.x) mx = box.x;
+
+        DrawRectangle((int)mx, (int)(box.y + box.height - 1), (int)wmark, 1, wipe);
+    }
+
+    // ---- Выноска ------------------------------------------------------------
+    //  От панели к рамке, пунктиром. Точка входа — середина стороны панели,
+    //  выход — ближайшая точка контура рамки по горизонтали (по центру).
+    {
+        float x0 = p->anchor_x, y0 = p->anchor_y;
+        float x1 = (x0 < box.x + box.width*0.5f)
+                     ? p->leader.x                                  // панель слева
+                     : (p->leader.x + p->leader.width);             // панель справа
+        float y1 = p->leader.y + p->leader.height*0.5f;
+
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        float len = sqrtf(dx*dx + dy*dy);
+
+        if (len > 2.0f)
+        {
+            const float dash = 4.0f;
+            const float step = 8.0f;
+            int segs = (int)(len/step);
+
+            for (int i = 0; i < segs; i++)
+            {
+                //  Смещение бежит к рамке: +flow в фазе, поэтому «искры»
+                //  ползут от строки к предмету — от данных к цели.
+                float u = ((float)i/ (float)segs) + flow;
+                u -= (float)(int)u;
+
+                float t0 = u;
+                float t1 = u + dash/len;
+                if (t1 > 1.0f) t1 = 1.0f;
+
+                //  Ближе к рамке — ярче: выноска «приходит» в цель.
+                float near = u;
+                unsigned char la = (unsigned char)(edge.a*(0.25f + 0.75f*near));
+
+                DrawLineEx((Vector2){ x0 + dx*t0, y0 + dy*t0 },
+                           (Vector2){ x0 + dx*t1, y0 + dy*t1 },
+                           1.0f, (Color){ edge.r, edge.g, edge.b, la });
+            }
+
+            //  Уголок-«наконечник» у рамки: одна жирная точка, чтобы связь
+            //  читалась даже когда панель далеко.
+            DrawRectangle((int)x1 - 1, (int)y1 - 1, 2, 2, edge);
+        }
+    }
+
+    // ---- Строки -------------------------------------------------------------
+    {
+        const float pad_x = 9.0f;
+        const float pad_y = 6.0f;
+
+        float row_h = (p->lines > 0) ? (box.height - pad_y*2.0f)/(float)p->lines
+                                     : 15.0f;
+
+        for (int i = 0; i < p->lines; i++)
+        {
+            const TPanelLine *ln = &lines[i];
+            if (!ln->text[0]) continue;
+
+            //  Первая строка крупнее: это название/заголовок показания.
+            float size = (i == 0) ? 15.0f : 13.0f;
+            if (row_h < size + 2.0f) size = row_h - 2.0f;
+            if (size < 9.0f) size = 9.0f;
+
+            Vector2 m = MeasureTextEx(font, ln->text, size, 1.0f);
+
+            float tx = box.x + pad_x;
+
+            //  Первую строку центрируем, остальные — по левому краю. Так
+            //  заголовок читается как заголовок, а данные — как данные.
+            if (i == 0 && m.x < box.width - pad_x*2.0f)
+                tx = box.x + (box.width - m.x)*0.5f;
+
+            float ty = box.y + pad_y + (float)i*row_h + (row_h - size)*0.5f;
+
+            Color c = ln->color;
+            c.a = (unsigned char)((float)c.a*a);
+
+            draw_text_shadow(font, ln->text, (Vector2){ roundf(tx), roundf(ty) },
+                             size, c);
+        }
+    }
+}
+
+void thud_draw_hidden_marker(Rectangle frame, float alpha, float flow)
+{
+    if (alpha <= 0.01f) return;
+
+    float a = alpha > 1.0f ? 1.0f : alpha;
+
+    //  Ромб, а не рамка: форму сигнала игрок отличает от «настоящей» цели
+    //  быстрее, чем читает надпись. Размер мал намеренно — это не объект,
+    //  а отметка «здесь что-то есть».
+    float cx = frame.x + frame.width*0.5f;
+    float cy = frame.y + frame.height*0.5f;
+    float r  = 9.0f + 1.5f*sinf(flow*6.28318531f);
+
+    Color c = { 150, 156, 138, (unsigned char)(190.0f*a) };
+
+    Vector2 pts[4] = {
+        { cx,     cy - r },
+        { cx + r, cy     },
+        { cx,     cy + r },
+        { cx - r, cy     },
+    };
+
+    for (int i = 0; i < 4; i++)
+    {
+        Vector2 p0 = pts[i];
+        Vector2 p1 = pts[(i + 1) % 4];
+
+        //  Пунктир: сплошной ромб читается как «объект», пунктир — как
+        //  «отметка на карте». Нам нужно второе.
+        float dx = p1.x - p0.x, dy = p1.y - p0.y;
+        float len = sqrtf(dx*dx + dy*dy);
+        int segs = (int)(len/6.0f);
+
+        for (int s = 0; s < segs; s++)
+        {
+            float t0 = (float)s/(float)segs;
+            float t1 = t0 + 0.55f/(float)segs;
+            if (t1 > 1.0f) t1 = 1.0f;
+
+            DrawLineEx((Vector2){ p0.x + dx*t0, p0.y + dy*t0 },
+                       (Vector2){ p0.x + dx*t1, p0.y + dy*t1 }, 1.0f, c);
+        }
     }
 }
 

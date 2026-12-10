@@ -444,6 +444,28 @@ static void load_role(TNpcSet *set, int slot, const char *file)
 
         if (m->idle_index < 0) m->idle_index = 0;   // нет idle — берём первую
 
+        //  Ищем клипы ДЕЛА по имени. Имена — из самих файлов (их печатает
+        //  `make model-info`): Interact — «занят делом», Wave — «заметил».
+        //  Нет клипа — TNPC_CLIP_NONE, и человек просто стоит в Idle:
+        //  отсутствие анимации не должно ломать поведение.
+        m->clip[TNPC_CLIP_IDLE]  = m->idle_index;
+        m->clip[TNPC_CLIP_WORK]  = TNPC_CLIP_NONE;
+        m->clip[TNPC_CLIP_GREET] = TNPC_CLIP_NONE;
+
+        for (int i = 0; i < count; i++)
+        {
+            char lower[32];
+            int n = 0;
+            for (const char *c = anims[i].name; *c && n < 31; c++)
+                lower[n++] = (char)((*c >= 'A' && *c <= 'Z') ? *c + 32 : *c);
+            lower[n] = '\0';
+
+            if (strstr(lower, "interact") || strstr(lower, "work"))
+                m->clip[TNPC_CLIP_WORK] = i;
+            else if (strstr(lower, "wave") || strstr(lower, "greet"))
+                m->clip[TNPC_CLIP_GREET] = i;
+        }
+
         m->anim_count = count;
         m->anims = anims;
 
@@ -1089,6 +1111,47 @@ static void tnpc_skin_person(TNpcModel *m, TNpcPose *p)
 // -----------------------------------------------------------------------------
 //  Анимация
 // -----------------------------------------------------------------------------
+int tnpc_play_activity(TNpcModel *m, TNpcActivity act)
+{
+    if (!m || !m->loaded || !m->has_anim || !m->anims) return TNPC_CLIP_NONE;
+
+    int clip = m->clip[TNPC_CLIP_IDLE];
+
+    if (act == TNPC_ACT_WORK)  clip = m->clip[TNPC_CLIP_WORK];
+    if (act == TNPC_ACT_GREET) clip = m->clip[TNPC_CLIP_GREET];
+
+    if (clip == TNPC_CLIP_NONE) clip = m->clip[TNPC_CLIP_IDLE];
+    if (clip < 0 || clip >= m->anim_count) return TNPC_CLIP_NONE;
+
+    //  Время внутри клипа у модели одно на роль. Так и задумано: восемь
+    //  травниц, работающих вразнобой, — это восемь обновлений скелета за
+    //  кадр, то есть ровно то, чего мы избегаем (см. tnpc_update). Разница
+    //  «в фазе» достигается тем, что работы у людей включаются в разное
+    //  время, а не подкруткой фазы.
+    ModelAnimation *a = &m->anims[clip];
+    int frames = (a->keyframeCount > 1) ? a->keyframeCount : 1;
+
+    float t = m->anim_time;
+    while (t >= (float)frames) t -= (float)frames;
+    if (t < 0.0f) t = 0.0f;
+
+    UpdateModelAnimation(m->model, *a, t);
+
+    m->idle_index = clip;
+    m->head_locked = false;
+
+    return clip;
+}
+
+TNpcActivity tnpc_activity_of_clip(const TNpcModel *m, int clip)
+{
+    if (!m || clip < 0) return TNPC_ACT_IDLE;
+    if (clip == m->clip[TNPC_CLIP_WORK])  return TNPC_ACT_WORK;
+    if (clip == m->clip[TNPC_CLIP_GREET]) return TNPC_ACT_GREET;
+
+    return TNPC_ACT_IDLE;
+}
+
 void tnpc_update(TNpcSet *set, float dt)
 {
     if (!set) return;

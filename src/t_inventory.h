@@ -144,6 +144,7 @@ typedef struct TInventory {
     int      ask_value;       // сколько выбрасываем (1..count)
     bool     ask_dragging;    // тащим ползунок
     int      ask_drag_dx;     // где схватили ползунок
+    int      ask_pressed;     // какая кнопка зажата: 0 нет, 1 «выбросить», 2 «отмена»
 
     // Всплывающие надписи у окна («выбросил: трава»).
     TInvToast toasts[TINV_TOAST_MAX];
@@ -229,8 +230,8 @@ bool tinv_use(TInventory *inv, int slot, struct THealth *health);
 
 bool tinv_input(TInventory *inv, struct THealth *health);
 
-// Раскладка панели описания: ширина, высота (по тексту) и, если описание
-// не влезло в экран, число строк, после которого ставится многоточие.
+// Раскладка подсказки с описанием: ширина, высота (по тексту) и, если
+// описание не влезло в экран, число строк, после которого ставится многоточие.
 typedef struct TInvDescLayout {
     float width;
     float height;

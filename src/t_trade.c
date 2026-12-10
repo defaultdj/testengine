@@ -26,9 +26,31 @@ void ttrade_seed(TTrade *t, uint32_t seed)
     tm_rng_seed(&t->rng, seed);
 }
 
+static int stock_find(const TTrade *t, const char *name)
+{
+    if (!t || !name || !name[0]) return -1;
+
+    for (int i = 0; i < t->stock_count; i++)
+        if (!strcmp(t->stock[i].name, name)) return i;
+
+    return -1;
+}
+
 bool ttrade_add_stock(TTrade *t, const char *name, int count, int price)
 {
     if (!t || !name || !name[0]) return false;
+
+    //  Товар — это инвентарь торговца, а не список строк. Поэтому одинаковые
+    //  предметы складываются в одну стопку: иначе после нескольких продаж
+    //  «бинт» занимал бы три полки и вытеснял остальной товар.
+    int idx = stock_find(t, name);
+    if (idx >= 0)
+    {
+        t->stock[idx].count += (count > 0) ? count : 0;
+        if (price > 0) t->stock[idx].price = price;
+        return true;
+    }
+
     if (t->stock_count >= TTRADE_STOCK) return false;
 
     TShopItem *item = &t->stock[t->stock_count];
@@ -245,6 +267,36 @@ bool ttrade_buy(TTrade *t, TInventory *inv, int index)
 // -----------------------------------------------------------------------------
 //  Продажа
 // -----------------------------------------------------------------------------
+//  Купленная у игрока вещь остаётся У ТОРГОВЦА, а не исчезает. Раньше прилавок
+//  был фиксированным списком: продал настойку — и её больше нет ни у кого.
+//  Теперь у торговца настоящий инвентарь: проданное лежит на полке и его можно
+//  выкупить обратно (по обычной цене покупки). Если полки забиты, торговец
+//  честно отказывает — предмет не должен пропасть из сумки в никуда.
+static bool stock_store_sold(TTrade *t, const char *name)
+{
+    int idx = stock_find(t, name);
+    if (idx >= 0)
+    {
+        t->stock[idx].count++;
+        return true;
+    }
+
+    if (t->stock_count >= TTRADE_STOCK) return false;
+
+    TShopItem *item = &t->stock[t->stock_count];
+    memset(item, 0, sizeof(*item));
+    snprintf(item->name, sizeof(item->name), "%s", name);
+    item->count = 1;
+    item->price = tinv_buy_price(name);
+
+    // Привоз сюда не приходит: это чужая вещь, а не закупка лавки.
+    t->restock_cap[t->stock_count] = 0;
+    t->restock_total[t->stock_count] = 0;
+    t->stock_count++;
+
+    return true;
+}
+
 bool ttrade_sell(TTrade *t, TInventory *inv, int slot)
 {
     if (!t || !inv) return false;
@@ -267,6 +319,14 @@ bool ttrade_sell(TTrade *t, TInventory *inv, int slot)
     char name[TINV_NAME_MAX];
     snprintf(name, sizeof(name), "%s", s->name);
 
+    // Сначала находим место на полке, потом отдаём вещь: иначе при полном
+    // прилавке предмет исчез бы из сумки без денег.
+    if (!stock_store_sold(t, name))
+    {
+        say(t, "мне некуда это положить");
+        return false;
+    }
+
     s->count--;
     tinv_compact(inv);
     tinv_add_money(inv, price);
@@ -282,65 +342,90 @@ bool ttrade_sell(TTrade *t, TInventory *inv, int slot)
 // -----------------------------------------------------------------------------
 //  Ввод
 // -----------------------------------------------------------------------------
-//  Геометрия: прилавок слева, свои вещи справа. Ряды по 2 колонки,
-//  чтобы поместилось всё и не закрывало центр экрана.
-static void layout(int sw, int sh,
-                   Rectangle *shop_rects, int *shop_rows,
-                   Rectangle *sell_rects)
+//  Геометрия
+// -----------------------------------------------------------------------------
+//  Слева — окно торговца с ЕГО инвентарём, справа — окно твоих вещей.
+//  Оба окна того же вида, что сумка и HUD: фаска, заголовок, утопленные
+//  слоты. Геометрия вынесена в чистую функцию: её проверяет тест без GPU,
+//  а ввод и отрисовка обязаны попадать в одни и те же прямоугольники —
+//  иначе клик «мимо» появляется только у игрока.
+#define TTRADE_WIN_W     372.0f
+#define TTRADE_WIN_H     250.0f
+#define TTRADE_CELL_W    168.0f
+#define TTRADE_CELL_H     30.0f
+#define TTRADE_CELL_GAP    3.0f
+#define TTRADE_WIN_GAP    28.0f
+
+void ttrade_layout(int sw, int sh, TTradeLayout *out)
 {
-    const float cell_w = 168.0f;
-    const float cell_h = 30.0f;
-    const float gap = 3.0f;
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
 
-    int rows = (TTRADE_STOCK + 1)/2;
-    *shop_rows = rows;
+    float win_w = TTRADE_WIN_W;
+    float total = win_w*2.0f + TTRADE_WIN_GAP;
 
-    float block_w = 2*cell_w + gap;
-    float start_x = 24.0f;
-    float start_y = (float)sh*0.5f - (float)rows*(cell_h + gap)*0.5f;
+    // На узком экране два окна не влезают — сжимаем их, но не до абсурда:
+    // лучше чуть уже слоты, чем окно, уехавшее за край.
+    if (total + 16.0f > (float)sw)
+        win_w = ((float)sw - TTRADE_WIN_GAP - 16.0f)*0.5f;
+    if (win_w < 240.0f) win_w = 240.0f;
+
+    total = win_w*2.0f + TTRADE_WIN_GAP;
+
+    float x = ((float)sw - total)*0.5f;
+    if (x < 8.0f) x = 8.0f;
+
+    float y = ((float)sh - TTRADE_WIN_H)*0.5f;
+    if (y < 8.0f) y = 8.0f;
+
+    Rectangle shop_frame = { x, y, win_w, TTRADE_WIN_H };
+    Rectangle sell_frame = { x + win_w + TTRADE_WIN_GAP, y, win_w, TTRADE_WIN_H };
+
+    out->shop = tui_window_layout(shop_frame, true);
+    out->sell = tui_window_layout(sell_frame, true);
+
+    // Слоты внутри тела: два столбика, как в сумке.
+    float cell_w = (out->shop.body.width - 12.0f - TTRADE_CELL_GAP)*0.5f;
+    if (cell_w > TTRADE_CELL_W) cell_w = TTRADE_CELL_W;
+    if (cell_w < 80.0f) cell_w = 80.0f;
 
     for (int i = 0; i < TTRADE_STOCK; i++)
     {
         int col = i % 2;
         int row = i / 2;
 
-        Rectangle r;
-        r.x = start_x + col*(cell_w + gap);
-        r.y = start_y + row*(cell_h + gap);
-        r.width = cell_w;
-        r.height = cell_h;
-        shop_rects[i] = r;
+        out->shop_slots[i] = (Rectangle){
+            out->shop.body.x + 6.0f + col*(cell_w + TTRADE_CELL_GAP),
+            out->shop.body.y + 8.0f + row*(TTRADE_CELL_H + TTRADE_CELL_GAP),
+            cell_w, TTRADE_CELL_H
+        };
     }
-
-    // Свои вещи — справа, двумя колонками
-    float sell_x = (float)sw - block_w - 24.0f;
 
     for (int i = 0; i < TINV_SLOTS; i++)
     {
         int col = i % 2;
         int row = i / 2;
 
-        Rectangle r;
-        r.x = sell_x + col*(cell_w + gap);
-        r.y = start_y + row*(cell_h + gap);
-        r.width = cell_w;
-        r.height = cell_h;
-        sell_rects[i] = r;
+        out->sell_slots[i] = (Rectangle){
+            out->sell.body.x + 6.0f + col*(cell_w + TTRADE_CELL_GAP),
+            out->sell.body.y + 8.0f + row*(TTRADE_CELL_H + TTRADE_CELL_GAP),
+            cell_w, TTRADE_CELL_H
+        };
     }
+
+    // Плашка с монетами: над окнами, а если сверху нет места — под ними.
+    out->money.width = 240.0f;
+    out->money.height = 26.0f;
+    out->money.x = ((float)sw - out->money.width)*0.5f;
+    out->money.y = (y >= 44.0f) ? (y - 34.0f) : (y + TTRADE_WIN_H + 8.0f);
 }
 
 bool ttrade_input(TTrade *t, TInventory *inv)
 {
     if (!t || !t->open || !inv) return false;
 
-    int sw = GetScreenWidth();
-    int sh = GetScreenHeight();
-
-    Rectangle shop_rects[TTRADE_STOCK];
-    Rectangle sell_rects[TINV_SLOTS];
-    int shop_rows = 0;
-
-    layout(sw, sh, shop_rects, &shop_rows, sell_rects);
+    TTradeLayout L;
+    ttrade_layout(GetScreenWidth(), GetScreenHeight(), &L);
 
     Vector2 mouse = GetMousePosition();
 
@@ -352,14 +437,21 @@ bool ttrade_input(TTrade *t, TInventory *inv)
         return false;
     }
 
+    // Крестик закрывает окно, как в любом окне 95-й.
+    if (tui_close_clicked(L.shop) || tui_close_clicked(L.sell))
+    {
+        ttrade_close(t);
+        return false;
+    }
+
     // Наведение
     t->hover_stock = -1;
     for (int i = 0; i < t->stock_count; i++)
-        if (CheckCollisionPointRec(mouse, shop_rects[i])) { t->hover_stock = i; break; }
+        if (CheckCollisionPointRec(mouse, L.shop_slots[i])) { t->hover_stock = i; break; }
 
     t->hover_sell = -1;
     for (int i = 0; i < TINV_SLOTS; i++)
-        if (CheckCollisionPointRec(mouse, sell_rects[i])) { t->hover_sell = i; break; }
+        if (CheckCollisionPointRec(mouse, L.sell_slots[i])) { t->hover_sell = i; break; }
 
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
     {
@@ -378,110 +470,156 @@ void ttrade_draw(TTrade *t, TInventory *inv)
     if (!t || !t->open || !inv) return;
     if (!thud_font_ready()) return;
 
+    const TUiTheme *theme = tui_theme();
+
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
 
-    Rectangle shop_rects[TTRADE_STOCK];
-    Rectangle sell_rects[TINV_SLOTS];
-    int shop_rows = 0;
+    TTradeLayout L;
+    ttrade_layout(sw, sh, &L);
 
-    layout(sw, sh, shop_rects, &shop_rows, sell_rects);
+    // Лёгкое затемнение: окна читаются, но игра за ними не исчезает.
+    DrawRectangle(0, 0, sw, sh, (Color){ 10, 9, 11, 120 });
 
-    // Лёгкое затемнение по краям: центр оставляем игре
-    DrawRectangle(0, 0, sw, 44, (Color){ 10, 9, 11, 190 });
-    DrawRectangle(0, sh - 44, sw, 44, (Color){ 10, 9, 11, 190 });
+    // ---- Два окна ------------------------------------------------------------
+    TUiWindow shop_w = tui_window(L.shop.frame, t->title, true);
+    tui_close_hover(shop_w);
 
-    // ---- Заголовок и деньги --------------------------------------------------
-    thud_draw_text(t->title, (Vector2){ 24.0f, 12.0f }, 20.0f,
-                   (Color){ 214, 178, 110, 255 });
+    TUiWindow sell_w = tui_window(L.sell.frame, "ТВОИ ВЕЩИ", true);
+    tui_close_hover(sell_w);
 
+    // ---- Инвентарь торговца --------------------------------------------------
+    for (int i = 0; i < TTRADE_STOCK; i++)
     {
-        char money[64];
-        snprintf(money, sizeof(money), "у тебя монет: %d", inv->money);
-        Vector2 m = MeasureTextEx(thud_font(), money, 20.0f, 1.0f);
-        thud_draw_text(money, (Vector2){ (float)sw - m.x - 24.0f, 12.0f }, 20.0f,
-                       (Color){ 240, 214, 140, 255 });
-    }
+        Rectangle r = L.shop_slots[i];
+        tui_sunken(r);
 
-    // ---- Прилавок ------------------------------------------------------------
-    thud_draw_text("товар", (Vector2){ 24.0f, shop_rects[0].y - 24.0f }, 15.0f,
-                   (Color){ 168, 156, 130, 255 });
+        if (i >= t->stock_count) continue;
 
-    for (int i = 0; i < t->stock_count; i++)
-    {
-        Rectangle r = shop_rects[i];
         const TShopItem *item = &t->stock[i];
-
         bool hover = (i == t->hover_stock);
         bool sold_out = (item->count <= 0);
 
-        Color bg = sold_out ? (Color){ 20, 18, 18, 190 }
-                            : (hover ? (Color){ 44, 38, 26, 240 } : (Color){ 22, 21, 24, 220 });
+        if (hover && !sold_out) tui_border(r, theme->accent);
 
-        DrawRectangleRec(r, bg);
-        DrawRectangleLinesEx(r, 1.0f,
-            hover ? (Color){ 214, 178, 110, 255 } : (Color){ 78, 70, 58, 210 });
+        Color name_c = sold_out ? theme->dark : theme->text;
+        tui_text(item->name, (Vector2){ r.x + 8.0f, r.y + 6.0f }, 16.0f, name_c);
 
         int price = ttrade_stock_price(t, i);
-
-        Color name_c = sold_out ? (Color){ 110, 104, 94, 255 } : (Color){ 226, 214, 186, 255 };
-        thud_draw_text(item->name, (Vector2){ r.x + 8.0f, r.y + 5.0f }, 17.0f, name_c);
-
         char right[64];
         if (sold_out) snprintf(right, sizeof(right), "нет");
-        else          snprintf(right, sizeof(right), "%d  (%d шт.)", price, item->count);
+        else          snprintf(right, sizeof(right), "%d x%d", price, item->count);
 
-        Vector2 rm = MeasureTextEx(thud_font(), right, 15.0f, 1.0f);
-        Color price_c = (inv->money >= price && !sold_out)
-                            ? (Color){ 220, 196, 130, 255 }
-                            : (Color){ 160, 116, 100, 255 };
-
-        thud_draw_text(right, (Vector2){ r.x + r.width - rm.x - 8.0f, r.y + 7.0f },
-                       15.0f, price_c);
+        Color price_c = (inv->money >= price && !sold_out) ? theme->accent : theme->dark;
+        float rw = tui_text_width(right, 14.0f);
+        tui_text(right, (Vector2){ r.x + r.width - rw - 8.0f, r.y + 7.0f }, 14.0f, price_c);
     }
 
-    // ---- Свои вещи -----------------------------------------------------------
-    thud_draw_text("твоё", (Vector2){ sell_rects[0].x, sell_rects[0].y - 24.0f }, 15.0f,
-                   (Color){ 168, 156, 130, 255 });
-
+    // ---- Твои вещи -----------------------------------------------------------
     for (int i = 0; i < TINV_SLOTS; i++)
     {
-        Rectangle r = sell_rects[i];
-        const TInvSlot *s = &inv->slots[i];
+        Rectangle r = L.sell_slots[i];
+        tui_sunken(r);
 
+        const TInvSlot *s = &inv->slots[i];
         bool hover = (i == t->hover_sell) && (s->count > 0);
 
-        DrawRectangleRec(r, hover ? (Color){ 44, 38, 26, 240 } : (Color){ 22, 21, 24, 210 });
-        DrawRectangleLinesEx(r, 1.0f,
-            hover ? (Color){ 214, 178, 110, 255 } : (Color){ 70, 64, 54, 200 });
-
+        if (hover) tui_border(r, theme->accent);
         if (s->count <= 0) continue;
 
-        char left[64];
-        snprintf(left, sizeof(left), "%s", s->name);
-        thud_draw_text(left, (Vector2){ r.x + 8.0f, r.y + 5.0f }, 16.0f,
-                       (Color){ 214, 206, 184, 255 });
+        tui_text(s->name, (Vector2){ r.x + 8.0f, r.y + 6.0f }, 16.0f, theme->text);
 
         int price = tinv_sell_price(s->name);
         char right[48];
         if (price > 0) snprintf(right, sizeof(right), "%d x%d", price, s->count);
         else           snprintf(right, sizeof(right), "x%d", s->count);
 
-        Vector2 rm = MeasureTextEx(thud_font(), right, 14.0f, 1.0f);
-        thud_draw_text(right, (Vector2){ r.x + r.width - rm.x - 8.0f, r.y + 7.0f },
-                       14.0f, (Color){ 180, 170, 144, 255 });
+        float rw = tui_text_width(right, 14.0f);
+        tui_text(right, (Vector2){ r.x + r.width - rw - 8.0f, r.y + 7.0f }, 14.0f,
+                 (Color){ 180, 170, 144, 255 });
+    }
+
+    // ---- Подсказка у курсора -------------------------------------------------
+    //  В строке помещается только имя и цена. Описание предмета — в той же
+    //  подсказке, что и в сумке: иначе торговец продаёт кота в мешке.
+    {
+        const char *tip_name = NULL;
+        const char *tip_desc = NULL;
+        char tip_meta[128];
+        tip_meta[0] = '\0';
+
+        if (t->hover_stock >= 0 && t->hover_stock < t->stock_count)
+        {
+            const TShopItem *it = &t->stock[t->hover_stock];
+            if (it->count > 0)
+            {
+                tip_name = it->name;
+                snprintf(tip_meta, sizeof(tip_meta), "у торговца, %d шт. · покупка %d",
+                         it->count, ttrade_stock_price(t, t->hover_stock));
+            }
+        }
+        else if (t->hover_sell >= 0 && t->hover_sell < TINV_SLOTS)
+        {
+            const TInvSlot *s = &inv->slots[t->hover_sell];
+            if (s->count > 0)
+            {
+                tip_name = s->name;
+                int price = tinv_sell_price(s->name);
+
+                if (price > 0)
+                    snprintf(tip_meta, sizeof(tip_meta), "%d шт. · продажа %d",
+                             s->count, price);
+                else
+                    snprintf(tip_meta, sizeof(tip_meta), "%d шт. · не продаётся",
+                             s->count);
+            }
+        }
+
+        if (tip_name)
+        {
+            const TItemDef *def = tinv_def(tip_name);
+            tip_desc = (def && def->desc[0]) ? def->desc
+                                             : "Обычный предмет. Ничего особенного.";
+
+            TInvDescLayout lay = tinv_desc_layout(tip_desc, "", true, (float)sh);
+            Rectangle pane = tui_tooltip_layout(GetMousePosition(), lay.width, lay.height,
+                                                sw, sh);
+            tui_tooltip(pane);
+
+            const float pad = 10.0f;
+            float tx = pane.x + pad;
+            float ty = pane.y + pad;
+
+            tui_text(tip_name, (Vector2){ tx, ty }, 17.0f, theme->tip_text);
+            ty += 17.0f + 8.0f;
+
+            tui_text(tip_meta, (Vector2){ tx, ty }, 12.0f, (Color){ 92, 82, 58, 255 });
+            ty += 16.0f + 6.0f;
+
+            tui_text_wrapped(tip_desc, (Vector2){ tx, ty }, 12.0f, 4.0f,
+                             lay.width - pad*2.0f, (Color){ 58, 52, 38, 255 },
+                             lay.max_lines);
+        }
+    }
+
+    // ---- Монеты --------------------------------------------------------------
+    tui_sunken(L.money);
+    {
+        char money[64];
+        snprintf(money, sizeof(money), "монет: %d", inv->money);
+        tui_text_center(money, L.money, 16.0f, theme->accent);
     }
 
     // ---- Подсказка и сообщение ----------------------------------------------
     const char *hint = "ЛКМ — купить слева / продать справа     Esc — уйти";
-    Vector2 hm = MeasureTextEx(thud_font(), hint, 15.0f, 1.0f);
-    thud_draw_text(hint, (Vector2){ ((float)sw - hm.x)*0.5f, (float)sh - 32.0f },
-                   15.0f, (Color){ 140, 132, 114, 255 });
+    float hw = tui_text_width(hint, 15.0f);
+    tui_text(hint, (Vector2){ ((float)sw - hw)*0.5f, (float)sh - 32.0f },
+             15.0f, theme->dark);
 
     if (t->message_timer > 0.0f && t->message[0])
     {
-        Vector2 m = MeasureTextEx(thud_font(), t->message, 17.0f, 1.0f);
-        thud_draw_text(t->message, (Vector2){ ((float)sw - m.x)*0.5f, (float)sh - 58.0f },
-                       17.0f, (Color){ 232, 204, 148, 255 });
+        float mw = tui_text_width(t->message, 17.0f);
+        tui_text(t->message, (Vector2){ ((float)sw - mw)*0.5f, (float)sh - 58.0f },
+                 17.0f, theme->accent);
     }
 }

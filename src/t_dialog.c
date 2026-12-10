@@ -419,6 +419,23 @@ bool tdialog_open_for(TDialogState *st, const TDialogBank *bank,
     return true;
 }
 
+const char *tdialog_greeting(const TDialogBank *bank, const char *owner,
+                             const char *first_page, char *out, int out_cap)
+{
+    if (out && out_cap > 0) out[0] = '\0';
+    if (!bank || !out || out_cap <= 0) return NULL;
+
+    const TDialogPage *page = find_page_owned(bank, owner, first_page);
+    if (!page || !page->text[0]) return NULL;
+
+    //  Обрезаем по ГРАНИЦЕ буквы. Кириллица в UTF-8 — два байта, и
+    //  «обрезать по длине» значит разрезать букву пополам: на экране это
+    //  чужой символ, а не половина буквы. Правило общее — tstr_utf8_copy.
+    tstr_utf8_copy(out, out_cap, page->text);
+
+    return out;
+}
+
 void tdialog_close(TDialogState *st)
 {
     if (!st) return;
@@ -584,92 +601,137 @@ const char *tdialog_npc_display(const TDialogBank *bank, const char *id)
 // -----------------------------------------------------------------------------
 //  Экран разговора
 // -----------------------------------------------------------------------------
-//  Рисуем внизу окно: кто говорит, что говорит, и пронумерованные ответы.
-//  Ответы с невыполненным условием не показываются и номеров не занимают.
+//  Окно в том же стиле, что сумка, HUD и магазин: фаска, заголовок с именем
+//  говорящего, утопленное поле под реплику. Высота считается по настоящему
+//  переносу текста, а не по «сколько символов влезет»: русские буквы разной
+//  ширины, и старый расчёт обрезал длинные реплики.
+#define TDLG_PAD        18.0f
+#define TDLG_TEXT_SIZE  20.0f
+#define TDLG_TEXT_GAP    8.0f
+#define TDLG_CHOICE_H   28.0f
+#define TDLG_MAX_LINES   8
+
+void tdialog_layout(int sw, int sh, const char *text, int visible_choices,
+                    TDialogLayout *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+
+    float win_w = (sw < 780) ? (float)sw - 40.0f : 780.0f;
+    if (win_w < 320.0f) win_w = 320.0f;
+
+    float inner_w = win_w - TDLG_PAD*2.0f;
+    TUiTextFit fit = tui_measure_wrapped(text, TDLG_TEXT_SIZE, TDLG_TEXT_GAP, inner_w);
+
+    int lines = fit.lines;
+    if (lines < 1) lines = 1;
+    if (lines > TDLG_MAX_LINES) lines = TDLG_MAX_LINES;
+
+    float text_h = (float)lines*TDLG_TEXT_SIZE + (float)(lines - 1)*TDLG_TEXT_GAP;
+
+    // Без ответов всё равно нужна строка «E — дальше».
+    int rows = (visible_choices > 0) ? visible_choices : 1;
+    if (rows > TDLG_MAX_CHOICES) rows = TDLG_MAX_CHOICES;
+
+    // 26 — заголовок и нижняя фаска, 10+10 — отступы тела, 26 — подсказка,
+    // 8 — нижнее поле.
+    float win_h = 84.0f + text_h + (float)rows*TDLG_CHOICE_H;
+
+    float x = ((float)sw - win_w)*0.5f;
+    if (x < 8.0f) x = 8.0f;
+
+    float y = (float)sh - win_h - 44.0f;
+    if (y < 24.0f) y = 24.0f;
+
+    out->win = tui_window_layout((Rectangle){ x, y, win_w, win_h }, true);
+
+    out->text = (Rectangle){
+        out->win.body.x + TDLG_PAD,
+        out->win.body.y + 10.0f,
+        out->win.body.width - TDLG_PAD*2.0f,
+        text_h
+    };
+
+    out->choice_count = (visible_choices > 0) ? visible_choices : 0;
+
+    float cy = out->text.y + out->text.height + 10.0f;
+    for (int i = 0; i < out->choice_count && i < TDLG_MAX_CHOICES; i++)
+    {
+        out->choices[i] = (Rectangle){ out->text.x, cy,
+                                       out->text.width, TDLG_CHOICE_H - 2.0f };
+        cy += TDLG_CHOICE_H;
+    }
+}
+
+int tdialog_choice_at(const TDialogLayout *L, Vector2 mouse)
+{
+    if (!L) return -1;
+
+    for (int i = 0; i < L->choice_count && i < TDLG_MAX_CHOICES; i++)
+        if (CheckCollisionPointRec(mouse, L->choices[i])) return i;
+
+    return -1;
+}
+
+int tdialog_hit(const TDialogState *st, const TQuests *quests,
+                int sw, int sh, Vector2 mouse)
+{
+    if (!st || !st->open || !st->bank) return -1;
+    if (st->page < 0 || st->page >= st->bank->page_count) return -1;
+
+    int visible = tdialog_visible_choices(st, quests);
+    if (visible <= 0) return -1;
+
+    TDialogLayout L;
+    tdialog_layout(sw, sh, st->bank->pages[st->page].text, visible, &L);
+    return tdialog_choice_at(&L, mouse);
+}
+
 void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked)
 {
     if (!st || !st->open || !st->bank) return;
     if (st->page < 0 || st->page >= st->bank->page_count) return;
     if (!thud_font_ready()) return;
 
+    const TUiTheme *theme = tui_theme();
     const TDialogPage *page = &st->bank->pages[st->page];
 
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
 
-    const float big = 26.0f;
-    const float small = 20.0f;
-    const float pad = 22.0f;
-    const float line_h = 30.0f;
-
     const int visible = tdialog_visible_choices(st, quests);
-    const int box_w = (sw < 780) ? sw - 40 : 780;
-    const int box_x = (sw - box_w)/2;
 
-    int text_lines = 1 + (int)(strlen(page->text)/60);
-    if (text_lines > 8) text_lines = 8;
+    TDialogLayout L;
+    tdialog_layout(sw, sh, page->text, visible, &L);
 
-    float box_h = pad*2.0f + 36.0f + (float)text_lines*line_h
-                + 12.0f + (float)(visible > 0 ? visible : 1)*28.0f;
+    // --- Кто говорит: имя в заголовке окна --------------------------------
+    const char *who = st->npc_name[0] ? st->npc_name
+                                      : tdialog_npc_display(st->bank, page->speaker);
 
-    int box_y = sh - (int)box_h - 44;
-    if (box_y < 24) box_y = 24;
+    TUiWindow w = tui_window(L.win.frame, who, true);
+    tui_close_hover(w);
 
-    DrawRectangle(box_x, box_y, box_w, (int)box_h, (Color){ 12, 11, 14, 234 });
-    DrawRectangleLines(box_x, box_y, box_w, (int)box_h, (Color){ 118, 104, 74, 230 });
-    DrawRectangleLines(box_x + 3, box_y + 3, box_w - 6, (int)box_h - 6, (Color){ 58, 52, 40, 170 });
+    // --- Утопленное поле под реплику и ответы ------------------------------
+    Rectangle field = { w.body.x + 6.0f, w.body.y + 6.0f,
+                        w.body.width - 12.0f, w.body.height - 12.0f };
+    tui_sunken(field);
 
-    // --- Кто говорит ---------------------------------------------------------
-    const char *who = st->npc_name[0] ? st->npc_name : tdialog_npc_display(st->bank, page->speaker);
-    thud_draw_text(who, (Vector2){ (float)box_x + pad, (float)box_y + pad - 4.0f },
-                   big, (Color){ 214, 168, 88, 255 });
-
-    // --- Что говорит: перенос по словам --------------------------------------
-    float y = (float)box_y + pad + 34.0f;
-    {
-        char line[96];
-        const char *p = page->text;
-        int rows = 0;
-
-        while (*p && rows < text_lines)
-        {
-            int n = 0, last_space = -1;
-
-            while (*p && n < 74)
-            {
-                if (*p == ' ') last_space = n;
-                line[n++] = *p++;
-            }
-
-            // Слово не влезло — отступаем назад до пробела
-            if (*p && last_space > 12)
-            {
-                p -= (n - last_space);
-                n = last_space;
-            }
-            line[n] = '\0';
-
-            thud_draw_text(line, (Vector2){ (float)box_x + pad, y }, small,
-                           (Color){ 226, 214, 186, 255 });
-            y += line_h;
-            rows++;
-
-            while (*p == ' ') p++;
-        }
-    }
+    // --- Что говорит: перенос по словам ------------------------------------
+    tui_text_wrapped(page->text, (Vector2){ L.text.x, L.text.y },
+                     TDLG_TEXT_SIZE, TDLG_TEXT_GAP, L.text.width,
+                     theme->text, TDLG_MAX_LINES);
 
     // --- Ответы ---------------------------------------------------------------
-    y += 8.0f;
-
     if (visible == 0)
     {
-        thud_draw_text("E — дальше", (Vector2){ (float)box_x + pad + 8.0f, y }, small,
-                       (Color){ 160, 150, 128, 255 });
+        tui_text("E — дальше",
+                 (Vector2){ L.text.x + 8.0f, L.text.y + L.text.height + 12.0f },
+                 TDLG_TEXT_SIZE, (Color){ 160, 150, 128, 255 });
     }
     else
     {
         int number = 0;
-        for (int i = 0; i < page->choice_count; i++)
+        for (int i = 0; i < page->choice_count && number < visible; i++)
         {
             const TDialogChoice *ch = &page->choices[i];
             if (!cond_ok(ch, quests)) continue;
@@ -679,26 +741,38 @@ void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *t
             char line[300];
             snprintf(line, sizeof(line), "%d. %s", number, ch->text);
 
-            // selected хранит номер ВИДИМОГО ответа (1, 2, 3...)
-            Color c = (st->selected == number) ? (Color){ 245, 224, 150, 255 }
-                                              : (Color){ 200, 192, 170, 255 };
+            Rectangle r = L.choices[number - 1];
+            bool selected = (st->selected == number);
 
-            thud_draw_text(line, (Vector2){ (float)box_x + pad + 8.0f, y }, small, c);
-            y += 28.0f;
+            if (selected)
+            {
+                DrawRectangleRec(r, theme->title);
+                tui_text(line, (Vector2){ r.x + 8.0f, r.y + 3.0f },
+                         TDLG_TEXT_SIZE, (Color){ 245, 224, 150, 255 });
+            }
+            else
+            {
+                tui_text(line, (Vector2){ r.x + 8.0f, r.y + 3.0f },
+                         TDLG_TEXT_SIZE, theme->text);
+            }
         }
     }
 
     // --- Подсказка по клавишам ------------------------------------------------
     const char *hint = (visible > 0) ? "1-4 — ответ, Esc — уйти" : "Esc — уйти";
-    Vector2 hm = MeasureTextEx(GetFontDefault(), hint, 18.0f, 1.0f);
-    thud_draw_text(hint,
-                   (Vector2){ (float)(box_x + box_w) - hm.x - pad, (float)(box_y + box_h) - 28.0f },
-                   18.0f, (Color){ 132, 124, 106, 255 });
+    float hw = tui_text_width(hint, 16.0f);
+    tui_text(hint,
+             (Vector2){ w.body.x + w.body.width - hw - TDLG_PAD,
+                        w.body.y + w.body.height - 24.0f },
+             16.0f, (Color){ 150, 142, 122, 255 });
 
     // --- Текущее задание над окном --------------------------------------------
-    if (tracked)
+    if (tracked && w.frame.y >= 34.0f)
     {
-        thud_draw_text(tracked->title, (Vector2){ (float)box_x + pad, (float)box_y - 26.0f },
-                       18.0f, (Color){ 200, 186, 150, 210 });
+        float tw = tui_text_width(tracked->title, 17.0f);
+        Rectangle q = { w.frame.x + (w.frame.width - tw)*0.5f - 12.0f,
+                        w.frame.y - 32.0f, tw + 24.0f, 24.0f };
+        tui_raised(q);
+        tui_text_center(tracked->title, q, 17.0f, theme->accent);
     }
 }

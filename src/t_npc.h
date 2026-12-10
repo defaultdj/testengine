@@ -70,6 +70,26 @@ typedef struct TNpcPose {
     int     frame;      // для какого кадра посчитано (кэш на проход пятна)
 } TNpcPose;
 
+//  Клипы, которые движок умеет запускать ПО ИМЕНИ, а не «какой попадётся».
+//
+//  У моделей Quaternius в файле 24 клипа (Death, Gun_Shoot, Wave, Interact,
+//  Walk, Run…). До этой правки играла только «Idle», а человек, который
+//  работает, обязан двигаться: он живой, пока к нему не подошли, и Deus Ex
+//  держится именно на этом.
+//
+//  Имена не выдуманы: их печатает `make model-info` из самого файла.
+//  Если клипа нет — роль работает на Idle и ничего не ломается.
+#define TNPC_CLIP_NONE     (-1)
+#define TNPC_CLIP_IDLE     (0)     // Idle
+#define TNPC_CLIP_WORK     (1)     // Interact — «занят делом»
+#define TNPC_CLIP_GREET    (2)     // Wave — «заметил тебя»
+
+typedef enum {
+    TNPC_ACT_IDLE = 0,
+    TNPC_ACT_WORK,
+    TNPC_ACT_GREET
+} TNpcActivity;
+
 typedef struct TNpcModel {
     char      role_name[TNPC_NAME_MAX];   // "herbalist"
     Model     model;
@@ -105,6 +125,9 @@ typedef struct TNpcModel {
     //  и всегда рвёт шею (проверено трижды).
     int            head_bone;        // -1 — скелета нет, голову не крутим
     int            head_bone_parent;
+
+    // Клипы по роли: индексы в anims (или TNPC_CLIP_NONE, если такого нет).
+    int            clip[3];          // [TNPC_CLIP_IDLE / WORK / GREET]
 
     // Своя копия позы: каждый человек должен крутить голову ПО-СВОЕМУ, а
     // boneMatrices и currentPose у модели общие на роль.
@@ -142,6 +165,20 @@ void tnpc_init(TNpcSet *set, const char *asset_dir, const Shader *world_shader);
 
 // Один кадр: продвигаем анимации. Зовите раз в кадр.
 void tnpc_update(TNpcSet *set, float dt);
+
+//  Какое ДЕЛО человек делает прямо сейчас: стоит, работает или заметил.
+//
+//  Дело принадлежит ЧЕЛОВЕКУ, а не роли, и потому живёт в TInteract: поза
+//  у модели общая на роль, и если бы дело хранилось в модели, две травницы
+//  работали бы одновременно.
+//
+//  Меняет клип и время внутри клипа. Возвращает выбранный клип (индекс в
+//  anims) или TNPC_CLIP_NONE, если у роли такого клипа нет.
+int  tnpc_play_activity(TNpcModel *m, TNpcActivity act);
+
+//  Зациклен ли клип «работа» так, что переход из него в Idle виден? Нужен
+//  тестам и отладочной панели: если клип не найден, человек просто стоит.
+TNpcActivity tnpc_activity_of_clip(const TNpcModel *m, int clip);
 
 // Модель роли или NULL. Пустая (loaded == false) — рисуем кубики.
 const TNpcModel *tnpc_role_model(const TNpcSet *set, const char *role_name);

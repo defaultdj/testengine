@@ -215,29 +215,56 @@ static Image gen_fire(int size, uint32_t seed)
 
 // --- Загрузка с диска --------------------------------------------------------
 
-// Пробует <dir>/textures/<name>_hd.png, потом <dir>/textures/<name>.png
+// Пробует по очереди: <dir>/textures/custom/<name>_hd.png, custom/<name>.png,
+// потом то же без custom/. Порядок и есть правило «своё важнее»: человек
+// кладёт свою стену в custom/, и она перекрывает нашу CC0-заглушку, не
+// заменяя и не удаляя её. Папка custom/ не попадает в git (см. .gitignore):
+// чужие/личные текстуры в репозиторий не выкладываются.
+static bool try_load_path(Texture2D *out, const char *path)
+{
+    if (!FileExists(path)) return false;
+
+    *out = LoadTexture(path);
+    return out->id > 0;
+}
+
+// Каким файлом закрылось бы это имя: свой из custom/ или наш из textures/.
+//
+// Вынесено наружу ради проверяемости: «какая картинка победила» — это
+// единственное, что человек видит глазами, а тестам нужны числа и строки,
+// а не GL. Возвращает NULL, если файла нет вовсе (будет процедурная).
+static const char *pick_texture_path(char *buf, size_t cap, const char *asset_dir,
+                                     const char *name, bool hi_def)
+{
+    static const char *dirs[] = { "custom/", "" };
+
+    for (int d = 0; d < T_ARRAY_COUNT(dirs); d++)
+    {
+        if (hi_def)
+        {
+            snprintf(buf, cap, "%s/textures/%s%s_hd.png", asset_dir, dirs[d], name);
+            if (FileExists(buf)) return buf;
+        }
+
+        snprintf(buf, cap, "%s/textures/%s%s.png", asset_dir, dirs[d], name);
+        if (FileExists(buf)) return buf;
+    }
+
+    return NULL;
+}
+
+const char *ttex_which_file(const char *asset_dir, const char *name)
+{
+    static char buf[512];
+    return pick_texture_path(buf, sizeof(buf), asset_dir, name, false);
+}
+
 static bool try_load_file(Texture2D *out, const char *asset_dir, const char *name, bool hi_def)
 {
     char path[512];
 
-    if (hi_def)
-    {
-        snprintf(path, sizeof(path), "%s/textures/%s_hd.png", asset_dir, name);
-        if (FileExists(path))
-        {
-            *out = LoadTexture(path);
-            if (out->id > 0) return true;
-        }
-    }
-
-    snprintf(path, sizeof(path), "%s/textures/%s.png", asset_dir, name);
-    if (FileExists(path))
-    {
-        *out = LoadTexture(path);
-        if (out->id > 0) return true;
-    }
-
-    return false;
+    if (!pick_texture_path(path, sizeof(path), asset_dir, name, hi_def)) return false;
+    return try_load_path(out, path);
 }
 
 void ttex_init(TTextureBank *bank, const char *asset_dir, bool hi_def)
@@ -623,8 +650,14 @@ Texture2D tsprite_get(TSpriteBank *bank, const char *name, const char *asset_dir
 
     if (asset_dir && asset_dir[0])
     {
+        // Сначала своё: assets/textures/custom/<имя>.png перекрывает встроенную
+        // картинку. Так свои спрайты и иконки лежат отдельно от наших
+        // заглушек — и, что важнее, не попадают в git (см. .gitignore).
         char path[700];
-        snprintf(path, sizeof(path), "%s/textures/%s.png", asset_dir, name);
+
+        snprintf(path, sizeof(path), "%s/textures/custom/%s.png", asset_dir, name);
+        if (!FileExists(path))
+            snprintf(path, sizeof(path), "%s/textures/%s.png", asset_dir, name);
 
         if (FileExists(path))
         {

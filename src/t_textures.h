@@ -125,6 +125,14 @@ typedef struct TTextureBank {
 void ttex_init(TTextureBank *bank, const char *asset_dir, bool hi_def);
 void ttex_shutdown(TTextureBank *bank);
 
+// Каким файлом закрывается имя: свой из assets/textures/custom/ или наш из
+// assets/textures/. NULL — файла нет вовсе, будет процедурная текстура.
+//
+// Зачем наружу: «своя картинка важнее» — правило, которое иначе проверяется
+// только глазами. Возвращаемый указатель живёт в статическом буфере, так что
+// две строки копить нельзя (функция для проверки и для одного лога).
+const char *ttex_which_file(const char *asset_dir, const char *name);
+
 // Найти текстуру по имени материала из .map.
 //   "stone_wall" -> ищет assets/textures/stone_wall_hd.png, потом .png;
 //   если файла нет — берёт ближайшую встроенную по смыслу (wall/floor/...),

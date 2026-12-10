@@ -23,6 +23,8 @@ static const TUiTheme g_theme = {
     .field      = { 26, 25, 23, 255 },     // утопленный слот
     .field_dark = { 18, 18, 16, 255 },
     .accent     = { 150, 122, 70, 255 },   // подсветка
+    .tip        = { 206, 194, 150, 250 },  // подсказка: светлая, как в 95-й
+    .tip_text   = { 38, 33, 22, 255 },     // на светлом — почти чёрный
 };
 
 const TUiTheme *tui_theme(void) { return &g_theme; }
@@ -117,21 +119,102 @@ void tui_text_embossed(const char *text, Vector2 pos, float size, Color color)
 }
 
 // -----------------------------------------------------------------------------
+//  Кнопка
+// -----------------------------------------------------------------------------
+//  В 95-й кнопка не «подсвечивалась», а меняла рельеф: обычная выпирает,
+//  нажатая вдавлена, недоступная остаётся выпирающей, но текст гаснет.
+//  Курсор над кнопкой добавляет янтарную рамку — единственная уступка
+//  современности, иначе на тёмном фоне не видно, что кнопка живая.
+TUiButtonState tui_button_state(Rectangle r, Vector2 mouse,
+                                bool enabled, bool mouse_down)
+{
+    if (!enabled) return TUI_BTN_DISABLED;
+    if (!CheckCollisionPointRec(mouse, r)) return TUI_BTN_NORMAL;
+    return mouse_down ? TUI_BTN_PRESSED : TUI_BTN_HOVER;
+}
+
+void tui_button(Rectangle r, const char *label, TUiButtonState state, float size)
+{
+    const TUiTheme *t = tui_theme();
+
+    if (state == TUI_BTN_PRESSED) tui_sunken(r);
+    else                          tui_raised(r);
+
+    if (state == TUI_BTN_HOVER) tui_border(r, t->accent);
+
+    Color c = t->text;
+    if (state == TUI_BTN_DISABLED) c = t->dark;
+    else if (state == TUI_BTN_HOVER) c = (Color){ 236, 214, 158, 255 };
+
+    float w = tui_text_width(label, size);
+    Vector2 pos = { r.x + (r.width - w)*0.5f,
+                    r.y + (r.height - size)*0.5f };
+
+    // Нажатая подпись съезжает вместе с рельефом — иначе кнопка «не жмётся».
+    if (state == TUI_BTN_PRESSED) { pos.x += 1.0f; pos.y += 1.0f; }
+
+    tui_text(label, pos, size, c);
+}
+
+// -----------------------------------------------------------------------------
+//  Подсказка
+// -----------------------------------------------------------------------------
+//  В 95-й подсказка не была окном: светло-жёлтый прямоугольник, тонкая
+//  тёмная рамка, без заголовка и фаски. Так она и читается как «временная
+//  записка», а не ещё одно окно поверх игры.
+Rectangle tui_tooltip_layout(Vector2 anchor, float width, float height,
+                             int sw, int sh)
+{
+    const float off    = 16.0f;   // чтобы курсор не закрывал первую строку
+    const float margin = 4.0f;
+
+    if (width  < 0.0f) width  = 0.0f;
+    if (height < 0.0f) height = 0.0f;
+
+    // На крошечном экране подсказка не может быть больше его самого.
+    if (width  > (float)sw - margin*2.0f) width  = (float)sw - margin*2.0f;
+    if (height > (float)sh - margin*2.0f) height = (float)sh - margin*2.0f;
+
+    float x = anchor.x + off;
+    float y = anchor.y + off;
+
+    // Справа/снизу не влезло — разворачиваем на другую сторону от курсора.
+    if (x + width  > (float)sw - margin) x = anchor.x - width  - off;
+    if (y + height > (float)sh - margin) y = anchor.y - height - off;
+
+    // Последняя страховка: даже после разворота не вылезаем за экран.
+    if (x < margin) x = margin;
+    if (y < margin) y = margin;
+    if (x + width  > (float)sw - margin) x = (float)sw - margin - width;
+    if (y + height > (float)sh - margin) y = (float)sh - margin - height;
+
+    return (Rectangle){ x, y, width, height };
+}
+
+void tui_tooltip(Rectangle r)
+{
+    DrawRectangleRec(r, g_theme.tip);
+    tui_border(r, g_theme.deepest);
+}
+
+// -----------------------------------------------------------------------------
 //  Окно
 // -----------------------------------------------------------------------------
-TUiWindow tui_window(Rectangle frame, const char *title, bool close_box)
+TUiWindow tui_window_layout(Rectangle frame, bool close_box)
 {
     TUiWindow w = { 0 };
     w.frame = frame;
 
     // Заголовок — 22 точки: ровно столько, чтобы влезло название и крестик.
-    w.title.x = frame.x;
-    w.title.y = frame.y;
-    w.title.width = frame.width;
-    w.title.height = 22.0f;
+    float title_h = 22.0f;
+    if (title_h > frame.height) title_h = frame.height;
+    if (title_h < 0.0f) title_h = 0.0f;
 
-    // Крестик в правом верхнем углу, с отступом 3 точки от края полосы
-    if (close_box)
+    w.title = (Rectangle){ frame.x, frame.y, frame.width, title_h };
+
+    // Крестик в правом верхнем углу, с отступом 3 точки от края полосы.
+    // В слишком узком/низком окне его негде разместить — не рисуем.
+    if (close_box && frame.width >= 24.0f && title_h >= 20.0f)
     {
         w.close.width = 16.0f;
         w.close.height = 16.0f;
@@ -141,9 +224,19 @@ TUiWindow tui_window(Rectangle frame, const char *title, bool close_box)
 
     // Тело — под заголовком, с отступом на фаску
     w.body.x = frame.x + 4.0f;
-    w.body.y = frame.y + w.title.height + 4.0f;
+    w.body.y = frame.y + title_h + 4.0f;
     w.body.width = frame.width - 8.0f;
-    w.body.height = frame.height - w.title.height - 8.0f;
+    w.body.height = frame.height - title_h - 8.0f;
+
+    if (w.body.width < 0.0f) w.body.width = 0.0f;
+    if (w.body.height < 0.0f) w.body.height = 0.0f;
+
+    return w;
+}
+
+TUiWindow tui_window(Rectangle frame, const char *title, bool close_box)
+{
+    TUiWindow w = tui_window_layout(frame, close_box);
 
     // --- Отправка окна ---
     tui_raised(frame);
@@ -152,17 +245,23 @@ TUiWindow tui_window(Rectangle frame, const char *title, bool close_box)
     Rectangle t = w.title;
     t.x += 3.0f; t.y += 3.0f;
     t.width -= 6.0f; t.height -= 4.0f;
-    DrawRectangleRec(t, g_theme.title);
+    if (t.width < 0.0f) t.width = 0.0f;
+    if (t.height < 0.0f) t.height = 0.0f;
 
-    // Тёмная линия под полосой — она отделяет заголовок от содержимого
-    DrawRectangle((int)t.x, (int)(t.y + t.height), (int)t.width, 1, g_theme.deepest);
+    if (t.width > 0.0f && t.height > 0.0f)
+    {
+        DrawRectangleRec(t, g_theme.title);
 
-    tui_text(title ? title : "",
-             (Vector2){ t.x + 5.0f, t.y + (t.height - 14.0f)*0.5f },
-             14.0f, g_theme.title_text);
+        // Тёмная линия под полосой — она отделяет заголовок от содержимого
+        DrawRectangle((int)t.x, (int)(t.y + t.height), (int)t.width, 1, g_theme.deepest);
+
+        tui_text(title ? title : "",
+                 (Vector2){ t.x + 5.0f, t.y + (t.height - 14.0f)*0.5f },
+                 14.0f, g_theme.title_text);
+    }
 
     // --- Крестик ---
-    if (close_box)
+    if (w.close.width > 0.0f)
     {
         tui_raised(w.close);
 
