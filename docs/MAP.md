@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **22033** строк кода (`src/*.c`), **4521** строк в заголовках, **8215** строк тестов.
+Объём: **22046** строк кода (`src/*.c`), **4527** строк в заголовках, **8215** строк тестов.
 
 ---
 
@@ -16,9 +16,10 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2359 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_char`, `t_health`, `t_trade`, `t_audio`, `t_sndmap`, `t_engine` |
+| `main` | 1644 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_char`, `t_health`, `t_trade`, `t_audio`, `t_sndmap`, `t_engine` |
 | `t_asset` | 294 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 1176 | звук: синтез в памяти, без чужих сэмплов | `t_sndmap`, `t_log` |
+| `t_boot` | 728 | загрузка движка: корень данных, конфиг, окно, мир, звук | `t_engine`, `t_log` |
 | `t_cctv` | 237 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
 | `t_char` | 434 | окно персонажа: «карточка» в том же стиле, что сумка | `t_hud`, `t_log` |
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
@@ -186,9 +187,12 @@ void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *t
 ### `t_engine.h` — данные движка (TEngine) и то, что нужно не только main.c
 
 ```c
-bool engine_init(TEngine *e);   // t_engine.h:124
-void engine_shutdown(TEngine *e);   // t_engine.h:125
-void engine_frame(TEngine *e);   // t_engine.h:128
+int engine_weekday_for(float play_time);   // t_engine.h:50
+float engine_day_light(float frac);   // t_engine.h:51
+float engine_day_fraction(float play_time);   // t_engine.h:52
+bool engine_init(TEngine *e);   // t_engine.h:130
+void engine_shutdown(TEngine *e);   // t_engine.h:131
+void engine_frame(TEngine *e);   // t_engine.h:134
 ```
 
 ### `t_eye.h` — что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10)

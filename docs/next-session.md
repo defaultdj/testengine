@@ -561,10 +561,11 @@ Locked/Hostile для рамки, опция «меньше анимаций» (
   `t_invui.c` — окно, мышь, меню и отрисовка. Публичный API остался в
   `t_inventory.h`. Следующее дробление — `t_invui.c` (~1550 строк):
   отделить ввод от рисования, когда дойдут руки.
-- `main.c` (2358 строк) начат: `TEngine` и три функции кадра вынесены в
-  `t_engine.h`, мостик автопрогона — в `t_demo_bridge.c` (собирается только
-  с `TENGINE_DEMO`). Следующий шаг — вынести `engine_init` (~620 строк) в
-  `t_boot.c`, затем `handle_input`/`update_freecam` в `t_input.c` и
+- `main.c` (2358 → 1643 строк) начат: `TEngine` и три функции кадра — в
+  `t_engine.h`, мостик автопрогона — в `t_demo_bridge.c` (только
+  `TENGINE_DEMO`), загрузка `engine_init` + `find_root`/`read_text_file`/
+  `make_fallback_level`/`load_step` — в `t_boot.c` (727 строк).
+  Следующий шаг — `handle_input`/`update_freecam` в `t_input.c`, затем
   `engine_frame`/`build_char_info` в `t_engine.c`. Общий заголовок уже есть.
 - `tinter_each_kind()` — обход «сделай что-то со всеми объектами вида»
   встречается 4 раза, каждый со своим `continue`. Можно свести к одному

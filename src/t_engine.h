@@ -45,6 +45,12 @@
 // Точка входа без SDL/окна: тесты и автопрогон зовут её напрямую.
 int tengine_main(void);
 
+// Время суток. Живёт в main.c, но нужно и загрузке (t_boot.c), и тестам:
+// раньше тест объявлял эти функции сам и мог разойтись с кодом.
+int   engine_weekday_for(float play_time);
+float engine_day_light(float frac);
+float engine_day_fraction(float play_time);
+
 typedef struct TEngine {
     TConfig     cfg;
     TRenderState render;
