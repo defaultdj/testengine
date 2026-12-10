@@ -47,6 +47,11 @@ int tengine_main(void);
 
 // Время суток. Живёт в main.c, но нужно и загрузке (t_boot.c), и тестам:
 // раньше тест объявлял эти функции сам и мог разойтись с кодом.
+//
+// Длина игрового дня в секундах (8 минут). Одна константа на всю игру:
+// раньше 480.0f было написано в двух местах, и день недели считался дважды
+// разными строками. Теперь её видят и main.c, и ввод (t_input.c).
+#define ENGINE_DAY_LEN 480.0f
 int   engine_weekday_for(float play_time);
 float engine_day_light(float frac);
 float engine_day_fraction(float play_time);
@@ -132,5 +137,13 @@ void engine_shutdown(TEngine *e);
 
 // Один кадр: ввод, мир, интерфейс. Тоже нужен автопрогону.
 void engine_frame(TEngine *e);
+
+// Ввод и звук роли. Живут в t_input.c / main.c, но нужны обоим файлам:
+// engine_frame зовёт ввод, а t_input.c — play_role().
+void engine_handle_input(TEngine *e);
+void engine_update_freecam(TEngine *e, float dt);
+void engine_update_cursor_mode(TEngine *e);
+const char *npc_first_step(const TEngine *e, const char *dialog_id);
+bool play_role(TAudio *a, const char *role, float pitch, float volume);
 
 #endif // T_ENGINE_H

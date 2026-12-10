@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **22046** строк кода (`src/*.c`), **4527** строк в заголовках, **8215** строк тестов.
+Объём: **22058** строк кода (`src/*.c`), **4540** строк в заголовках, **8215** строк тестов.
 
 ---
 
@@ -16,7 +16,7 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 1644 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_char`, `t_health`, `t_trade`, `t_audio`, `t_sndmap`, `t_engine` |
+| `main` | 1037 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_char`, `t_health`, `t_trade`, `t_audio`, `t_sndmap`, `t_engine` |
 | `t_asset` | 294 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 1176 | звук: синтез в памяти, без чужих сэмплов | `t_sndmap`, `t_log` |
 | `t_boot` | 728 | загрузка движка: корень данных, конфиг, окно, мир, звук | `t_engine`, `t_log` |
@@ -31,6 +31,7 @@
 | `t_health` | 431 | здоровье, раны и заражение | `t_hud`, `t_log` |
 | `t_herb` | 705 | трава: крест из двух плоскостей, свой шейдер, свои тайлы | `t_log`, `t_mesh`, `t_math` |
 | `t_hud` | 1317 | экранный интерфейс: отладка, подсказки, консоль | `t_log` |
+| `t_input` | 619 | ввод игрока: клавиши, мышь, свободная камера, снимок | `t_engine`, `t_log`, `t_hud` |
 | `t_interact` | 2529 | объекты, с которыми можно взаимодействовать | `t_frame`, `t_npc`, `t_math`, `t_log`, `t_hud`, `t_herb` |
 | `t_invdata` | 248 | таблица предметов и рецептов (данные, без окна) | `t_inventory`, `t_log` |
 | `t_inventory` | 309 | сумка: отдельное окно «как в Windows 95, но мрачное» | `t_log` |
@@ -187,12 +188,16 @@ void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *t
 ### `t_engine.h` — данные движка (TEngine) и то, что нужно не только main.c
 
 ```c
-int engine_weekday_for(float play_time);   // t_engine.h:50
-float engine_day_light(float frac);   // t_engine.h:51
-float engine_day_fraction(float play_time);   // t_engine.h:52
-bool engine_init(TEngine *e);   // t_engine.h:130
-void engine_shutdown(TEngine *e);   // t_engine.h:131
-void engine_frame(TEngine *e);   // t_engine.h:134
+float engine_day_light(float frac);   // t_engine.h:56
+float engine_day_fraction(float play_time);   // t_engine.h:57
+bool engine_init(TEngine *e);   // t_engine.h:135
+void engine_shutdown(TEngine *e);   // t_engine.h:136
+void engine_frame(TEngine *e);   // t_engine.h:139
+void engine_handle_input(TEngine *e);   // t_engine.h:143
+void engine_update_freecam(TEngine *e, float dt);   // t_engine.h:144
+void engine_update_cursor_mode(TEngine *e);   // t_engine.h:145
+const char *npc_first_step(const TEngine *e, const char *dialog_id);   // t_engine.h:146
+bool play_role(TAudio *a, const char *role, float pitch, float volume);   // t_engine.h:147
 ```
 
 ### `t_eye.h` — что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10)
