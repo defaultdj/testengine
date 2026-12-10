@@ -8,7 +8,7 @@
 в шапках модулей и в [design.md](design.md), «что дальше» — в
 [next-session.md](next-session.md).
 
-Объём: **22103** строк кода (`src/*.c`), **4390** строк в заголовках, **8215** строк тестов.
+Объём: **22033** строк кода (`src/*.c`), **4521** строк в заголовках, **8215** строк тестов.
 
 ---
 
@@ -16,13 +16,14 @@
 
 | модуль | строк | назначение | зависит от |
 |---|---:|---|---|
-| `main` | 2602 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_char`, `t_health`, `t_trade`, `t_audio`, `t_sndmap` |
+| `main` | 2359 | main.c — точка входа и игровой цикл | `t_common`, `t_config`, `t_log`, `t_math`, `t_render`, `t_textures`, `t_level`, `t_world`, `t_player`, `t_asset`, `t_hud`, `t_save`, `t_death`, `t_uistate`, `t_props`, `t_qmap`, `t_interact`, `t_herb`, `t_eye`, `t_demo`, `t_cctv`, `t_npc`, `t_dialog`, `t_inventory`, `t_char`, `t_health`, `t_trade`, `t_audio`, `t_sndmap`, `t_engine` |
 | `t_asset` | 294 | пайплайн ассетов: меш отдельно, текстура отдельно | `t_log`, `t_render`, `t_math` |
 | `t_audio` | 1176 | звук: синтез в памяти, без чужих сэмплов | `t_sndmap`, `t_log` |
 | `t_cctv` | 237 | «лицо как на камере»: экранный квадрат с пикселями | `t_log` |
 | `t_char` | 434 | окно персонажа: «карточка» в том же стиле, что сумка | `t_hud`, `t_log` |
 | `t_config` | 330 | настройки движка, читаются из config.ini | `t_math` |
 | `t_death` | 22 | что происходит в МОМЕНТ смерти игрока | `t_log` |
+| `t_demo_bridge` | 173 | мостик автопрогона (make demo), см. src/t_demo.h | `t_engine`, `t_demo`, `t_log` |
 | `t_dialog` | 722 | диалоги с NPC | `t_hud`, `t_log` |
 | `t_eye` | 312 | что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10) | `t_hud` |
 | `t_frame` | 578 | 2D-рамка выделения объекта в прицеле | `t_npc`, `t_hud` |
@@ -180,6 +181,14 @@ int tdialog_visible_choices(const TDialogState *st, const TQuests *quests);   //
 const char *tdialog_npc_display(const TDialogBank *bank, const char *id);   // t_dialog.h:159
 const char *tdialog_greeting(const TDialogBank *bank, const char *owner, const char *first_page, char *out, int out_cap);   // t_dialog.h:171
 void tdialog_draw(const TDialogState *st, const TQuests *quests, const TQuest *tracked);   // t_dialog.h:177
+```
+
+### `t_engine.h` — данные движка (TEngine) и то, что нужно не только main.c
+
+```c
+bool engine_init(TEngine *e);   // t_engine.h:124
+void engine_shutdown(TEngine *e);   // t_engine.h:125
+void engine_frame(TEngine *e);   // t_engine.h:128
 ```
 
 ### `t_eye.h` — что видит игрок ПРЯМО СЕЙЧАС (отладка глазами, F10)

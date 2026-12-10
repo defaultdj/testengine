@@ -40,84 +40,8 @@
 #include <unistd.h>
 #include <time.h>      // time() — зерно прилавка на партию
 
-// Прототип, чтобы тесты могли объявить его сами, а компилятор не ругался
-int tengine_main(void);
+#include "t_engine.h"
 
-// --- Данные движка в одном месте --------------------------------------------
-typedef struct TEngine {
-    TConfig     cfg;
-    TRenderState render;
-    TTextureBank textures;
-    TLevel      level;
-    TWorld      world;
-    TPlayer     player;
-    TAssetSet   assets;
-    TSpriteBank sprites;          // спрайты травы ("кресты")
-    TNpcSet     npcs;             // модели людей: травница, торговец
-    TCctv       cctv;             // квадрат с пикселями поверх лица
-    TInteract   interact;
-    TQuests     quests;
-    TDialogBank dialogs;
-    TDialogState dialog;
-    TTrade      trade;
-    TAudio      audio;
-    THud        hud;
-
-    bool        paused;
-    bool        freelook;
-
-    // Отладка глазами (то, что нужно художнику и тестировщику):
-    //   eye_open  — панель «что сейчас видно» (F9 по умолчанию был занят
-    //               загрузкой сейва, поэтому она на F10);
-    //   time_scale — множитель игрового времени (1, 2, 4): ждать «растение
-    //               выросло за 25 секунд» руками — потерянный день;
-    //   shots_dir — куда сохранять снимки экрана, если папки нет — создаём.
-    bool        eye_open;
-    float       time_scale;
-    char        shots_dir[1024];
-
-    //   frame_no — сквозной номер кадра. Нужен только для имени снимка:
-    //   он не повторяется, поэтому F12 никогда не затирает прошлый файл.
-    int         frame_no;
-
-    // Автопрогон (make demo): камера стоит там, куда её поставили, а не
-    // там, куда её сдвинула мышь. В игре всегда false.
-    bool        camera_hold;
-
-    // Здоровье, раны и гной. Боя пока нет, поэтому урон берётся только
-    // из предметов (мухомор, белладонна) — механику уже можно проверить.
-    THealth     health;
-
-    // Окно персонажа: карточка в стиле сумки. Отдельная структура, потому
-    // что данные для неё собираются из трёх мест (здоровье, кирка, репутация).
-    TChar       charwin;
-    int         ignore_mouse_frames;   // сколько кадров не читать мышь (после захвата)
-    Camera3D    freecam;
-    bool        dead;             // смерть окончательная: ходить и открывать
-                                  // сумку нельзя, остаётся только перезапуск
-    float       play_time;
-    int         weekday;          // день недели в игре: 1 = Пн … 7 = Вс
-    int         weekday_seen;     // какой день уже обработали (привоз)
-    int         grew_quiet;       // сколько дней подряд не звучал рост травы
-                                  // (чтобы шорох не повторялся каждую минуту)
-    float       day_shift;        // отладка: на сколько дней уже сдвинули время
-    float       day_fraction;     // 0 — утро, 1 — конец дня (для освещения)
-    bool        debug_clock;      // F6: показывать время суток
-
-    char        root_dir[1024];     // где лежат config.ini и assets/
-    char        level_path[1200];
-    char        save_path[1200];
-
-    // true — уровень построен из карты TrenchBroom (.map).
-    // Тогда столкновения считаются по брашам, а не по сетке клеток.
-    bool        from_qmap;
-
-    // Люди как препятствия: сквозь человека не проходят. Радиус записи и
-    // радиус касания. Второй меньше — иначе к NPC нельзя подойти близко
-    // настолько, чтобы прицел попал в него и загорелась подсказка.
-    float       npc_block_radius;
-    float       npc_touch_radius;
-} TEngine;
 
 // Сыграть роль из карты звуков (t_sndmap.h), а если файлов нет — встроенный.
 //
@@ -361,7 +285,7 @@ static void load_step(const char *what, float progress)
     thud_loading_step(what, progress);
 }
 
-static bool engine_init(TEngine *e)
+bool engine_init(TEngine *e)
 {
     memset(e, 0, sizeof(*e));
 
@@ -984,7 +908,7 @@ static bool engine_init(TEngine *e)
     return true;
 }
 
-static void engine_shutdown(TEngine *e)
+void engine_shutdown(TEngine *e)
 {
     EnableCursor();
     taudio_shutdown(&e->audio);
@@ -1679,7 +1603,7 @@ static void build_char_info(TEngine *e, TCharInfo *ci)
 }
 
 
-static void engine_frame(TEngine *e)
+void engine_frame(TEngine *e)
 {
     e->frame_no++;
 
@@ -2432,170 +2356,3 @@ int main(void)
     return tengine_main();
 }
 #endif
-
-// =============================================================================
-//  Мостик для автопрогона (make demo) — см. src/t_demo.h
-// =============================================================================
-//  Собирается ТОЛЬКО в demo-сборке: в игре и в тестах этих функций нет.
-//  Здесь же, в main.c, потому что только он знает TEngine и порядок кадра.
-#if defined(TENGINE_DEMO)
-
-struct TDemo {
-    TEngine e;
-};
-
-TDemo *tdemo_create(void)
-{
-    TDemo *d = (TDemo *)calloc(1, sizeof(TDemo));
-    if (!d) return NULL;
-
-    char log_path[600];
-    if (DirectoryExists("assets/levels")) snprintf(log_path, sizeof(log_path), "logs/demo.log");
-    else snprintf(log_path, sizeof(log_path), "../logs/demo.log");
-
-    tlog_open_file(log_path);
-    tlog_set_level(TLOG_INFO);
-
-    if (!engine_init(&d->e))
-    {
-        TLOG_ERROR("demo: движок не смог запуститься");
-        tlog_close();
-        free(d);
-        return NULL;
-    }
-
-    return d;
-}
-
-void tdemo_destroy(TDemo *d)
-{
-    if (!d) return;
-
-    engine_shutdown(&d->e);
-    tlog_close();
-    free(d);
-}
-
-void tdemo_place(TDemo *d, Vector3 feet, float yaw, float pitch)
-{
-    if (!d) return;
-
-    d->e.player.position = feet;
-    d->e.player.yaw   = yaw;
-    d->e.player.pitch = pitch;
-
-    // Мышь не участвует: камера уже стоит там, где надо. Флаг, а не
-    // «съесть миллион кадров», иначе счётчик переполнится на длинном
-    // прогоне.
-    d->e.camera_hold = true;
-    d->e.ignore_mouse_frames = 0;
-}
-
-void tdemo_frame(TDemo *d)
-{
-    if (d) engine_frame(&d->e);
-}
-
-void tdemo_press_e(TDemo *d)
-{
-    if (!d) return;
-
-    char msg[256] = { 0 };
-    bool ok = false, deny = false;
-
-    tinter_press(&d->e.interact);
-    tinter_use_ex(&d->e.interact, msg, sizeof(msg), &ok, &deny);
-
-    if (msg[0]) thud_message(&d->e.hud, "%s", msg);
-}
-
-const TInterObject *tdemo_find(TDemo *d, const char *what)
-{
-    if (!d || !what || !what[0]) return NULL;
-
-    for (int i = 0; i < d->e.interact.object_count; i++)
-    {
-        const TInterObject *o = &d->e.interact.objects[i];
-
-        if (tstr_ieq(o->title, what) || tstr_ieq(o->name, what)) return o;
-        if (tstr_ieq(tinter_kind_name(o->kind), what)) return o;
-    }
-
-    return NULL;
-}
-
-bool tdemo_aim_at(TDemo *d, const char *what, float dist)
-{
-    if (!d) return false;
-
-    const TInterObject *o = tdemo_find(d, what);
-    if (!o) return false;
-
-    // Встаём на Z-: так камера смотрит на объект в сторону +Z (yaw = 180°),
-    // и в кадр попадают стены за объектом, а не пустая половина зала.
-    Vector3 feet = o->position;
-    feet.z -= dist;
-    feet.y = 0.0f;
-
-    float yaw = 180.0f*DEG2RAD;
-
-    // Наклон: смотрим в центр габарита, иначе низкие объекты (грядка,
-    // сундук) остаются под нижним краем экрана.
-    float eye = 1.62f;
-    float target_y = o->position.y + o->size.y*0.5f;
-    float pitch = atan2f(target_y - eye, dist);
-
-    tdemo_place(d, feet, yaw, pitch);
-    return true;
-}
-
-const TInterObject *tdemo_focused(TDemo *d)
-{
-    return d ? tinter_focused(&d->e.interact) : NULL;
-}
-
-bool tdemo_cctv_visible(TDemo *d)
-{
-    if (!d) return false;
-    const TCctv *c = &d->e.cctv;
-    return c->ready && c->appear >= 0.01f && c->box.width >= 1.0f;
-}
-
-bool tdemo_frame_visible(TDemo *d)
-{
-    return d && d->e.interact.frame_index >= 0 && d->e.interact.frame_spring > 0.01f;
-}
-
-float tdemo_frame_spring(TDemo *d)
-{
-    return d ? d->e.interact.frame_spring : 0.0f;
-}
-
-int tdemo_npc_loaded(TDemo *d)
-{
-    return d ? tnpc_loaded_count(&d->e.npcs) : 0;
-}
-
-int tdemo_object_count(TDemo *d)
-{
-    return d ? d->e.interact.object_count : 0;
-}
-
-void tdemo_screenshot(TDemo *d, const char *path)
-{
-    T_UNUSED(d);
-    if (path && path[0]) TakeScreenshot(path);
-}
-
-// Отличаем настоящую сборку от прогона с заглушкой. Признак TENGINE_STUB_GL
-// объявляет уже сам tests/stubs/raylib.h — второй макрос заводить незачем.
-bool tdemo_can_screenshot(void)
-{
-#if defined(TENGINE_STUB_GL)
-    return false;
-#else
-    return true;
-#endif
-}
-
-#endif // TENGINE_DEMO
