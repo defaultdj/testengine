@@ -1,5 +1,5 @@
 // =============================================================================
-//  t_boot.c — загрузка движка: корень данных, конфиг, окно, мир, звук
+//  t_boot.c — загрузка и остановка движка: конфиг, окно, мир, звук
 // =============================================================================
 //  Вынесено из main.c: engine_init — это ~620 строк последовательных шагов
 //  загрузки, и держать их рядом с игровым циклом было дорого: правка кадра
@@ -725,3 +725,21 @@ bool engine_init(TEngine *e)
     return true;
 }
 
+// Остановка — обратный порядок загрузки: сначала звук и окна, потом мир,
+// текстуры и само окно. CloseWindow() последним: после него raylib уже
+// ничего не выгрузит.
+void engine_shutdown(TEngine *e)
+{
+    EnableCursor();
+    taudio_shutdown(&e->audio);
+    tnpc_shutdown(&e->npcs);
+    tcctv_shutdown(&e->cctv);
+    tasset_shutdown(&e->assets);
+    thud_shutdown(&e->hud);
+    tworld_shutdown(&e->world);
+    therb_shutdown();
+    tsprite_shutdown(&e->sprites);
+    ttex_shutdown(&e->textures);
+    trend_shutdown(&e->render);
+    CloseWindow();
+}
